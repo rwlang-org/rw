@@ -256,6 +256,8 @@ Some None Ok Err
 | `Future[T]` | `spawn f()` | 実行中のファイバーの結果 |
 | `Channel[T]` | `chan_new(8)` | ファイバー間のチャネル。参照 |
 | `Mutex` | `mutex_new()` | ロック。参照 |
+| `RWLock` | `rwlock_new()` | 読み書きロック。参照 |
+| `CondVar` | `cond_new()` | 条件変数。参照 |
 | レコード | `Point(1, 2)` | `class` で宣言した型。参照 |
 | `void` | — | 戻り値がないことを表す。戻り値の型と `Callable` の戻り値、`Future[void]` にだけ書ける |
 
@@ -1129,7 +1131,7 @@ def main() -> int:
 
 詳細: [spec 44](../specs/44-channels.md)
 
-### 6.4 Mutex
+### 6.4 Mutex、RWLock、CondVar
 
 ```rw
 class Counter:
@@ -1155,7 +1157,32 @@ def main() -> int:
 - 待つファイバーは待機し、ロックは FIFO 順に渡されます。ロックされていない
   `Mutex` のアンロックは実行時エラーです。再帰ロックはできません。
 
-詳細: [spec 46](../specs/46-mutex.md)
+```rw
+class State:
+    ready: bool
+    mu: Mutex
+    changed: CondVar
+
+def wait_until_ready(st: State) -> void:
+    mutex_lock(st.mu)
+    while not st.ready:
+        cond_wait(st.changed, st.mu)    # 待つ間は st.mu を手放す
+    mutex_unlock(st.mu)
+```
+
+- `RWLock`: `rwlock_new()`、`rwlock_lock_read(l)` / `rwlock_unlock_read(l)`、
+  `rwlock_lock_write(l)` / `rwlock_unlock_write(l)`。同時に持てるのは任意
+  個の読み手か、1 つの書き手です。待ちは FIFO 順に処理されるので、待って
+  いる書き手より後に来た読み手は待たされ、書き手が飢えることはありません。
+- `CondVar`: `cond_new()`、`cond_wait(c, m)`、`cond_signal(c)`、
+  `cond_broadcast(c)`。`cond_wait` は `Mutex` の `m` をアンロックして通知を
+  待ち、戻る前に `m` を再びロックします。条件は `while` ループで確認して
+  ください。`cond_signal` は最も長く待っているファイバーを、
+  `cond_broadcast` は全員を起こします。待っているものがなければ何もしません。
+- 持っていないモードでの `RWLock` のアンロックと、ロックしていない `m` での
+  `cond_wait` は実行時エラーです。`with` は `RWLock` を受け付けません。
+
+詳細: [spec 46](../specs/46-mutex.md)、[spec 76](../specs/76-rwlock-condvar.md)
 
 ### 6.5 sleep と時計
 
@@ -1385,6 +1412,15 @@ I/O 系の関数が返す「ハンドル」は `int` です。現在は OS の f
 | `mutex_lock(m: Mutex) -> void` | 取得できるまで待つ（FIFO） |
 | `mutex_unlock(m: Mutex) -> void` | ロックされていなければ実行時エラー |
 | `mutex_try_lock(m: Mutex) -> bool` | 待たずに取得を試みる |
+| `rwlock_new() -> RWLock` | |
+| `rwlock_lock_read(l: RWLock) -> void` | 書き手が持っておらず、先に待ってもいなくなるまで待つ（FIFO） |
+| `rwlock_unlock_read(l: RWLock) -> void` | 読み取りロックされていなければ実行時エラー |
+| `rwlock_lock_write(l: RWLock) -> void` | 誰も持っていなくなるまで待つ（FIFO） |
+| `rwlock_unlock_write(l: RWLock) -> void` | 書き込みロックされていなければ実行時エラー |
+| `cond_new() -> CondVar` | |
+| `cond_wait(c: CondVar, m: Mutex) -> void` | `m` をアンロックして通知を待ち、`m` を再びロックする |
+| `cond_signal(c: CondVar) -> void` | 最も長く待っているファイバーを起こす（いれば） |
+| `cond_broadcast(c: CondVar) -> void` | 待っているファイバーを全員起こす |
 
 ### 8.11 OS
 
@@ -1524,6 +1560,8 @@ rw に例外はありません。失敗しうる操作は `Option` / `Result` �
 | 辞書にキーがない（`d[k]`） | `rw: dict key not found: <キー>` | abort |
 | 閉じたチャネルへの送信 | `rw: send on a closed channel` | abort |
 | ロックされていない `Mutex` のアンロック | `rw: unlock of a mutex that is not locked` | abort |
+| 読み取りロックなしの `rwlock_unlock_read` | `rw: read unlock of an RWLock that is not read-locked` | abort |
+| 書き込みロックなしの `rwlock_unlock_write` | `rw: write unlock of an RWLock that is not write-locked` | abort |
 | `rand_int(lo, hi)` で `lo > hi` | `rw: rand_int: lo is greater than hi` | abort |
 | 空のリストへの `await_any` | `rw: await_any of an empty list` | abort |
 | `chan_new` の容量が負 | `rw: chan_new: negative capacity` | abort |
@@ -1607,7 +1645,7 @@ def test_add() -> void:
 | レコード・関数値・クロージャ | [20](../specs/20-records.md), [21](../specs/21-function-values.md), [33](../specs/33-methods.md), [71](../specs/71-closures.md) |
 | 変換と演算 | [26](../specs/26-conversions.md), [42](../specs/42-checked-division.md) |
 | モジュール | [17](../specs/17-namespaced-imports.md), [54](../specs/54-stdlib-bufio.md) |
-| 並行処理 | [39](../specs/39-sleep-and-clocks.md), [44](../specs/44-channels.md), [45](../specs/45-await-all-any.md), [46](../specs/46-mutex.md) |
+| 並行処理 | [39](../specs/39-sleep-and-clocks.md), [44](../specs/44-channels.md), [45](../specs/45-await-all-any.md), [46](../specs/46-mutex.md), [76](../specs/76-rwlock-condvar.md) |
 | I/O とネットワーク | [12](../specs/12-netpoller-tcp.md), [15](../specs/15-file-io.md), [16](../specs/16-async-file-io.md), [25](../specs/25-blocking-fd-offload.md), [50](../specs/50-dial-listen-open.md), [51](../specs/51-io-errors.md), [52](../specs/52-write-all.md), [53](../specs/53-io-timeouts.md), [56](../specs/56-socket-options.md), [69](../specs/69-udp.md) |
 | OS・プロセス・ファイルシステム | [40](../specs/40-os-api.md), [43](../specs/43-random.md), [57](../specs/57-signals-graceful-shutdown.md), [59](../specs/59-fs-path.md), [61](../specs/61-process.md) |
 | 標準ライブラリ・Web | [58](../specs/58-json.md), [60](../specs/60-log.md), [62](../specs/62-url-web-requests.md), [63](../specs/63-web-static-middleware.md), [64](../specs/64-web-keepalive.md), [65](../specs/65-web-chunked-requests.md), [66](../specs/66-template.md) |

@@ -18,7 +18,8 @@ updates (#26). Preemption (spec 23) makes the window larger.
 
 - `Mutex[T]` wrapping a value and `with m.lock() as guard:` — they need the
   `with` statement (#102); the plain lock is the building block
-- `RWLock`, `CondVar`, owner tracking, recursive locking, deadlock detection
+- `RWLock`, `CondVar` (added later in spec 76), owner tracking, recursive
+  locking, deadlock detection
 
 ## Design
 

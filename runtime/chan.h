@@ -25,3 +25,19 @@ rw_mutex *rw_mutex_new   (void);
 void      rw_mutex_lock  (rw_mutex *m);
 void      rw_mutex_unlock(rw_mutex *m);   /* aborts if not locked */
 int8_t    rw_mutex_try_lock(rw_mutex *m);
+
+/* RWLock and CondVar (spec 76), built on the same waiter queue. */
+typedef struct rw_rwlock rw_rwlock;
+
+rw_rwlock *rw_rwlock_new        (void);
+void       rw_rwlock_lock_read  (rw_rwlock *l);
+void       rw_rwlock_unlock_read(rw_rwlock *l);   /* aborts if not read-locked */
+void       rw_rwlock_lock_write (rw_rwlock *l);
+void       rw_rwlock_unlock_write(rw_rwlock *l);  /* aborts if not write-locked */
+
+typedef struct rw_cond rw_cond;
+
+rw_cond *rw_cond_new      (void);
+void     rw_cond_wait     (rw_cond *c, rw_mutex *m);  /* m must be locked */
+void     rw_cond_signal   (rw_cond *c);
+void     rw_cond_broadcast(rw_cond *c);

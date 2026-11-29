@@ -266,6 +266,8 @@ There is no `**`, `//`, `<<=`, `>>=`, `++`, `--`, or `!`.
 | `Future[T]` | `spawn f()` | result of a running fiber |
 | `Channel[T]` | `chan_new(8)` | channel between fibers; reference |
 | `Mutex` | `mutex_new()` | lock; reference |
+| `RWLock` | `rwlock_new()` | reader-writer lock; reference |
+| `CondVar` | `cond_new()` | condition variable; reference |
 | record | `Point(1, 2)` | a type declared with `class`; reference |
 | `void` | — | no value. Only as a return type, a `Callable` return type, and in `Future[void]` |
 
@@ -1166,7 +1168,7 @@ def main() -> int:
 
 Details: [spec 44](specs/44-channels.md)
 
-### 6.4 Mutex
+### 6.4 Mutex, RWLock, and CondVar
 
 ```rw
 class Counter:
@@ -1192,7 +1194,32 @@ def main() -> int:
 - A waiting fiber parks, and the lock is handed over in FIFO order. Unlocking
   a `Mutex` that is not locked is a run-time error. Locks are not recursive.
 
-Details: [spec 46](specs/46-mutex.md)
+```rw
+class State:
+    ready: bool
+    mu: Mutex
+    changed: CondVar
+
+def wait_until_ready(st: State) -> void:
+    mutex_lock(st.mu)
+    while not st.ready:
+        cond_wait(st.changed, st.mu)    # releases st.mu while waiting
+    mutex_unlock(st.mu)
+```
+
+- `RWLock`: `rwlock_new()`, `rwlock_lock_read(l)` / `rwlock_unlock_read(l)`,
+  `rwlock_lock_write(l)` / `rwlock_unlock_write(l)`. Any number of readers,
+  or one writer, hold it at a time. Waiters are served in FIFO order, so a
+  waiting writer blocks later readers and is not starved.
+- `CondVar`: `cond_new()`, `cond_wait(c, m)`, `cond_signal(c)`,
+  `cond_broadcast(c)`. `cond_wait` unlocks the `Mutex` `m`, waits for a
+  signal, and locks `m` again before returning. Check the condition in a
+  `while` loop. `cond_signal` wakes the longest-waiting fiber, and
+  `cond_broadcast` wakes all of them; with no waiter they do nothing.
+- Unlocking an `RWLock` in a mode it is not held in, and `cond_wait` with an
+  unlocked `m`, are run-time errors. `with` does not take an `RWLock`.
+
+Details: [spec 46](specs/46-mutex.md), [spec 76](specs/76-rwlock-condvar.md)
 
 ### 6.5 sleep and clocks
 
@@ -1425,6 +1452,15 @@ Details: [spec 43](specs/43-random.md)
 | `mutex_lock(m: Mutex) -> void` | wait until acquired (FIFO) |
 | `mutex_unlock(m: Mutex) -> void` | a run-time error if not locked |
 | `mutex_try_lock(m: Mutex) -> bool` | try to acquire without waiting |
+| `rwlock_new() -> RWLock` | |
+| `rwlock_lock_read(l: RWLock) -> void` | wait until no writer holds or waits ahead (FIFO) |
+| `rwlock_unlock_read(l: RWLock) -> void` | a run-time error if not read-locked |
+| `rwlock_lock_write(l: RWLock) -> void` | wait until no one holds it (FIFO) |
+| `rwlock_unlock_write(l: RWLock) -> void` | a run-time error if not write-locked |
+| `cond_new() -> CondVar` | |
+| `cond_wait(c: CondVar, m: Mutex) -> void` | unlock `m`, wait for a signal, lock `m` again |
+| `cond_signal(c: CondVar) -> void` | wake the longest-waiting fiber, if any |
+| `cond_broadcast(c: CondVar) -> void` | wake every waiting fiber |
 
 ### 8.11 OS
 
@@ -1566,6 +1602,8 @@ first error.
 | missing dict key (`d[k]`) | `rw: dict key not found: <key>` | abort |
 | send on a closed channel | `rw: send on a closed channel` | abort |
 | unlocking a `Mutex` that is not locked | `rw: unlock of a mutex that is not locked` | abort |
+| `rwlock_unlock_read` without a read lock | `rw: read unlock of an RWLock that is not read-locked` | abort |
+| `rwlock_unlock_write` without the write lock | `rw: write unlock of an RWLock that is not write-locked` | abort |
 | `rand_int(lo, hi)` with `lo > hi` | `rw: rand_int: lo is greater than hi` | abort |
 | `await_any` of an empty list | `rw: await_any of an empty list` | abort |
 | negative `chan_new` capacity | `rw: chan_new: negative capacity` | abort |
@@ -1651,7 +1689,7 @@ inference, no `for`, and so on).
 | Records, function values, closures | [20](specs/20-records.md), [21](specs/21-function-values.md), [33](specs/33-methods.md), [71](specs/71-closures.md) |
 | Conversions and arithmetic | [26](specs/26-conversions.md), [42](specs/42-checked-division.md) |
 | Modules | [17](specs/17-namespaced-imports.md), [54](specs/54-stdlib-bufio.md) |
-| Concurrency | [39](specs/39-sleep-and-clocks.md), [44](specs/44-channels.md), [45](specs/45-await-all-any.md), [46](specs/46-mutex.md) |
+| Concurrency | [39](specs/39-sleep-and-clocks.md), [44](specs/44-channels.md), [45](specs/45-await-all-any.md), [46](specs/46-mutex.md), [76](specs/76-rwlock-condvar.md) |
 | I/O and networking | [12](specs/12-netpoller-tcp.md), [15](specs/15-file-io.md), [16](specs/16-async-file-io.md), [25](specs/25-blocking-fd-offload.md), [50](specs/50-dial-listen-open.md), [51](specs/51-io-errors.md), [52](specs/52-write-all.md), [53](specs/53-io-timeouts.md), [56](specs/56-socket-options.md), [69](specs/69-udp.md) |
 | OS, processes, file system | [40](specs/40-os-api.md), [43](specs/43-random.md), [57](specs/57-signals-graceful-shutdown.md), [59](specs/59-fs-path.md), [61](specs/61-process.md) |
 | Standard library and web | [58](specs/58-json.md), [60](specs/60-log.md), [62](specs/62-url-web-requests.md), [63](specs/63-web-static-middleware.md), [64](specs/64-web-keepalive.md), [65](specs/65-web-chunked-requests.md), [66](specs/66-template.md) |
