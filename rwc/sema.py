@@ -25,6 +25,58 @@ from .loader import LoadedProgram, stdlib_dir
 FuncKey = Tuple[Optional[str], str]
 
 
+# ---------- match exhaustiveness (spec 75) ----------
+# A pattern is ("any",), ("lit", value), or ("tuple", [patterns]).
+_Pat = tuple
+
+
+def _pattern_of(p: object) -> _Pat:
+    """An element of a value / tuple pattern as a _Pat."""
+    if isinstance(p, A.TuplePattern):
+        return ("tuple", [_pattern_of(e) for e in p.elems])
+    if isinstance(p, A.Name):
+        return ("any",)   # `_` or a binding
+    return ("lit", p.value)  # type: ignore[attr-defined]
+
+
+def _show(ty: T.Type, value: object = None) -> str:
+    if value is None:
+        return "_"
+    if ty is T.BOOL:
+        return "true" if value else "false"
+    return repr(value)
+
+
+def _missing_case(rows: List[List[_Pat]], tys: List[T.Type]) -> Optional[List[str]]:
+    """A value, one shown pattern per column of `tys`, that no row of the
+    pattern matrix matches, or None when the rows cover every value.
+    bool and tuples are finite products here; int and string have values no
+    list of literals covers, so only `_` / a binding covers them."""
+    if not tys:
+        return None if rows else []
+    ty, rest = tys[0], tys[1:]
+    if isinstance(ty, T.TupleType):
+        n = len(ty.elems)
+        expanded = [
+            (r[0][1] if r[0][0] == "tuple" else [("any",)] * n) + r[1:]
+            for r in rows
+        ]
+        w = _missing_case(expanded, list(ty.elems) + rest)
+        if w is None:
+            return None
+        return ["(" + ", ".join(w[:n]) + ")"] + w[n:]
+    if ty is T.BOOL:
+        for c in (True, False):
+            spec = [r[1:] for r in rows if r[0][0] == "any" or (r[0][0] == "lit" and r[0][1] == c)]
+            w = _missing_case(spec, rest)
+            if w is not None:
+                return [_show(ty, c)] + w
+        return None
+    default = [r[1:] for r in rows if r[0][0] == "any"]
+    w = _missing_case(default, rest)
+    return None if w is None else [_show(ty)] + w
+
+
 @dataclass
 class FuncSig:
     name: str
@@ -705,6 +757,10 @@ class Sema:
             self._closure_stack[-1].used.add(name)
 
     # ---------- warnings (spec 73) ----------
+    def _in_stdlib(self) -> bool:
+        """The stdlib's warnings are not the user's to fix."""
+        return Path(self.filename).resolve().parent == stdlib_dir().resolve()
+
     def _note_decl(self, name: str, line: int, col: int) -> None:
         """A local declared by `x: T = e`, `x = e`, or tuple unpacking."""
         if self._frames and not name.startswith("_"):
@@ -712,8 +768,8 @@ class Sema:
 
     def _pop_frame(self) -> None:
         fr = self._frames.pop()
-        if Path(self.filename).resolve().parent == stdlib_dir().resolve():
-            return   # the stdlib's warnings are not the user's to fix
+        if self._in_stdlib():
+            return
         for name, line, col in fr.decls:
             if name not in fr.used:
                 self.result.warnings.append(Diagnostic(
@@ -2112,8 +2168,25 @@ class Sema:
                         ))
                     arm_locals[arm.bind] = tt
             all_return = self._check_block(fn, arm.body, arm_locals, ret_ty) and all_return
-        exhaustive = catch_all or (tt is T.BOOL and seen == {True, False})
-        return exhaustive and all_return
+        rows: List[_Pat] = []
+        for arm in stmt.arms:
+            if arm.tuple_pats:
+                rows.extend(_pattern_of(tp) for tp in arm.tuple_pats)
+            elif arm.patterns:
+                rows.extend(("lit", p.value) for p in arm.patterns)  # type: ignore[union-attr]
+            else:
+                rows.append(("any",))
+        missing = _missing_case([[r] for r in rows], [tt])
+        if missing is not None and not self._in_stdlib():
+            self.result.warnings.append(Diagnostic(
+                self.filename, stmt.line, stmt.col, 5,
+                f"match does not cover every `{tt}` value" if set(missing[0]) <= set("_(), ")
+                else f"match does not cover every value: `{missing[0]}` is not matched",
+                severity="warning",
+                help="add a `case _:` arm, or a `case` for the missing values",
+                code="non-exhaustive-match",
+            ))
+        return missing is None and all_return
 
     def _check_tuple_pattern(self, fn: A.FuncDef, pat: A.TuplePattern, ty: T.Type,
                              binds: Dict[str, T.Type], locals_: Dict[str, T.Type]) -> bool:

@@ -99,7 +99,7 @@ def conversion_hint(expected: object, found: object) -> Optional[str]:
 
 
 # Every warning rule (spec 73). All are on by default.
-WARNING_RULES = ("unused-variable",)
+WARNING_RULES = ("unused-variable", "non-exhaustive-match")
 
 
 @dataclass

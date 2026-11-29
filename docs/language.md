@@ -83,10 +83,11 @@ Options:
   and `run` accept it.
 - `--unchecked`: omit the run-time checks for integer division
   ([9.2](#92-run-time-checks)). `build`, `run`, and `emit-ir` accept it.
-- `-W no-RULE` / `-W RULE`: turn a warning rule off or back on. The only
-  rule so far is `unused-variable`: a local that is never read (a name
-  starting with `_` is exempt). `build`, `run`, `check`, and `watch`
-  accept it.
+- `-W no-RULE` / `-W RULE`: turn a warning rule off or back on. The rules
+  are `unused-variable` (a local that is never read; a name starting with
+  `_` is exempt) and `non-exhaustive-match` (a value `match` that some
+  value matches no arm of, [4.10](#410-match)). `build`, `run`, `check`,
+  and `watch` accept it.
 - `--warn-as-error`: report warnings as errors and fail. `build`, `run`,
   `check`, and `watch` accept it.
 
@@ -802,11 +803,13 @@ def main() -> int:
   joined by `|`, `_` (matches anything), or a name (matches anything and binds
   the value).
 - Arms are tried top to bottom, and only the first matching arm runs. If none
-  matches, nothing runs.
+  matches, nothing runs, and the compiler warns (`non-exhaustive-match`,
+  [spec 75](specs/75-match-exhaustiveness.md)) when that can happen.
 - A pattern of the wrong type, a duplicate literal, or an arm after a
   catch-all arm is an error.
-- The whole `match` counts as returning only if it has a catch-all arm (or,
-  for a `bool`, covers both `true` and `false`) and every arm returns.
+- The whole `match` counts as returning only if its arms cover every value
+  (a catch-all arm, `true` and `false` for a `bool`, or every combination
+  for a tuple) and every arm returns.
 
 **Tuple patterns**
 
@@ -828,7 +831,8 @@ def quadrant(pt: tuple[int, int]) -> string:
 - A tuple pattern made only of `_` and names is a catch-all.
 
 Details: [spec 10](specs/10-option-type.md), [spec 11](specs/11-result-type.md),
-[spec 38](specs/38-value-match.md), [spec 74](specs/74-tuple-patterns.md)
+[spec 38](specs/38-value-match.md), [spec 74](specs/74-tuple-patterns.md),
+[spec 75](specs/75-match-exhaustiveness.md)
 
 ### 4.11 assert
 
@@ -1642,7 +1646,7 @@ inference, no `for`, and so on).
 | Fibers and scheduler | [05](specs/05-fibers.md), [06](specs/06-scheduler-mn.md), [19](specs/19-fiber-lifecycle.md), [23](specs/23-preemption.md), [24](specs/24-park-after-save.md) |
 | Strings and Bytes | [07](specs/07-string-builtins.md), [08](specs/08-bytes-type.md), [18](specs/18-string-search.md), [28](specs/28-string-builtins.md), [55](specs/55-string-extras.md) |
 | Collections | [09](specs/09-list-type.md), [22](specs/22-generic-list.md), [29](specs/29-list-syntax.md), [31](specs/31-dict.md), [36](specs/36-dict-literals.md), [37](specs/37-tuples.md) |
-| Option / Result / match | [10](specs/10-option-type.md), [11](specs/11-result-type.md), [30](specs/30-generic-option-result.md), [38](specs/38-value-match.md), [74](specs/74-tuple-patterns.md) |
+| Option / Result / match | [10](specs/10-option-type.md), [11](specs/11-result-type.md), [30](specs/30-generic-option-result.md), [38](specs/38-value-match.md), [74](specs/74-tuple-patterns.md), [75](specs/75-match-exhaustiveness.md) |
 | Syntax | [13](specs/13-for-range-loop.md), [14](specs/14-ternary-expr.md), [27](specs/27-compound-assignment.md), [32](specs/32-local-inference.md), [34](specs/34-fstrings.md), [35](specs/35-constants.md), [41](specs/41-default-keyword-args.md), [47](specs/47-with-defer.md) |
 | Records, function values, closures | [20](specs/20-records.md), [21](specs/21-function-values.md), [33](specs/33-methods.md), [71](specs/71-closures.md) |
 | Conversions and arithmetic | [26](specs/26-conversions.md), [42](specs/42-checked-division.md) |

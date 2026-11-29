@@ -80,9 +80,9 @@ def main() -> int:
 - `--unchecked`: 整数除算の実行時チェック（[9.2](#92-実行時チェック)）を
   省きます。`build`、`run`、`emit-ir` が受け付けます。
 - `-W no-RULE` / `-W RULE`: 警告ルールを無効化、または再び有効化します。
-  現在のルールは `unused-variable`（一度も読まれないローカル変数。`_` で
-  始まる名前は対象外）だけです。`build`、`run`、`check`、`watch` が受け付け
-  ます。
+  ルールは `unused-variable`（一度も読まれないローカル変数。`_` で始まる
+  名前は対象外）と `non-exhaustive-match`（どの腕にも一致しない値がある
+  値 `match`）の 2 つです。`build`、`run`、`check`、`watch` が受け付けます。
 - `--warn-as-error`: 警告をエラーとして報告し、失敗させます。`build`、
   `run`、`check`、`watch` が受け付けます。
 
@@ -773,11 +773,14 @@ def main() -> int:
 - パターンはリテラル（負の整数を含む）、`|` でつないだ複数のリテラル、
   `_`（何にでも一致）、名前（何にでも一致し、その値を束縛）です。
 - 腕は上から順に試され、最初に一致した腕だけが実行されます。どれにも一致
-  しなければ何も実行しません。
+  しなければ何も実行しません。そうなりうる `match` にはコンパイラが警告
+  （`non-exhaustive-match`、[spec 75](../specs/75-match-exhaustiveness.md)）
+  を出します。
 - 型の合わないパターン、重複したリテラル、何にでも一致する腕の後の腕は
   エラーです。
-- 何にでも一致する腕がある（または `bool` で `true` と `false` を両方書いた）
-  うえで全腕が return する場合だけ、`match` 全体が return するとみなされます。
+- 腕がすべての値を覆い（何にでも一致する腕がある、`bool` で `true` と
+  `false` を両方書いた、タプルで全組み合わせを書いた、のいずれか）、全腕が
+  return する場合だけ、`match` 全体が return するとみなされます。
 
 **タプルパターン**
 
@@ -799,7 +802,8 @@ def quadrant(pt: tuple[int, int]) -> string:
 - `_` と名前だけでできたタプルパターンは何にでも一致する腕になります。
 
 詳細: [spec 10](../specs/10-option-type.md)、[spec 11](../specs/11-result-type.md)、
-[spec 38](../specs/38-value-match.md)、[spec 74](../specs/74-tuple-patterns.md)
+[spec 38](../specs/38-value-match.md)、[spec 74](../specs/74-tuple-patterns.md)、
+[spec 75](../specs/75-match-exhaustiveness.md)
 
 ### 4.11 assert
 
@@ -1598,7 +1602,7 @@ def test_add() -> void:
 | ファイバーとスケジューラ | [05](../specs/05-fibers.md), [06](../specs/06-scheduler-mn.md), [19](../specs/19-fiber-lifecycle.md), [23](../specs/23-preemption.md), [24](../specs/24-park-after-save.md) |
 | 文字列と Bytes | [07](../specs/07-string-builtins.md), [08](../specs/08-bytes-type.md), [18](../specs/18-string-search.md), [28](../specs/28-string-builtins.md), [55](../specs/55-string-extras.md) |
 | コレクション | [09](../specs/09-list-type.md), [22](../specs/22-generic-list.md), [29](../specs/29-list-syntax.md), [31](../specs/31-dict.md), [36](../specs/36-dict-literals.md), [37](../specs/37-tuples.md) |
-| Option / Result / match | [10](../specs/10-option-type.md), [11](../specs/11-result-type.md), [30](../specs/30-generic-option-result.md), [38](../specs/38-value-match.md), [74](../specs/74-tuple-patterns.md) |
+| Option / Result / match | [10](../specs/10-option-type.md), [11](../specs/11-result-type.md), [30](../specs/30-generic-option-result.md), [38](../specs/38-value-match.md), [74](../specs/74-tuple-patterns.md), [75](../specs/75-match-exhaustiveness.md) |
 | 構文 | [13](../specs/13-for-range-loop.md), [14](../specs/14-ternary-expr.md), [27](../specs/27-compound-assignment.md), [32](../specs/32-local-inference.md), [34](../specs/34-fstrings.md), [35](../specs/35-constants.md), [41](../specs/41-default-keyword-args.md), [47](../specs/47-with-defer.md) |
 | レコード・関数値・クロージャ | [20](../specs/20-records.md), [21](../specs/21-function-values.md), [33](../specs/33-methods.md), [71](../specs/71-closures.md) |
 | 変換と演算 | [26](../specs/26-conversions.md), [42](../specs/42-checked-division.md) |
