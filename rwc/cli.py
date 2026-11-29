@@ -145,7 +145,8 @@ def cmd_watch(args: argparse.Namespace) -> int:
         print(f"error: no such file: {src_path}", file=sys.stderr)
         return 1
     return watch(src_path, interval=args.interval, checked=not args.unchecked, opt_level=args.opt,
-                 report_error=_report, args=[a for i, a in enumerate(args.args) if i or a != "--"])
+                 report_error=_report, args=[a for i, a in enumerate(args.args) if i or a != "--"],
+                 warnings=_warning_policy(args))
 
 
 def cmd_emit_ast(args: argparse.Namespace) -> int:
@@ -235,6 +236,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_watch.add_argument("--unchecked", action="store_true", help=unchecked_help)
     p_watch.add_argument("-O", dest="opt", type=int, choices=range(4), default=None, metavar="LEVEL",
                          help=opt_help)
+    _add_warning_args(p_watch)
     p_watch.set_defaults(func=cmd_watch)
 
     p_ast = sub.add_parser("emit-ast", help="print parsed AST")
