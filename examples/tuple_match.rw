@@ -35,7 +35,7 @@ def main() -> int:
             print(f"a with {n}")
         case _:
             print("other")
-    # No arm matches: nothing runs.
+    # No arm matches: nothing runs (rwc warns: non-exhaustive-match).
     match (1, 2):
         case (2, _):
             print("never")

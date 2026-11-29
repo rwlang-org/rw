@@ -27,6 +27,7 @@ All rules are on by default.
 | Rule | Fires on |
 |---|---|
 | `unused-variable` | a local declared with `x: T = e` or `x = e` (spec 32) that is never read in its function or in a closure inside it |
+| `non-exhaustive-match` | a value `match` that some value of its target type matches no arm of (spec 75) |
 
 `unused-variable` details:
 
