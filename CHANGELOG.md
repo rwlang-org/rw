@@ -1,5 +1,17 @@
 # Changelog
 
+## [v0.0.14](https://github.com/rwlang-org/rw/compare/v0.0.13...v0.0.14) - 2026-11-29
+
+- feat: closures (nested def and lambda, capture by value) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/231
+- fix: stdlib json floats, fs/process last_error, stdlib import isolation, leading-zero literals by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/233
+- docs: language reference, runtime design, and stdlib reference (en + ja) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/234
+- feat: rwc watch rebuilds and reruns on source changes by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/248
+- feat: warnings with unused-variable, -W, and --warn-as-error by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/249
+- feat: tuple patterns in match by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/250
+- feat: rwc watch に -W / --warn-as-error を追加 by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/251
+- feat: 値 match の網羅性チェック（non-exhaustive-match 警告） by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/252
+- feat: RWLock と CondVar を追加 by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/253
+
 ## [v0.0.13](https://github.com/rwlang-org/rw/compare/v0.0.12...v0.0.13) - 2026-10-12
 
 - feat: garbage collection with the Boehm GC by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/224
