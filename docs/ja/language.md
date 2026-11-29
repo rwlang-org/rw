@@ -67,7 +67,7 @@ def main() -> int:
 | `rwc run FILE [-O N] [--unchecked] [-W no-RULE] [--warn-as-error]` | 一時ディレクトリでビルドして実行し、その終了ステータスを返す。プログラムへ引数は渡せない |
 | `rwc check [-q] [-W no-RULE] [--warn-as-error] FILE...` | 型検査だけを行う。IR 生成もリンクもしない。成功したファイルごとに `FILE: ok` を表示（`-q` で抑止）。1 つでも失敗すれば終了ステータス 1 |
 | `rwc test [PATH...] [-k SUBSTR] [--timeout SEC] [-v]` | `test_*.rw` / `*_test.rw` 内の `test_*` 関数を実行する（[9.4](#94-テストrwc-test-と-assert_eq)） |
-| `rwc watch [--interval SEC] [-O N] [--unchecked] FILE [-- ARGS...]` | `FILE` をビルドして実行し、同じディレクトリの `.rw` ファイルが変わるたびに停止・再ビルド・再実行する。ビルドエラーは表示して次の変更を待つ。Ctrl-C で終了（[spec 72](../specs/72-rwc-watch.md)） |
+| `rwc watch [--interval SEC] [-O N] [--unchecked] [-W no-RULE] [--warn-as-error] FILE [-- ARGS...]` | `FILE` をビルドして実行し、同じディレクトリの `.rw` ファイルが変わるたびに停止・再ビルド・再実行する。ビルドエラーは表示して次の変更を待つ。Ctrl-C で終了（[spec 72](../specs/72-rwc-watch.md)） |
 | `rwc emit-ir FILE [--unchecked]` | 生成した LLVM IR を標準出力に書く |
 | `rwc emit-ast FILE` | エントリモジュールの AST を表示する |
 | `rwc --version` | バージョンを表示する |
@@ -81,9 +81,10 @@ def main() -> int:
   省きます。`build`、`run`、`emit-ir` が受け付けます。
 - `-W no-RULE` / `-W RULE`: 警告ルールを無効化、または再び有効化します。
   現在のルールは `unused-variable`（一度も読まれないローカル変数。`_` で
-  始まる名前は対象外）だけです。`build`、`run`、`check` が受け付けます。
+  始まる名前は対象外）だけです。`build`、`run`、`check`、`watch` が受け付け
+  ます。
 - `--warn-as-error`: 警告をエラーとして報告し、失敗させます。`build`、
-  `run`、`check` が受け付けます。
+  `run`、`check`、`watch` が受け付けます。
 
 警告（`warning[RULE]: ...`）ではビルドは止まりません。
 コンパイラは最初のエラーで止まり、ファイル名・行・桁・キャレット付きの

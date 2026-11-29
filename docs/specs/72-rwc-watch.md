@@ -3,7 +3,8 @@
 Issue: #49
 
 ```
-rwc watch [--interval SECONDS] [-O LEVEL] [--unchecked] FILE [-- ARGS...]
+rwc watch [--interval SECONDS] [-O LEVEL] [--unchecked] [-W [no-]RULE] [--warn-as-error]
+          FILE [-- ARGS...]
 ```
 
 Builds `FILE`, runs it, and does both again whenever a source changes.
@@ -32,7 +33,11 @@ It is the edit, rebuild, rerun loop for servers and small programs.
 - Ctrl-C (`SIGINT`) stops the program and exits with status 0. A `FILE`
   that does not exist at startup is an error (exit status 1).
 
-`-O` and `--unchecked` are as for `rwc build` (specs 70 and 42).
+`-O` and `--unchecked` are as for `rwc build` (specs 70 and 42). `-W` and
+`--warn-as-error` are as for `rwc build` (spec 73): warnings are printed
+before the program starts, and with `--warn-as-error` a warning is a
+failed build, so the program does not start until the warning is fixed.
+Options go before `FILE`; everything after it is passed to the program.
 
 ## Design notes
 

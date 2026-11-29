@@ -70,7 +70,7 @@ are no mutable global variables.
 | `rwc run FILE [-O N] [--unchecked] [-W no-RULE] [--warn-as-error]` | Build in a temporary directory, run it, and return its exit status. No arguments can be passed to the program |
 | `rwc check [-q] [-W no-RULE] [--warn-as-error] FILE...` | Type-check only; no IR generation or linking. Prints `FILE: ok` for each file that passes (`-q` suppresses it). Exit status 1 if any file fails |
 | `rwc test [PATH...] [-k SUBSTR] [--timeout SEC] [-v]` | Run the `test_*` functions in `test_*.rw` / `*_test.rw` files ([9.4](#94-tests-rwc-test-and-assert_eq)) |
-| `rwc watch [--interval SEC] [-O N] [--unchecked] FILE [-- ARGS...]` | Build and run `FILE`, then stop, rebuild, and rerun it whenever a `.rw` file in its directory changes. Build errors are printed and it waits for the next change. Ctrl-C exits ([spec 72](specs/72-rwc-watch.md)) |
+| `rwc watch [--interval SEC] [-O N] [--unchecked] [-W no-RULE] [--warn-as-error] FILE [-- ARGS...]` | Build and run `FILE`, then stop, rebuild, and rerun it whenever a `.rw` file in its directory changes. Build errors are printed and it waits for the next change. Ctrl-C exits ([spec 72](specs/72-rwc-watch.md)) |
 | `rwc emit-ir FILE [--unchecked]` | Write the generated LLVM IR to stdout |
 | `rwc emit-ast FILE` | Print the AST of the entry module |
 | `rwc --version` | Print the version |
@@ -85,9 +85,10 @@ Options:
   ([9.2](#92-run-time-checks)). `build`, `run`, and `emit-ir` accept it.
 - `-W no-RULE` / `-W RULE`: turn a warning rule off or back on. The only
   rule so far is `unused-variable`: a local that is never read (a name
-  starting with `_` is exempt). `build`, `run`, and `check` accept it.
+  starting with `_` is exempt). `build`, `run`, `check`, and `watch`
+  accept it.
 - `--warn-as-error`: report warnings as errors and fail. `build`, `run`,
-  and `check` accept it.
+  `check`, and `watch` accept it.
 
 Warnings (`warning[RULE]: ...`) do not stop the build.
 The compiler stops at the first error and prints a diagnostic with the file

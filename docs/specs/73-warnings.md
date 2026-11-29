@@ -39,7 +39,7 @@ All rules are on by default.
 
 ## Options
 
-`rwc build`, `rwc run`, and `rwc check` accept:
+`rwc build`, `rwc run`, `rwc check`, and `rwc watch` (spec 72) accept:
 
 - `-W no-RULE`: turn `RULE` off. `-W RULE` turns it back on; the last
   option for a rule wins. An unknown rule name is a usage error (exit

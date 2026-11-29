@@ -12,7 +12,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from .diagnostics import CompileError
+from .diagnostics import CompileError, WarningPolicy
 from .driver import compile_source
 
 Snapshot = dict[str, float]
@@ -65,6 +65,7 @@ def watch(
     opt_level: int | None = None,
     report_error: Callable[[CompileError, str, Path], None],
     args: list[str] | None = None,
+    warnings: WarningPolicy | None = None,
 ) -> int:
     """Build and run `entry`; on every change to a `.rw` file in its
     directory, stop the running program and do it again. Runs until
@@ -76,7 +77,7 @@ def watch(
         try:
             while True:
                 snap = snapshot(entry)
-                proc = _start(entry, exe, checked, opt_level, report_error, args)
+                proc = _start(entry, exe, checked, opt_level, report_error, args, warnings)
                 reported = proc is None
                 while True:
                     time.sleep(interval)
@@ -101,17 +102,19 @@ def _start(
     opt_level: int | None,
     report_error: Callable[[CompileError, str, Path], None],
     args: list[str],
+    warnings: WarningPolicy | None = None,
 ) -> subprocess.Popen | None:
     """Compile `entry` to `exe` and start it in its own process group.
     Returns None, after printing the error, when the source does not read
-    or compile."""
+    or compile; with `--warn-as-error`, a warning counts as a failed
+    compile."""
     try:
         source = entry.read_text(encoding="utf-8")
     except OSError as e:
         _say(f"cannot read {entry}: {e.strerror}; waiting for changes")
         return None
     try:
-        compile_source(source, filename=str(entry), output=exe, checked=checked, opt_level=opt_level)
+        compile_source(source, filename=str(entry), output=exe, checked=checked, opt_level=opt_level, warnings=warnings)
     except CompileError as e:
         report_error(e, source, entry)
         _say("build failed; waiting for changes")

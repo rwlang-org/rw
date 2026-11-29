@@ -26,9 +26,9 @@ class Watcher:
     """`rwc watch` in a subprocess, with stdout and stderr merged into a
     queue of lines."""
 
-    def __init__(self, src: Path, *extra: str) -> None:
+    def __init__(self, src: Path, *extra: str, opts: tuple[str, ...] = ()) -> None:
         self.proc = subprocess.Popen(
-            [sys.executable, "-m", "rwc.cli", "watch", "--interval", "0.1", str(src), *extra],
+            [sys.executable, "-m", "rwc.cli", "watch", "--interval", "0.1", *opts, str(src), *extra],
             cwd=REPO,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -110,6 +110,45 @@ def test_passes_arguments(tmp_path):
     w = Watcher(src, "--", "hi")
     try:
         w.expect("hi")
+    finally:
+        assert w.close() == 0
+
+
+UNUSED = 'def main() -> int:\n    x = 1\n    print("{msg}")\n    return 0\n'
+
+
+def test_reports_warnings_and_still_runs(tmp_path):
+    src = tmp_path / "w.rw"
+    src.write_text(UNUSED.format(msg="ran"))
+    w = Watcher(src)
+    try:
+        w.expect("warning[unused-variable]")
+        w.expect("ran")
+    finally:
+        assert w.close() == 0
+
+
+def test_warn_as_error_blocks_the_run_until_fixed(tmp_path):
+    src = tmp_path / "w.rw"
+    src.write_text(UNUSED.format(msg="first"))
+    w = Watcher(src, opts=("--warn-as-error",))
+    try:
+        w.expect("error[unused-variable]")
+        w.expect("build failed")
+        _touch(src, PROG.format(msg="fixed"))
+        w.expect("fixed")
+        assert not any("first" in line for line in w.seen)
+    finally:
+        assert w.close() == 0
+
+
+def test_warning_can_be_disabled(tmp_path):
+    src = tmp_path / "w.rw"
+    src.write_text(UNUSED.format(msg="quiet"))
+    w = Watcher(src, opts=("-W", "no-unused-variable", "--warn-as-error"))
+    try:
+        w.expect("quiet")
+        assert not any("unused" in line for line in w.seen)
     finally:
         assert w.close() == 0
 
