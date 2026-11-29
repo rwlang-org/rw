@@ -255,3 +255,146 @@ void rw_mutex_unlock(rw_mutex *m) {
     }
     pthread_mutex_unlock(&m->mu);
 }
+
+/* ---------- RWLock and CondVar (spec 76) ---------- */
+
+static void pmutex_unlock_commit(rw_fiber_handle *self, void *arg) {
+    (void)self;
+    pthread_mutex_unlock((pthread_mutex_t *)arg);
+}
+
+/* Push w (already filled in) onto q and block until someone wake()s it.
+ * Called with *mu held; returns with it released. */
+static void wait_on(pthread_mutex_t *mu, rw_waitq *q, rw_waiter *w) {
+    q_push(q, w);
+    w->fiber = rw_sched_current_fiber();
+    w->done = 0;
+    if (w->fiber) {
+        rw_sched_park_commit(pmutex_unlock_commit, mu);  /* releases *mu */
+        return;
+    }
+    pthread_cond_init(&w->cv, NULL);
+    while (!w->done) pthread_cond_wait(&w->cv, mu);
+    pthread_cond_destroy(&w->cv);
+    pthread_mutex_unlock(mu);
+}
+
+/* A waiter's `value` tells what it waits for. */
+static char RW_WANT_WRITE;
+#define WANTS_WRITE(w) ((w)->value == &RW_WANT_WRITE)
+
+struct rw_rwlock {
+    pthread_mutex_t mu;
+    int64_t  readers;   /* holders of the read lock */
+    int      writer;    /* 1 while the write lock is held */
+    rw_waitq waiters;   /* FIFO of readers and writers */
+};
+
+rw_rwlock *rw_rwlock_new(void) {
+    rw_rwlock *l = (rw_rwlock *)rw_gc_alloc(sizeof *l);
+    pthread_mutex_init(&l->mu, NULL);
+    return l;
+}
+
+/* Hand the lock to waiters at the head of the queue: one writer once the
+ * lock is free, or every reader up to the next writer while no writer
+ * holds it. Called with l->mu held. */
+static void rwlock_grant(rw_rwlock *l) {
+    rw_waiter *w;
+    while ((w = l->waiters.head) != NULL && !l->writer) {
+        if (WANTS_WRITE(w)) {
+            if (l->readers > 0) return;
+            l->writer = 1;
+            wake(q_pop(&l->waiters));
+            return;
+        }
+        l->readers++;
+        wake(q_pop(&l->waiters));
+    }
+}
+
+void rw_rwlock_lock_read(rw_rwlock *l) {
+    pthread_mutex_lock(&l->mu);
+    /* A queued writer goes first, so a stream of readers cannot starve it. */
+    if (!l->writer && !l->waiters.head) {
+        l->readers++;
+        pthread_mutex_unlock(&l->mu);
+        return;
+    }
+    rw_waiter w;
+    w.value = NULL;
+    wait_on(&l->mu, &l->waiters, &w);   /* rwlock_grant counted us in */
+}
+
+void rw_rwlock_lock_write(rw_rwlock *l) {
+    pthread_mutex_lock(&l->mu);
+    if (!l->writer && l->readers == 0 && !l->waiters.head) {
+        l->writer = 1;
+        pthread_mutex_unlock(&l->mu);
+        return;
+    }
+    rw_waiter w;
+    w.value = &RW_WANT_WRITE;
+    wait_on(&l->mu, &l->waiters, &w);   /* rwlock_grant set l->writer */
+}
+
+void rw_rwlock_unlock_read(rw_rwlock *l) {
+    pthread_mutex_lock(&l->mu);
+    if (l->readers == 0) {
+        pthread_mutex_unlock(&l->mu);
+        fputs("rw: read unlock of an RWLock that is not read-locked\n", stderr);
+        abort();
+    }
+    l->readers--;
+    rwlock_grant(l);
+    pthread_mutex_unlock(&l->mu);
+}
+
+void rw_rwlock_unlock_write(rw_rwlock *l) {
+    pthread_mutex_lock(&l->mu);
+    if (!l->writer) {
+        pthread_mutex_unlock(&l->mu);
+        fputs("rw: write unlock of an RWLock that is not write-locked\n", stderr);
+        abort();
+    }
+    l->writer = 0;
+    rwlock_grant(l);
+    pthread_mutex_unlock(&l->mu);
+}
+
+struct rw_cond {
+    pthread_mutex_t mu;
+    rw_waitq waiters;
+};
+
+rw_cond *rw_cond_new(void) {
+    rw_cond *c = (rw_cond *)rw_gc_alloc(sizeof *c);
+    pthread_mutex_init(&c->mu, NULL);
+    return c;
+}
+
+void rw_cond_wait(rw_cond *c, rw_mutex *m) {
+    rw_waiter w;
+    w.value = NULL;
+    /* Enqueue before releasing m: a signal sent after m is released must
+     * find us in the queue. The signaller needs c->mu to pop us, and
+     * wait_on releases c->mu only once we are parked. */
+    pthread_mutex_lock(&c->mu);
+    rw_mutex_unlock(m);                 /* aborts if m is not locked */
+    wait_on(&c->mu, &c->waiters, &w);
+    rw_mutex_lock(m);
+}
+
+void rw_cond_signal(rw_cond *c) {
+    pthread_mutex_lock(&c->mu);
+    rw_waiter *w = q_pop(&c->waiters);
+    if (w) wake(w);
+    pthread_mutex_unlock(&c->mu);
+}
+
+void rw_cond_broadcast(rw_cond *c) {
+    pthread_mutex_lock(&c->mu);
+    rw_waiter *w;
+    while ((w = q_pop(&c->waiters)) != NULL) wake(w);
+    pthread_mutex_unlock(&c->mu);
+}

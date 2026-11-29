@@ -68,8 +68,8 @@ def llvm_type_of(t: T.Type) -> ir.Type:
         return I8P  # pointer to a heap hash table (spec 31)
     if isinstance(t, T.ChannelType):
         return I8P  # pointer to a runtime channel (spec 44)
-    if t is T.MUTEX:
-        return I8P  # pointer to a runtime mutex (spec 46)
+    if t is T.MUTEX or t is T.RWLOCK or t is T.CONDVAR:
+        return I8P  # pointer to a runtime lock (specs 46 and 76)
     if isinstance(t, T.TupleType):
         return ir.LiteralStructType([llvm_type_of(e) for e in t.elems])  # by value (spec 37)
     if isinstance(t, T.FunctionType):
@@ -174,6 +174,15 @@ class IRGen:
         self._rw_mutex_lock = ir.Function(m, ir.FunctionType(ir.VoidType(), [I8P]), "rw_mutex_lock")
         self._rw_mutex_unlock = ir.Function(m, ir.FunctionType(ir.VoidType(), [I8P]), "rw_mutex_unlock")
         self._rw_mutex_try_lock = ir.Function(m, ir.FunctionType(I8, [I8P]), "rw_mutex_try_lock")
+        # RWLock and CondVar (spec 76)
+        self._rw_rwlock_new = ir.Function(m, ir.FunctionType(I8P, []), "rw_rwlock_new")
+        self._rw_cond_new = ir.Function(m, ir.FunctionType(I8P, []), "rw_cond_new")
+        self._rw_cond_wait = ir.Function(m, ir.FunctionType(ir.VoidType(), [I8P, I8P]), "rw_cond_wait")
+        self._rw_lock_ops = {
+            name: ir.Function(m, ir.FunctionType(ir.VoidType(), [I8P]), f"rw_{name}")
+            for name in ("rwlock_lock_read", "rwlock_unlock_read", "rwlock_lock_write",
+                         "rwlock_unlock_write", "cond_signal", "cond_broadcast")
+        }
         # await_any (spec 45)
         self._rw_await_any = ir.Function(
             m, ir.FunctionType(I64, [RW_LIST_INT_TY.as_pointer()]), "rw_await_any")
@@ -1547,6 +1556,10 @@ class IRGen:
             "mutex_lock": self._rw_mutex_lock,
             "mutex_unlock": self._rw_mutex_unlock,
             "mutex_try_lock": self._rw_mutex_try_lock,
+            "rwlock_new": self._rw_rwlock_new,
+            "cond_new": self._rw_cond_new,
+            "cond_wait": self._rw_cond_wait,
+            **self._rw_lock_ops,
             "os_setenv": self._rw_os_setenv,
             "os_exit": self._rw_os_exit,
             "os_getcwd": self._rw_os_getcwd,

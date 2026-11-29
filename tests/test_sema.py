@@ -2364,3 +2364,27 @@ def test_await_all_any_errors(body, msg):
 ])
 def test_with_defer_errors(src, msg):
     assert msg in err(src).diagnostic.message
+
+
+def test_rwlock_and_condvar_types():
+    src = (
+        "class S:\n    l: RWLock\n    c: CondVar\n    m: Mutex\n"
+        "def main() -> int:\n"
+        "    s = S(rwlock_new(), cond_new(), mutex_new())\n"
+        "    rwlock_lock_read(s.l)\n    rwlock_unlock_read(s.l)\n"
+        "    rwlock_lock_write(s.l)\n    rwlock_unlock_write(s.l)\n"
+        "    mutex_lock(s.m)\n    cond_signal(s.c)\n    cond_broadcast(s.c)\n"
+        "    cond_wait(s.c, s.m)\n    mutex_unlock(s.m)\n"
+        "    return 0\n"
+    )
+    check(src)
+
+
+def test_cond_wait_needs_a_mutex():
+    e = err("def main() -> int:\n    c = cond_new()\n    cond_wait(c, rwlock_new())\n    return 0\n")
+    assert "RWLock" in e.diagnostic.message
+
+
+def test_with_rejects_rwlock():
+    e = err("def main() -> int:\n    l = rwlock_new()\n    with l:\n        print(1)\n    return 0\n")
+    assert "with needs a Mutex" in e.diagnostic.message

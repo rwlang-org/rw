@@ -34,6 +34,8 @@ STRING = _Primitive("string")
 VOID = _Primitive("void")
 BYTES = _Primitive("Bytes")
 MUTEX = _Primitive("Mutex")  # a reference to a runtime lock (spec 46)
+RWLOCK = _Primitive("RWLock")  # a reference to a runtime reader-writer lock (spec 76)
+CONDVAR = _Primitive("CondVar")  # a reference to a runtime condition variable (spec 76)
 
 
 @dataclass(eq=False)
