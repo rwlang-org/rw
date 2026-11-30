@@ -8,9 +8,9 @@
 - feat: rwc watch rebuilds and reruns on source changes by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/248
 - feat: warnings with unused-variable, -W, and --warn-as-error by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/249
 - feat: tuple patterns in match by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/250
-- feat: rwc watch に -W / --warn-as-error を追加 by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/251
-- feat: 値 match の網羅性チェック（non-exhaustive-match 警告） by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/252
-- feat: RWLock と CondVar を追加 by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/253
+- feat: -W and --warn-as-error for rwc watch by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/251
+- feat: non-exhaustive-match warning for value match by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/252
+- feat: RWLock and CondVar by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/253
 
 ## [v0.0.13](https://github.com/rwlang-org/rw/compare/v0.0.12...v0.0.13) - 2026-10-12
 
