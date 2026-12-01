@@ -51,7 +51,7 @@ class _Desugarer:
         if isinstance(s, A.LocalFunc):
             s.func.body = self._block(s.func.body)
             return [s]
-        if isinstance(s, A.ValueMatch):
+        if isinstance(s, (A.ValueMatch, A.SelectStmt)):
             for arm in s.arms:
                 arm.body = self._block(arm.body)
             return [s]

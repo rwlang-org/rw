@@ -162,6 +162,7 @@ Some None Ok Err
 | `Dict`, `Callable`, `Channel`, `tuple` / `Tuple` | 型の位置で `[` が続くとき |
 | `Mutex` | 型名として |
 | `range` | `for x in range(...)` のヘッダ内だけ |
+| `select` | `select:` だけの行で文として（[6.3](#63-チャネル)） |
 | `self` | メソッドの第 1 引数 |
 | `_` | タプル分解で値を捨てる、値の `match` でワイルドカード |
 | `str` など組み込み関数名 | 関数呼び出しとして（[8 章](#8-組み込み関数リファレンス)） |
@@ -1126,10 +1127,40 @@ def main() -> int:
 - `for v in ch:` は閉じられて空になるまで受信します。`len(ch)` はバッファ
   中の値の数です。
 - ブロックするとファイバーは待機状態になり、ワーカーは他を実行します。
-  メインスレッドからも送受信できます。`select` やタイムアウト付きの送受信は
-  ありません。
+  メインスレッドからも送受信できます。タイムアウト付きの送受信はありません。
 
-詳細: [spec 44](../specs/44-channels.md)
+`select` は複数のチャネルを同時に待ち、最初に受信できたチャネルの腕を
+実行します。
+
+```rw
+def worker(jobs: Channel[int], quit: Channel[int]) -> int:
+    done = 0
+    while true:
+        select:
+            case chan_recv(jobs) as job:
+                match job:
+                    case Some(n):
+                        done += n
+                    case None:
+                        return done
+            case chan_recv(quit):
+                return done
+    return done
+```
+
+- 各腕は `case chan_recv(ch) as name:` と書きます。`name` は
+  `chan_recv(ch)` が返すのと同じ `Option[T]` で、チャネルが閉じて空になると
+  `None` です。`as name` は省略できます。
+- 最後に `case _:` を置くと、受信できるチャネルがないときにその腕を実行
+  します。この場合 `select` は待ちません。
+- 複数のチャネルが受信できるときは、ランダムに 1 つ選びます。要素の型が
+  異なるチャネルを混ぜてもかまいません。
+- 閉じたチャネルは常に受信できる状態なので、ループで選び続けると毎回
+  `None` が返ります。
+- `select` はキーワードではなく、`select:` だけの行が文の始まりになります。
+  送信の腕はありません。
+
+詳細: [spec 44](../specs/44-channels.md)、[spec 78](../specs/78-select.md)
 
 ### 6.4 Mutex、RWLock、CondVar
 
@@ -1645,7 +1676,7 @@ def test_add() -> void:
 | レコード・関数値・クロージャ | [20](../specs/20-records.md), [21](../specs/21-function-values.md), [33](../specs/33-methods.md), [71](../specs/71-closures.md) |
 | 変換と演算 | [26](../specs/26-conversions.md), [42](../specs/42-checked-division.md) |
 | モジュール | [17](../specs/17-namespaced-imports.md), [54](../specs/54-stdlib-bufio.md) |
-| 並行処理 | [39](../specs/39-sleep-and-clocks.md), [44](../specs/44-channels.md), [45](../specs/45-await-all-any.md), [46](../specs/46-mutex.md), [76](../specs/76-rwlock-condvar.md) |
+| 並行処理 | [39](../specs/39-sleep-and-clocks.md), [44](../specs/44-channels.md), [45](../specs/45-await-all-any.md), [46](../specs/46-mutex.md), [76](../specs/76-rwlock-condvar.md), [78](../specs/78-select.md) |
 | I/O とネットワーク | [12](../specs/12-netpoller-tcp.md), [15](../specs/15-file-io.md), [16](../specs/16-async-file-io.md), [25](../specs/25-blocking-fd-offload.md), [50](../specs/50-dial-listen-open.md), [51](../specs/51-io-errors.md), [52](../specs/52-write-all.md), [53](../specs/53-io-timeouts.md), [56](../specs/56-socket-options.md), [69](../specs/69-udp.md) |
 | OS・プロセス・ファイルシステム | [40](../specs/40-os-api.md), [43](../specs/43-random.md), [57](../specs/57-signals-graceful-shutdown.md), [59](../specs/59-fs-path.md), [61](../specs/61-process.md) |
 | 標準ライブラリ・Web | [58](../specs/58-json.md), [60](../specs/60-log.md), [62](../specs/62-url-web-requests.md), [63](../specs/63-web-static-middleware.md), [64](../specs/64-web-keepalive.md), [65](../specs/65-web-chunked-requests.md), [66](../specs/66-template.md) |

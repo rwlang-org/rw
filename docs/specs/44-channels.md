@@ -21,7 +21,7 @@ primitive Go programs are built on.
 
 ## Non-Goals
 
-- `select` over several channels (#27), send / receive with timeouts
+- `select` over several channels (#27; receives landed in spec 78), send / receive with timeouts
 - Directional channel types (send-only / receive-only)
 - Unbounded channels
 

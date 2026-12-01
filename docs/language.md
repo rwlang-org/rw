@@ -172,6 +172,7 @@ These names are not keywords, but have a special meaning in certain positions.
 | `Dict`, `Callable`, `Channel`, `tuple` / `Tuple` | in type position, followed by `[` |
 | `Mutex` | as a type name |
 | `range` | only in a `for x in range(...)` header |
+| `select` | as a statement, on a line that is exactly `select:` ([6.3](#63-channels)) |
 | `self` | the first parameter of a method |
 | `_` | discards a value in tuple unpacking; a wildcard in a value `match` |
 | `str` and the other builtin names | as function calls ([chapter 8](#8-builtin-function-reference)) |
@@ -1164,9 +1165,40 @@ def main() -> int:
 - `for v in ch:` receives until the channel is closed and empty. `len(ch)` is
   the number of buffered values.
 - A blocked fiber parks, and its worker runs others. The main thread can send
-  and receive too. There is no `select` and no send / receive with a timeout.
+  and receive too. There is no send / receive with a timeout.
 
-Details: [spec 44](specs/44-channels.md)
+`select` waits on several channels at once and runs the arm of the first one
+that can deliver:
+
+```rw
+def worker(jobs: Channel[int], quit: Channel[int]) -> int:
+    done = 0
+    while true:
+        select:
+            case chan_recv(jobs) as job:
+                match job:
+                    case Some(n):
+                        done += n
+                    case None:
+                        return done
+            case chan_recv(quit):
+                return done
+    return done
+```
+
+- Each arm is `case chan_recv(ch) as name:`, where `name` is an
+  `Option[T]` exactly as `chan_recv(ch)` would return (`None` once the
+  channel is closed and drained). `as name` may be left out.
+- An optional last `case _:` runs when no channel is ready; with it the
+  select never waits.
+- When several channels are ready, one is chosen at random. The channels may
+  have different element types.
+- A closed channel is always ready, so a loop that keeps selecting on it
+  sees `None` again each time.
+- `select` is not a keyword; only a line that is exactly `select:` starts the
+  statement. There are no send cases.
+
+Details: [spec 44](specs/44-channels.md), [spec 78](specs/78-select.md)
 
 ### 6.4 Mutex, RWLock, and CondVar
 
@@ -1689,7 +1721,7 @@ inference, no `for`, and so on).
 | Records, function values, closures | [20](specs/20-records.md), [21](specs/21-function-values.md), [33](specs/33-methods.md), [71](specs/71-closures.md) |
 | Conversions and arithmetic | [26](specs/26-conversions.md), [42](specs/42-checked-division.md) |
 | Modules | [17](specs/17-namespaced-imports.md), [54](specs/54-stdlib-bufio.md) |
-| Concurrency | [39](specs/39-sleep-and-clocks.md), [44](specs/44-channels.md), [45](specs/45-await-all-any.md), [46](specs/46-mutex.md), [76](specs/76-rwlock-condvar.md) |
+| Concurrency | [39](specs/39-sleep-and-clocks.md), [44](specs/44-channels.md), [45](specs/45-await-all-any.md), [46](specs/46-mutex.md), [76](specs/76-rwlock-condvar.md), [78](specs/78-select.md) |
 | I/O and networking | [12](specs/12-netpoller-tcp.md), [15](specs/15-file-io.md), [16](specs/16-async-file-io.md), [25](specs/25-blocking-fd-offload.md), [50](specs/50-dial-listen-open.md), [51](specs/51-io-errors.md), [52](specs/52-write-all.md), [53](specs/53-io-timeouts.md), [56](specs/56-socket-options.md), [69](specs/69-udp.md) |
 | OS, processes, file system | [40](specs/40-os-api.md), [43](specs/43-random.md), [57](specs/57-signals-graceful-shutdown.md), [59](specs/59-fs-path.md), [61](specs/61-process.md) |
 | Standard library and web | [58](specs/58-json.md), [60](specs/60-log.md), [62](specs/62-url-web-requests.md), [63](specs/63-web-static-middleware.md), [64](specs/64-web-keepalive.md), [65](specs/65-web-chunked-requests.md), [66](specs/66-template.md) |
