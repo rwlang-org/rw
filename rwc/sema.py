@@ -757,7 +757,7 @@ class Sema:
                 inner = getattr(s, attr, None)
                 if isinstance(inner, list):
                     self._reject_nested_defer(inner, False)
-            if isinstance(s, A.ValueMatch):
+            if isinstance(s, (A.ValueMatch, A.SelectStmt)):
                 for arm in s.arms:
                     self._reject_nested_defer(arm.body, False)
 
@@ -976,6 +976,9 @@ class Sema:
 
         if isinstance(stmt, A.ValueMatch):
             return self._check_value_match(fn, stmt, locals_, ret_ty)
+
+        if isinstance(stmt, A.SelectStmt):
+            return self._check_select(fn, stmt, locals_, ret_ty)
 
         if isinstance(stmt, A.Defer):
             self._check_stmt(fn, stmt.stmt, locals_, ret_ty)
@@ -2201,6 +2204,30 @@ class Sema:
                 code="non-exhaustive-match",
             ))
         return missing is None and all_return
+
+    def _check_select(self, fn: A.FuncDef, stmt: A.SelectStmt,
+                      locals_: Dict[str, T.Type], ret_ty: T.Type) -> bool:
+        """select over channel receives (spec 78). Exactly one arm runs, so
+        it returns when every arm does."""
+        all_return = True
+        for arm in stmt.arms:
+            arm_locals = dict(locals_)
+            if arm.chan is not None:
+                ct = self._check_expr(fn, arm.chan, locals_)
+                if not isinstance(ct, T.ChannelType):
+                    raise CompileError(Diagnostic(
+                        self.filename, arm.line, arm.col, 4,
+                        f"chan_recv in a select needs a Channel, found `{ct}`",
+                    ))
+                if arm.bind is not None:
+                    if arm.bind in locals_:
+                        raise CompileError(Diagnostic(
+                            self.filename, arm.line, arm.col, 4,
+                            f"variable `{arm.bind}` already declared",
+                        ))
+                    arm_locals[arm.bind] = T.option_of(ct.elem)
+            all_return = self._check_block(fn, arm.body, arm_locals, ret_ty) and all_return
+        return all_return
 
     def _check_tuple_pattern(self, fn: A.FuncDef, pat: A.TuplePattern, ty: T.Type,
                              binds: Dict[str, T.Type], locals_: Dict[str, T.Type]) -> bool:

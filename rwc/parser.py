@@ -466,6 +466,9 @@ class Parser:
             return self.parse_for()
         if t.kind == TokenKind.KW_MATCH:
             return self.parse_match()
+        if (t.kind == TokenKind.IDENT and t.value == "select"
+                and self.peek(1).kind == TokenKind.COLON and self.peek(2).kind == TokenKind.NEWLINE):
+            return self.parse_select()
         if t.kind == TokenKind.KW_ASSERT:
             return self.parse_assert()
         if t.kind == TokenKind.KW_DEFER:
@@ -772,6 +775,45 @@ class Parser:
             ok_var, ok_block, err_var, err_block,
             kw.line, kw.col,
         )
+
+    def parse_select(self) -> A.SelectStmt:
+        """`select:` with `case chan_recv(e) [as name]:` arms and an optional
+        final `case _:` (spec 78)."""
+        kw = self.eat(TokenKind.IDENT)
+        self.eat(TokenKind.COLON)
+        self.eat(TokenKind.NEWLINE)
+        self.eat(TokenKind.INDENT, "indented select body")
+        arms: List[A.SelectArm] = []
+        while self.cur.kind != TokenKind.DEDENT:
+            if self.cur.kind == TokenKind.NEWLINE:
+                self.i += 1
+                continue
+            case_tok = self.eat(TokenKind.KW_CASE, "`case` arm in select body")
+            if arms and arms[-1].chan is None:
+                raise ParserError("`case _:` must be the last arm of a select",
+                                  case_tok.line, case_tok.col, 4)
+            t = self.cur
+            chan: Optional[A.Expr] = None
+            bind: Optional[str] = None
+            if t.kind == TokenKind.IDENT and t.value == "_":
+                self.i += 1
+            elif t.kind == TokenKind.IDENT and t.value == "chan_recv" and self.peek(1).kind == TokenKind.LPAREN:
+                self.i += 2
+                chan = self.parse_expr()
+                self.eat(TokenKind.RPAREN, "')' after the channel")
+                if self.match(TokenKind.KW_AS):
+                    bind = self.eat(TokenKind.IDENT, "name after 'as'").value
+            else:
+                raise ParserError("a select case must be `chan_recv(ch) as name` or `_`",
+                                  t.line, t.col, max(1, len(t.value)))
+            self.eat(TokenKind.COLON, "':' after select case")
+            self.eat(TokenKind.NEWLINE)
+            body = self.parse_block()
+            arms.append(A.SelectArm(chan, bind, body, case_tok.line, case_tok.col))
+        self.eat(TokenKind.DEDENT)
+        if not any(a.chan is not None for a in arms):
+            raise ParserError("a select needs at least one `chan_recv` case", kw.line, kw.col, 6)
+        return A.SelectStmt(arms, kw.line, kw.col)
 
     # Compound assignment operator token -> the binary operator (spec 27).
     _COMPOUND_OPS = {
