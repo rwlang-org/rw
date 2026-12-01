@@ -76,6 +76,23 @@ class ClassType(Type):
         return None
 
 
+class EnumType(Type):
+    """A user-declared enum (spec 77): a value is the index of one of
+    `variants`. Compared by identity, like ClassType."""
+
+    def __init__(self, name: str, module: Optional[str], variants: List[str]) -> None:
+        self.name = name if module is None else f"{module}.{name}"
+        self.short_name = name
+        self.module = module
+        self.variants = variants
+
+    def __eq__(self, other: object) -> bool:
+        return self is other
+
+    def __hash__(self) -> int:
+        return id(self)
+
+
 class FunctionType(Type):
     """`Callable[[P1, ..., Pn], R]`: a pointer to a top-level function
     (spec 21). Compared structurally through its display name."""
