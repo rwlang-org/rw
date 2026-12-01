@@ -39,8 +39,8 @@ FN_VALUE_TY = ir.LiteralStructType([I8P, I8P])
 
 
 def llvm_type_of(t: T.Type) -> ir.Type:
-    if t is T.INT:
-        return I64
+    if t is T.INT or isinstance(t, T.EnumType):
+        return I64  # an enum value is its variant index (spec 77)
     if t is T.FLOAT:
         return F64
     if t is T.BOOL:
@@ -1324,7 +1324,7 @@ class IRGen:
         r = self._emit_expr(expr.right, ctx)
         lty = self.sema.expr_types[id(expr.left)]
         is_float = lty is T.FLOAT
-        is_int = lty is T.INT
+        is_int = lty is T.INT or isinstance(lty, T.EnumType)
         is_str = lty is T.STRING
         is_strlike = lty is T.STRING or lty is T.BYTES
 
