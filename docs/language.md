@@ -1626,6 +1626,13 @@ Details: [spec 18](specs/18-string-search.md), [spec 28](specs/28-string-builtin
 
 Convert an `int` argument with `float(n)`.
 
+For any integer type `T` ([5.11](#511-overflow-aware-arithmetic)):
+
+| Function | Description |
+|---|---|
+| `checked_add` / `checked_sub` / `checked_mul` `(a: T, b: T) -> Option[T]` | the exact result, or `None` if it does not fit |
+| `saturating_add` / `saturating_sub` / `saturating_mul` `(a: T, b: T) -> T` | the exact result clamped to the range of `T` |
+
 ### 8.8 Time
 
 | Function | Description |

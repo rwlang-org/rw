@@ -1589,6 +1589,13 @@ I/O 系の関数が返す「ハンドル」は `int` です。現在は OS の f
 
 `int` を渡すときは `float(n)` で変換します。
 
+`T` は任意の整数型です（[5.11](#511-オーバーフローを扱う演算)）。
+
+| 関数 | 説明 |
+|---|---|
+| `checked_add` / `checked_sub` / `checked_mul` `(a: T, b: T) -> Option[T]` | 正確な結果。収まらなければ `None` |
+| `saturating_add` / `saturating_sub` / `saturating_mul` `(a: T, b: T) -> T` | 正確な結果を `T` の範囲に丸めた値 |
+
 ### 8.8 時間
 
 | 関数 | 説明 |
