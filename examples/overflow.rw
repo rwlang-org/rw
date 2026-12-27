@@ -1,0 +1,41 @@
+# `+`, `-`, and `*` wrap; checked_* detects an overflow and saturating_*
+# clamps it (spec 83).
+
+INT_MAX: int = 9223372036854775807
+
+def show(r: Option[int]) -> string:
+    match r:
+        case Some(v):
+            return str(v)
+        case None:
+            return "overflow"
+
+def total(prices: List[int]) -> Option[int]:
+    sum = 0
+    for p in prices:
+        sum = checked_add(sum, p)?
+    return Some(sum)
+
+def main() -> int:
+    # The operators wrap.
+    print(INT_MAX + 1)
+
+    print(show(checked_add(INT_MAX, 0)))
+    print(show(checked_add(INT_MAX, 1)))
+    print(show(checked_sub(-INT_MAX, 2)))
+    print(show(checked_mul(3037000500, 3037000500)))
+    print(show(checked_mul(-3, 7)))
+
+    # `?` stops at the first overflow.
+    print(show(total([100, 250, 30])))
+    print(show(total([INT_MAX, 1, -1])))
+
+    # Saturating arithmetic stays at the end of the range.
+    level: u8 = 250
+    print(saturating_add(level, 10))
+    print(saturating_sub(level, 255))
+    low: i8 = -100
+    print(saturating_mul(low, 2))
+    print(saturating_sub(low, -100))
+    print(saturating_mul(INT_MAX, -2))
+    return 0
