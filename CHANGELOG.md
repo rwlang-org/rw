@@ -1,5 +1,9 @@
 # Changelog
 
+## [v0.1.0](https://github.com/rwlang-org/rw/compare/v0.0.15...v0.1.0) - 2026-12-27
+
+- docs: roadmap, and refresh the README for 0.1 by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/260
+
 ## [v0.0.15](https://github.com/rwlang-org/rw/compare/v0.0.14...v0.0.15) - 2026-12-27
 
 - **Language**: enums, sized integers (`i8`–`u64`) with `checked_*` / `saturating_*` arithmetic, the `?` operator for `Option` / `Result`, and C calls through `extern "c"`.
