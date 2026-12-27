@@ -1,5 +1,15 @@
 # Changelog
 
+## [v0.1.0](https://github.com/rwlang-org/rw/compare/v0.0.15...v0.1.0) - 2026-12-27
+
+- The first minor release of rw: a statically typed, Python-flavored language with fibers, channels, and `select`, compiled to native code. The code is the same as v0.0.15.
+- 0.1 covers small command-line tools and network servers. The new [roadmap](https://github.com/rwlang-org/rw/blob/main/docs/roadmap.md) lists what is included, the known limits, and what comes next; 0.x minor releases may still break programs.
+- Standalone binaries for macOS arm64 and Linux x86_64 / arm64 need only clang and the Boehm GC. The README shows how to start with them.
+
+### Changes
+
+- docs: roadmap, and refresh the README for 0.1 by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/260
+
 ## [v0.0.15](https://github.com/rwlang-org/rw/compare/v0.0.14...v0.0.15) - 2026-12-27
 
 - **Language**: enums, sized integers (`i8`–`u64`) with `checked_*` / `saturating_*` arithmetic, the `?` operator for `Option` / `Result`, and C calls through `extern "c"`.
