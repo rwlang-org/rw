@@ -38,7 +38,8 @@ def main() -> int:
             print("on")
         case false:
             print("off")
-    # No arm matches: nothing runs, as in Python.
+    # No arm matches: nothing runs, as in Python (rwc warns:
+    # non-exhaustive-match).
     match 42:
         case 1:
             print("never")

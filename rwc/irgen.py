@@ -39,8 +39,8 @@ FN_VALUE_TY = ir.LiteralStructType([I8P, I8P])
 
 
 def llvm_type_of(t: T.Type) -> ir.Type:
-    if t is T.INT:
-        return I64
+    if t is T.INT or isinstance(t, T.EnumType):
+        return I64  # an enum value is its variant index (spec 77)
     if t is T.FLOAT:
         return F64
     if t is T.BOOL:
@@ -68,8 +68,8 @@ def llvm_type_of(t: T.Type) -> ir.Type:
         return I8P  # pointer to a heap hash table (spec 31)
     if isinstance(t, T.ChannelType):
         return I8P  # pointer to a runtime channel (spec 44)
-    if t is T.MUTEX:
-        return I8P  # pointer to a runtime mutex (spec 46)
+    if t is T.MUTEX or t is T.RWLOCK or t is T.CONDVAR:
+        return I8P  # pointer to a runtime lock (specs 46 and 76)
     if isinstance(t, T.TupleType):
         return ir.LiteralStructType([llvm_type_of(e) for e in t.elems])  # by value (spec 37)
     if isinstance(t, T.FunctionType):
@@ -174,6 +174,15 @@ class IRGen:
         self._rw_mutex_lock = ir.Function(m, ir.FunctionType(ir.VoidType(), [I8P]), "rw_mutex_lock")
         self._rw_mutex_unlock = ir.Function(m, ir.FunctionType(ir.VoidType(), [I8P]), "rw_mutex_unlock")
         self._rw_mutex_try_lock = ir.Function(m, ir.FunctionType(I8, [I8P]), "rw_mutex_try_lock")
+        # RWLock and CondVar (spec 76)
+        self._rw_rwlock_new = ir.Function(m, ir.FunctionType(I8P, []), "rw_rwlock_new")
+        self._rw_cond_new = ir.Function(m, ir.FunctionType(I8P, []), "rw_cond_new")
+        self._rw_cond_wait = ir.Function(m, ir.FunctionType(ir.VoidType(), [I8P, I8P]), "rw_cond_wait")
+        self._rw_lock_ops = {
+            name: ir.Function(m, ir.FunctionType(ir.VoidType(), [I8P]), f"rw_{name}")
+            for name in ("rwlock_lock_read", "rwlock_unlock_read", "rwlock_lock_write",
+                         "rwlock_unlock_write", "cond_signal", "cond_broadcast")
+        }
         # await_any (spec 45)
         self._rw_await_any = ir.Function(
             m, ir.FunctionType(I64, [RW_LIST_INT_TY.as_pointer()]), "rw_await_any")
@@ -720,7 +729,27 @@ class IRGen:
         for arm in stmt.arms:
             body_bb = ctx.function.append_basic_block("vmatch.arm")
             next_bb = ctx.function.append_basic_block("vmatch.next")
-            if arm.patterns:
+            binds: List[Tuple[str, ir.Value, T.Type]] = []
+            if arm.tuple_pats:
+                # OR over the alternatives of the AND of each one's tests; an
+                # alternative without tests matches everything.
+                hit = None
+                always = False
+                for tp in arm.tuple_pats:
+                    tests: List[ir.Value] = []
+                    self._tuple_pattern_tests(tp, v, tt, tests, binds, ctx)
+                    if not tests:
+                        always = True
+                        continue
+                    alt = tests[0]
+                    for t in tests[1:]:
+                        alt = b.and_(alt, t)
+                    hit = alt if hit is None else b.or_(hit, alt)
+                if always or hit is None:
+                    b.branch(body_bb)
+                else:
+                    b.cbranch(hit, body_bb, next_bb)
+            elif arm.patterns:
                 hit = None
                 for p in arm.patterns:
                     pv = self._emit_expr(p, ctx)
@@ -733,23 +762,46 @@ class IRGen:
             else:
                 b.branch(body_bb)
             b.position_at_end(body_bb)
-            saved = None
             if arm.bind is not None:
-                slot = ctx.alloca(llvm_type_of(tt), name=arm.bind)
-                b.store(v, slot)
-                saved = ctx.locals.get(arm.bind)
-                ctx.locals[arm.bind] = slot
+                binds.append((arm.bind, v, tt))
+            saved = []
+            for name, val, ty in binds:
+                slot = ctx.alloca(llvm_type_of(ty), name=name)
+                b.store(val, slot)
+                saved.append((name, ctx.locals.get(name)))
+                ctx.locals[name] = slot
             self._emit_block(arm.body, ctx)
-            if arm.bind is not None:
-                if saved is None:
-                    ctx.locals.pop(arm.bind, None)
+            for name, old in saved:
+                if old is None:
+                    ctx.locals.pop(name, None)
                 else:
-                    ctx.locals[arm.bind] = saved
+                    ctx.locals[name] = old
             if not b.block.is_terminated:
                 b.branch(end_bb)
             b.position_at_end(next_bb)
         b.branch(end_bb)  # no arm matched
         b.position_at_end(end_bb)
+
+    def _tuple_pattern_tests(self, pat: A.TuplePattern, v: ir.Value, ty: T.Type,
+                             tests: List[ir.Value], binds: List[Tuple[str, ir.Value, T.Type]],
+                             ctx: "FunctionCtx") -> None:
+        """Equality tests for the literals in `pat` and the values its names
+        bind, for the tuple value `v` (spec 74)."""
+        b = ctx.builder
+        assert isinstance(ty, T.TupleType)
+        for i, (p, et) in enumerate(zip(pat.elems, ty.elems, strict=True)):
+            ev = b.extract_value(v, i)
+            if isinstance(p, A.TuplePattern):
+                self._tuple_pattern_tests(p, ev, et, tests, binds, ctx)
+            elif isinstance(p, A.Name):
+                if p.name != "_":
+                    binds.append((p.name, ev, et))
+            else:
+                pv = self._emit_expr(p, ctx)
+                if et is T.STRING:
+                    tests.append(b.icmp_unsigned("!=", b.call(self._rw_str_eq, [ev, pv]), ir.Constant(I8, 0)))
+                else:
+                    tests.append(b.icmp_signed("==", ev, pv))
 
     def _emit_arm(self, var_name, block, payload, payload_ty, ctx, end_bb):
         """Emit one match arm. var_name=None means no payload binding."""
@@ -1272,7 +1324,7 @@ class IRGen:
         r = self._emit_expr(expr.right, ctx)
         lty = self.sema.expr_types[id(expr.left)]
         is_float = lty is T.FLOAT
-        is_int = lty is T.INT
+        is_int = lty is T.INT or isinstance(lty, T.EnumType)
         is_str = lty is T.STRING
         is_strlike = lty is T.STRING or lty is T.BYTES
 
@@ -1504,6 +1556,10 @@ class IRGen:
             "mutex_lock": self._rw_mutex_lock,
             "mutex_unlock": self._rw_mutex_unlock,
             "mutex_try_lock": self._rw_mutex_try_lock,
+            "rwlock_new": self._rw_rwlock_new,
+            "cond_new": self._rw_cond_new,
+            "cond_wait": self._rw_cond_wait,
+            **self._rw_lock_ops,
             "os_setenv": self._rw_os_setenv,
             "os_exit": self._rw_os_exit,
             "os_getcwd": self._rw_os_getcwd,

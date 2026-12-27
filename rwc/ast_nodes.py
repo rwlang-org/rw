@@ -418,15 +418,27 @@ class MatchStmt:
 
 
 @dataclass
+class TuplePattern:
+    """`(p1, ..., pn)` in a `case` (spec 74). Each element is an int /
+    string / bool literal, a Name (`_` matches anything, any other name
+    binds the element), or a nested TuplePattern."""
+    elems: List[Union[Expr, "TuplePattern"]]
+    line: int
+    col: int
+
+
+@dataclass
 class MatchArm:
     """One `case` of a ValueMatch. `patterns` are literals joined by `|`;
     when empty the arm is a catch-all, binding the value to `bind` unless
-    it is `_` (bind is None)."""
+    it is `_` (bind is None), or it has `tuple_pats`: tuple patterns
+    joined by `|` (spec 74)."""
     patterns: List[Expr]
     bind: Optional[str]
     body: List["Stmt"]
     line: int
     col: int
+    tuple_pats: List[TuplePattern] = field(default_factory=list)
 
 
 @dataclass
@@ -564,6 +576,17 @@ class ClassDef:
 
 
 @dataclass
+class EnumDef:
+    """`enum Name:` with one variant name per line (spec 77). Variants have
+    no payload; each is the index of its declaration."""
+    name: str
+    variants: List[str]
+    line: int
+    col: int
+    variant_pos: List["tuple[int, int]"] = field(default_factory=list)
+
+
+@dataclass
 class ConstDef:
     """Module-level `NAME: T = literal` (spec 35)."""
     name: str
@@ -580,3 +603,4 @@ class Module:
     imports: List[Import] = field(default_factory=list)
     classes: List[ClassDef] = field(default_factory=list)
     constants: List[ConstDef] = field(default_factory=list)
+    enums: List[EnumDef] = field(default_factory=list)

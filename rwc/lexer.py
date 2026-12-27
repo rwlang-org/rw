@@ -80,6 +80,7 @@ class TokenKind(Enum):
     KW_AS = auto()
     KW_FROM = auto()
     KW_TYPE = auto()
+    KW_ENUM = auto()
 
     # Punctuation / operators
     LPAREN = auto()
@@ -165,6 +166,7 @@ KEYWORDS: dict[str, TokenKind] = {
     "as": TokenKind.KW_AS,
     "from": TokenKind.KW_FROM,
     "type": TokenKind.KW_TYPE,
+    "enum": TokenKind.KW_ENUM,
 }
 
 
