@@ -2193,7 +2193,7 @@ def test_value_match_ok_and_returns():
 @pytest.mark.parametrize(
     "body, msg",
     [
-        ("    match 1.5:\n        case _:\n            print(1)\n", "can only match int, string, bool, or a tuple"),
+        ("    match 1.5:\n        case _:\n            print(1)\n", "can only match int, string, bool, an enum, or a tuple"),
         ('    match 1:\n        case "a":\n            print(1)\n', "pattern of type `string` cannot match a `int`"),
         ("    match 1:\n        case 1:\n            print(1)\n        case 1:\n            print(2)\n", "duplicate pattern 1"),
         ("    match 1:\n        case _:\n            print(1)\n        case 2:\n            print(2)\n", "unreachable case after a catch-all"),

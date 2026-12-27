@@ -595,6 +595,17 @@ class ClassDef:
 
 
 @dataclass
+class EnumDef:
+    """`enum Name:` with one variant name per line (spec 77). Variants have
+    no payload; each is the index of its declaration."""
+    name: str
+    variants: List[str]
+    line: int
+    col: int
+    variant_pos: List["tuple[int, int]"] = field(default_factory=list)
+
+
+@dataclass
 class ConstDef:
     """Module-level `NAME: T = literal` (spec 35)."""
     name: str
@@ -611,3 +622,4 @@ class Module:
     imports: List[Import] = field(default_factory=list)
     classes: List[ClassDef] = field(default_factory=list)
     constants: List[ConstDef] = field(default_factory=list)
+    enums: List[EnumDef] = field(default_factory=list)
