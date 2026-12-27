@@ -27,7 +27,7 @@ class Diagnostic:
     def render(self, source: str) -> str: ...
 ```
 
-The MVP **stops at the first error**. Error recovery (collecting multiple errors) is future work.
+The MVP **stopped at the first error**. The type checker now collects several (spec 84).
 
 ## Where diagnostics are emitted
 

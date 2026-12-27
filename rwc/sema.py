@@ -5,18 +5,19 @@ Produces a `SemaResult` containing:
 - an `expr_types` map from AST expression nodes to concrete Types
 - a `local_types` map from (function, var_name) to Type
 
-A single diagnostic is raised via CompileError on the first error.
+Errors are collected and raised together in one CompileError (spec 84).
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from contextlib import contextmanager
+from dataclasses import dataclass, field, fields, is_dataclass
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple, Union
+from typing import Callable, Dict, Iterator, List, Optional, Tuple, Union, get_args
 
 from . import ast_nodes as A
 from . import types as T
-from .diagnostics import CompileError, Diagnostic, conversion_hint, did_you_mean
+from .diagnostics import MAX_ERRORS, CompileError, Diagnostic, conversion_hint, did_you_mean
 from .loader import LoadedProgram, stdlib_dir
 
 
@@ -374,6 +375,14 @@ _BUILTIN_TYPES: Dict[str, T.Type] = {
 }
 
 
+class _TooManyErrors(Exception):
+    """MAX_ERRORS errors were recorded and there is another one (spec 84)."""
+
+
+class _PhaseFailed(Exception):
+    """A phase of the analysis ended with errors (spec 84)."""
+
+
 class Sema:
     def __init__(self, program: LoadedProgram, filename: str) -> None:
         self.program = program
@@ -382,6 +391,8 @@ class Sema:
         # so diagnostics from an imported module name that module's file.
         self._root_filename = filename
         self.result = SemaResult(filename=filename, functions={})
+        # Errors found so far (spec 84); analyze() raises them together.
+        self._errors: List[Diagnostic] = []
         # Depth of enclosing loops; break/continue are only valid when > 0.
         self._loop_depth = 0
         # ids of IntLits directly under unary `-` (their range check is negated).
@@ -511,6 +522,49 @@ class Sema:
 
     # ---------- entry ----------
     def analyze(self) -> SemaResult:
+        """Check the whole program. Errors are collected (spec 84) and raised
+        together in one CompileError."""
+        truncated = False
+        try:
+            self._analyze()
+        except _TooManyErrors:
+            truncated = True
+        except _PhaseFailed:
+            pass
+        except Exception:
+            # Checking goes on after an error on a best-effort basis; if that
+            # trips over something, the errors found so far are what matters.
+            if not self._errors:
+                raise
+        if self._errors:
+            raise CompileError(*self._errors, truncated=truncated)
+        return self.result
+
+    def _record(self, err: CompileError) -> None:
+        """Keep an error for the final report, unless it only follows from an
+        earlier one or repeats it."""
+        d = err.diagnostic
+        if T.ERROR_NAME in d.message or T.ERROR_NAME in (d.help or "") or d in self._errors:
+            return
+        if len(self._errors) == MAX_ERRORS:
+            raise _TooManyErrors()
+        self._errors.append(d)
+
+    @contextmanager
+    def _recovering(self) -> Iterator[None]:
+        """Record a CompileError raised in the block and carry on after it."""
+        try:
+            yield
+        except CompileError as e:
+            self._record(e)
+
+    def _end_phase(self) -> None:
+        """Later phases build on the declarations of this one: if any is
+        broken, they would only report its consequences."""
+        if self._errors:
+            raise _PhaseFailed()
+
+    def _analyze(self) -> None:
         # Phase 0: resolve top-level type aliases.
         # Aliases are resolved in declaration order, so an alias may refer to
         # an earlier alias (e.g. `type A = int; type B = A`). Forward
@@ -523,187 +577,210 @@ class Sema:
         for mod_name, mod in self._all_modules:
             self._enter_module(mod_name)
             for cdef in mod.classes:
-                if cdef.name in self.class_map:
-                    raise CompileError(Diagnostic(
-                        self.filename, cdef.line, cdef.col, len(cdef.name),
-                        f"duplicate class: {cdef.name}",
-                    ))
-                if cdef.name in _BUILTIN_FUNCS:
-                    raise CompileError(Diagnostic(
-                        self.filename, cdef.line, cdef.col, len(cdef.name),
-                        f"class name `{cdef.name}` collides with a builtin",
-                    ))
-                self.class_map[cdef.name] = T.ClassType(cdef.name, mod_name)
+                with self._recovering():
+                    if cdef.name in self.class_map:
+                        raise CompileError(Diagnostic(
+                            self.filename, cdef.line, cdef.col, len(cdef.name),
+                            f"duplicate class: {cdef.name}",
+                        ))
+                    if cdef.name in _BUILTIN_FUNCS:
+                        raise CompileError(Diagnostic(
+                            self.filename, cdef.line, cdef.col, len(cdef.name),
+                            f"class name `{cdef.name}` collides with a builtin",
+                        ))
+                    self.class_map[cdef.name] = T.ClassType(cdef.name, mod_name)
             for edef in mod.enums:
-                if edef.name in self.class_map:
-                    raise CompileError(Diagnostic(
-                        self.filename, edef.line, edef.col, len(edef.name),
-                        f"duplicate type: {edef.name}",
-                    ))
-                if edef.name in _BUILTIN_FUNCS:
-                    raise CompileError(Diagnostic(
-                        self.filename, edef.line, edef.col, len(edef.name),
-                        f"enum name `{edef.name}` collides with a builtin",
-                    ))
-                if not edef.variants:
-                    raise CompileError(Diagnostic(
-                        self.filename, edef.line, edef.col, len(edef.name),
-                        f"enum {edef.name} has no variants",
-                    ))
-                self.class_map[edef.name] = T.EnumType(edef.name, mod_name, edef.variants)
+                with self._recovering():
+                    if edef.name in self.class_map:
+                        raise CompileError(Diagnostic(
+                            self.filename, edef.line, edef.col, len(edef.name),
+                            f"duplicate type: {edef.name}",
+                        ))
+                    if edef.name in _BUILTIN_FUNCS:
+                        raise CompileError(Diagnostic(
+                            self.filename, edef.line, edef.col, len(edef.name),
+                            f"enum name `{edef.name}` collides with a builtin",
+                        ))
+                    if not edef.variants:
+                        raise CompileError(Diagnostic(
+                            self.filename, edef.line, edef.col, len(edef.name),
+                            f"enum {edef.name} has no variants",
+                        ))
+                    self.class_map[edef.name] = T.EnumType(edef.name, mod_name, edef.variants)
+
+        self._end_phase()
 
         # Import qualifiers, and classes brought in by `from x import C`.
         for mod_name, mod in self._all_modules:
             self._enter_module(mod_name)
-            self._import_envs[mod_name] = self._build_import_env(mod)
-            self._bind_imported_classes(mod)
+            with self._recovering():
+                self._import_envs[mod_name] = self._build_import_env(mod)
+                self._bind_imported_classes(mod)
+        self._end_phase()
 
         for mod_name, mod in self._all_modules:
             self._enter_module(mod_name)
             for alias in mod.type_aliases:
-                if alias.name in self.class_map:
-                    raise CompileError(Diagnostic(
-                        self.filename, alias.line, alias.col, len(alias.name),
-                        f"`{alias.name}` is already a class",
-                    ))
-                if alias.name in self.type_alias_map:
-                    raise CompileError(Diagnostic(
-                        self.filename, alias.line, alias.col, len(alias.name),
-                        f"duplicate type alias: {alias.name}",
-                    ))
-                resolved = self._resolve_type(alias.target)
-                self.type_alias_map[alias.name] = resolved
+                with self._recovering():
+                    if alias.name in self.class_map:
+                        raise CompileError(Diagnostic(
+                            self.filename, alias.line, alias.col, len(alias.name),
+                            f"`{alias.name}` is already a class",
+                        ))
+                    if alias.name in self.type_alias_map:
+                        raise CompileError(Diagnostic(
+                            self.filename, alias.line, alias.col, len(alias.name),
+                            f"duplicate type alias: {alias.name}",
+                        ))
+                    self.type_alias_map[alias.name] = T.ERROR   # if the next line fails
+                    self.type_alias_map[alias.name] = self._resolve_type(alias.target)
+        self._end_phase()
 
         # Record fields, now that every class and alias name is known.
         for mod_name, mod in self._all_modules:
             self._enter_module(mod_name)
             for cdef in mod.classes:
-                cls = self.class_map[cdef.name]
-                assert isinstance(cls, T.ClassType)
-                for fdecl in cdef.fields:
-                    if cls.field_index(fdecl.name) is not None:
-                        raise CompileError(Diagnostic(
-                            self.filename, fdecl.line, fdecl.col, len(fdecl.name),
-                            f"duplicate field `{fdecl.name}` in class {cdef.name}",
-                        ))
-                    fty = self._resolve_type(fdecl.type_expr)
-                    if fty is T.VOID:
-                        raise CompileError(Diagnostic(
-                            self.filename, fdecl.line, fdecl.col, len(fdecl.name),
-                            f"field `{fdecl.name}` cannot be void",
-                        ))
-                    cls.fields.append((fdecl.name, fty))
-                for m in cdef.methods:
-                    if cls.field_index(m) is not None:
-                        raise CompileError(Diagnostic(
-                            self.filename, cdef.line, cdef.col, len(cdef.name),
-                            f"`{m}` is both a field and a method of {cdef.name}",
-                        ))
-                    cls.methods[m] = (mod_name, f"{cdef.name}.{m}")
+                with self._recovering():
+                    cls = self.class_map[cdef.name]
+                    assert isinstance(cls, T.ClassType)
+                    for fdecl in cdef.fields:
+                        if cls.field_index(fdecl.name) is not None:
+                            raise CompileError(Diagnostic(
+                                self.filename, fdecl.line, fdecl.col, len(fdecl.name),
+                                f"duplicate field `{fdecl.name}` in class {cdef.name}",
+                            ))
+                        fty = self._resolve_type(fdecl.type_expr)
+                        if fty is T.VOID:
+                            raise CompileError(Diagnostic(
+                                self.filename, fdecl.line, fdecl.col, len(fdecl.name),
+                                f"field `{fdecl.name}` cannot be void",
+                            ))
+                        cls.fields.append((fdecl.name, fty))
+                    for m in cdef.methods:
+                        if cls.field_index(m) is not None:
+                            raise CompileError(Diagnostic(
+                                self.filename, cdef.line, cdef.col, len(cdef.name),
+                                f"`{m}` is both a field and a method of {cdef.name}",
+                            ))
+                        cls.methods[m] = (mod_name, f"{cdef.name}.{m}")
+        self._end_phase()
 
         # Module constants (spec 35): types are known now; imported constants
         # are bound after every module's own constants are registered.
         for mod_name, mod in self._all_modules:
             self._enter_module(mod_name)
             for cdef in mod.constants:
-                self._register_const(cdef, mod)
+                with self._recovering():
+                    self._register_const(cdef, mod)
+        self._end_phase()
         for mod_name, mod in self._all_modules:
             self._enter_module(mod_name)
-            self._bind_imported_consts(mod)
+            with self._recovering():
+                self._bind_imported_consts(mod)
+        self._end_phase()
 
         # First pass: collect signatures across all modules, keyed by
         # (module, name). Same-named functions in different modules coexist.
         for mod_name, mod in self._all_modules:
             self._enter_module(mod_name)
             for fn in mod.functions:
-                key: FuncKey = (mod_name, fn.name)
-                if fn.name in self.class_map:
-                    raise CompileError(Diagnostic(
-                        self.filename, fn.line, fn.col, len(fn.name),
-                        f"`{fn.name}` is already "
-                        + ("an enum" if isinstance(self.class_map[fn.name], T.EnumType) else "a class"),
-                    ))
-                if fn.name in T.INT_TYPE_NAMES:
-                    raise CompileError(Diagnostic(
-                        self.filename, fn.line, fn.col, len(fn.name),
-                        f"`{fn.name}` is an integer type and its conversion function; "
-                        "a function cannot use this name",
-                    ))
-                if key in self.result.functions:
-                    raise CompileError(Diagnostic(
-                        self.filename, fn.line, fn.col, len(fn.name),
-                        f"duplicate function: {fn.name}",
-                    ))
-                if fn.extern_symbol is not None and (fn.extern_symbol == "main"
-                                                     or fn.extern_symbol.startswith("rw_")):
-                    raise CompileError(Diagnostic(
-                        self.filename, fn.line, fn.col, len(fn.name),
-                        f"C symbol `{fn.extern_symbol}` is reserved by the rw runtime",
-                    ))
-                if fn.extern_symbol is not None and fn.name in _BUILTIN_FUNCS:
-                    raise CompileError(Diagnostic(
-                        self.filename, fn.line, fn.col, len(fn.name),
-                        f"`{fn.name}` is a builtin; give the extern function another name",
-                        help=f'keep the C symbol with `as`: `extern "c" def c_{fn.name}(...) -> ... as "{fn.name}"`',
-                    ))
-                params: List[Tuple[str, T.Type]] = []
-                seen: set[str] = set()
-                for p in fn.params:
-                    if p.name in seen:
+                with self._recovering():
+                    key: FuncKey = (mod_name, fn.name)
+                    if fn.name in self.class_map:
                         raise CompileError(Diagnostic(
-                            self.filename, p.line, p.col, len(p.name),
-                            f"duplicate parameter: {p.name}",
+                            self.filename, fn.line, fn.col, len(fn.name),
+                            f"`{fn.name}` is already "
+                            + ("an enum" if isinstance(self.class_map[fn.name], T.EnumType) else "a class"),
                         ))
-                    seen.add(p.name)
-                    pt = self._resolve_type(p.type_expr)
-                    if p.default is not None:
-                        dt = self._literal_type(p.default, pt)
-                        if dt != pt:
+                    if fn.name in T.INT_TYPE_NAMES:
+                        raise CompileError(Diagnostic(
+                            self.filename, fn.line, fn.col, len(fn.name),
+                            f"`{fn.name}` is an integer type and its conversion function; "
+                            "a function cannot use this name",
+                        ))
+                    if key in self.result.functions:
+                        raise CompileError(Diagnostic(
+                            self.filename, fn.line, fn.col, len(fn.name),
+                            f"duplicate function: {fn.name}",
+                        ))
+                    if fn.extern_symbol is not None and (fn.extern_symbol == "main"
+                                                         or fn.extern_symbol.startswith("rw_")):
+                        raise CompileError(Diagnostic(
+                            self.filename, fn.line, fn.col, len(fn.name),
+                            f"C symbol `{fn.extern_symbol}` is reserved by the rw runtime",
+                        ))
+                    if fn.extern_symbol is not None and fn.name in _BUILTIN_FUNCS:
+                        raise CompileError(Diagnostic(
+                            self.filename, fn.line, fn.col, len(fn.name),
+                            f"`{fn.name}` is a builtin; give the extern function another name",
+                            help=f'keep the C symbol with `as`: `extern "c" def c_{fn.name}(...) -> ... as "{fn.name}"`',
+                        ))
+                    params: List[Tuple[str, T.Type]] = []
+                    seen: set[str] = set()
+                    for p in fn.params:
+                        if p.name in seen:
                             raise CompileError(Diagnostic(
                                 self.filename, p.line, p.col, len(p.name),
-                                f"default value of `{p.name}` must be {pt}, found `{dt}`",
+                                f"duplicate parameter: {p.name}",
                             ))
-                    if pt is T.VOID:
-                        raise CompileError(Diagnostic(
-                            self.filename, p.line, p.col, len(p.name),
-                            "parameter type cannot be void",
-                        ))
-                    params.append((p.name, pt))
-                rt = self._resolve_type(fn.return_type)
-                if fn.extern_symbol is not None:
-                    self._check_extern_types(fn, params, rt)
-                self.result.functions[key] = FuncSig(fn.name, params, rt, fn, mod_name)
+                        seen.add(p.name)
+                        pt = self._resolve_type(p.type_expr)
+                        if p.default is not None:
+                            dt = self._literal_type(p.default, pt)
+                            if dt != pt:
+                                raise CompileError(Diagnostic(
+                                    self.filename, p.line, p.col, len(p.name),
+                                    f"default value of `{p.name}` must be {pt}, found `{dt}`",
+                                ))
+                        if pt is T.VOID:
+                            raise CompileError(Diagnostic(
+                                self.filename, p.line, p.col, len(p.name),
+                                "parameter type cannot be void",
+                            ))
+                        params.append((p.name, pt))
+                    rt = self._resolve_type(fn.return_type)
+                    if fn.extern_symbol is not None:
+                        self._check_extern_types(fn, params, rt)
+                    self.result.functions[key] = FuncSig(fn.name, params, rt, fn, mod_name)
+
+        self._end_phase()
 
         # main is required, in the entry module only.
+        # The function bodies are checked even if it is missing or wrong.
         self._enter_module(None)
-        if (None, "main") not in self.result.functions:
-            line = self.program.root.functions[0].line if self.program.root.functions else 1
-            raise CompileError(Diagnostic(
-                self.filename, line, 1, 1,
-                "every rw program must define `def main() -> int`",
-            ))
-        main_sig = self.result.functions[(None, "main")]
-        if main_sig.params:
-            raise CompileError(Diagnostic(
-                self.filename, main_sig.node.line, main_sig.node.col, 4,
-                "main must take no parameters",
-            ))
-        if main_sig.return_type is not T.INT:
-            raise CompileError(Diagnostic(
-                self.filename, main_sig.node.line, main_sig.node.col, 4,
-                "main must return int",
-            ))
+        with self._recovering():
+            if (None, "main") not in self.result.functions:
+                line = self.program.root.functions[0].line if self.program.root.functions else 1
+                raise CompileError(Diagnostic(
+                    self.filename, line, 1, 1,
+                    "every rw program must define `def main() -> int`",
+                ))
+            main_sig = self.result.functions[(None, "main")]
+            if main_sig.params:
+                raise CompileError(Diagnostic(
+                    self.filename, main_sig.node.line, main_sig.node.col, 4,
+                    "main must take no parameters",
+                ))
+            if main_sig.return_type is not T.INT:
+                raise CompileError(Diagnostic(
+                    self.filename, main_sig.node.line, main_sig.node.col, 4,
+                    "main must return int",
+                ))
 
         # Second pass: check each function body, module by module, so that
         # `current_module` / visible imports / from-bindings are scoped correctly.
         for mod_name, mod in self._all_modules:
             self._enter_module(mod_name)
-            self._from_env = self._build_from_env(mod_name, mod)
+            try:
+                self._from_env = self._build_from_env(mod_name, mod)
+            except CompileError as e:
+                self._record(e)
+                continue   # its functions would only report the missing names
             for fn in mod.functions:
-                self._check_func(fn)
+                with self._recovering():
+                    self._check_func(fn)
 
         self._enter_module(None)
-        return self.result
 
     def _register_const(self, cdef: A.ConstDef, mod: A.Module) -> None:
         taken = (
@@ -1120,9 +1197,72 @@ class Sema:
         """Returns True if this block definitely returns on every path."""
         block_returns = False
         for stmt in stmts:
-            stmt_returns = self._check_stmt(fn, stmt, locals_, ret_ty)
+            try:
+                stmt_returns = self._check_stmt(fn, stmt, locals_, ret_ty)
+            except CompileError as e:
+                if not self._mentions_error(stmt, locals_):
+                    self._record(e)
+                self._recover_from(fn, stmt, locals_, ret_ty)
+                stmt_returns = True   # unknown: do not report a missing return as well
             block_returns = block_returns or stmt_returns
         return block_returns
+
+    @staticmethod
+    def _mentions_error(stmt: A.Stmt, locals_: Dict[str, T.Type]) -> bool:
+        """Whether `stmt`, not counting nested blocks, uses a variable whose
+        declaration did not compile. An error in it is then most likely a
+        consequence of that one."""
+        broken = {n for n, t in locals_.items() if T.ERROR_NAME in str(t)}
+
+        def uses(node: object) -> bool:
+            if isinstance(node, A.StringLit):
+                return False
+            if isinstance(node, str):
+                return node in broken
+            if isinstance(node, (list, tuple)):
+                return any(uses(x) for x in node if not isinstance(x, get_args(A.Stmt)))
+            return is_dataclass(node) and any(uses(getattr(node, f.name)) for f in fields(node))
+
+        return bool(broken) and uses(stmt)
+
+    def _recover_from(self, fn: A.FuncDef, stmt: A.Stmt, locals_: Dict[str, T.Type], ret_ty: T.Type) -> None:
+        """After an error in `stmt`: declare the names it would have declared
+        and, if the error is in the header of a compound statement, check its
+        blocks (spec 84)."""
+        if isinstance(stmt, A.VarDecl):
+            if stmt.name not in locals_:
+                locals_[stmt.name] = T.ERROR
+                try:
+                    declared = self._resolve_type(stmt.type_expr)
+                except CompileError:
+                    return
+                if declared is not T.VOID:
+                    locals_[stmt.name] = declared
+        elif isinstance(stmt, A.Assign):
+            if stmt.name not in self.const_map:
+                locals_.setdefault(stmt.name, T.ERROR)
+        elif isinstance(stmt, A.TupleAssign):
+            for name in stmt.names:
+                if name != "_" and name not in self.const_map:
+                    locals_.setdefault(name, T.ERROR)
+        elif isinstance(stmt, A.LocalFunc):
+            locals_.setdefault(stmt.func.name, T.ERROR)
+        elif isinstance(stmt, A.If):
+            self._check_block(fn, stmt.then_body, dict(locals_), ret_ty)
+            self._check_block(fn, stmt.else_body or [], dict(locals_), ret_ty)
+        elif isinstance(stmt, (A.While, A.ForEach)):
+            var = {stmt.var: T.ERROR} if isinstance(stmt, A.ForEach) else {}
+            self._loop_depth += 1
+            self._check_block(fn, stmt.body, {**locals_, **var}, ret_ty)
+            self._loop_depth -= 1
+        elif isinstance(stmt, A.With):
+            var = {stmt.var: T.ERROR} if stmt.var is not None else {}
+            self._check_block(fn, stmt.body, {**locals_, **var}, ret_ty)
+        elif isinstance(stmt, A.MatchStmt):
+            arms = ([(stmt.some_var, stmt.some_block), (None, stmt.none_block)] if stmt.style == "option"
+                    else [(stmt.ok_var, stmt.ok_block), (stmt.err_var, stmt.err_block)])
+            for bind, block in arms:
+                self._check_block(fn, block or [], {**locals_, **({bind: T.ERROR} if bind else {})}, ret_ty)
 
     def _check_stmt(
         self,

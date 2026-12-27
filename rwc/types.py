@@ -45,6 +45,12 @@ class IntType(_Primitive):
         return (1 << (self.bits - 1)) - 1 if self.signed else (1 << self.bits) - 1
 
 
+# The type of a variable whose declaration did not compile (spec 84). Its name
+# cannot be written in a program: a diagnostic that mentions it only repeats an
+# error that was already reported.
+ERROR_NAME = "\0error"
+ERROR = _Primitive(ERROR_NAME)
+
 INT = IntType("int", 64, True)
 I8 = IntType("i8", 8, True)
 I16 = IntType("i16", 16, True)

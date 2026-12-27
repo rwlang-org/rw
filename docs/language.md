@@ -93,8 +93,9 @@ Options:
   `check`, and `watch` accept it.
 
 Warnings (`warning[RULE]: ...`) do not stop the build.
-The compiler stops at the first error and prints a diagnostic with the file
-name, line, column, and a caret. A misspelled name gets a
+Each error is a diagnostic with the file name, line, column, and a caret. The
+type checker reports every error it finds, up to 20; a syntax error stops the
+compiler at once. A misspelled name gets a
 `help: did you mean ...?` line, and a type mismatch gets the conversion that
 fixes it, such as `float(...)`.
 
@@ -103,7 +104,7 @@ If the C runtime `runtime/librw.a` is missing, the first build creates it with
 
 Details: [spec 48](specs/48-rwc-check.md), [spec 49](specs/49-did-you-mean.md),
 [spec 68](specs/68-rwc-test.md), [spec 70](specs/70-optimization-levels.md),
-[spec 73](specs/73-warnings.md)
+[spec 73](specs/73-warnings.md), [spec 84](specs/84-multiple-errors.md)
 
 ### 1.3 Environment variables
 
@@ -1803,8 +1804,8 @@ which mechanism an API should use, are in
 ### 9.1 Compile-time errors
 
 Type mismatches, undefined names, wrong argument counts, missing `return`s,
-and similar mistakes are detected at compile time. The compiler stops at the
-first error.
+and similar mistakes are detected at compile time. Type errors are reported
+together, up to 20 at a time ([spec 84](specs/84-multiple-errors.md)).
 
 ### 9.2 Run-time checks
 
@@ -1912,4 +1913,4 @@ inference, no `for`, and so on).
 | I/O and networking | [12](specs/12-netpoller-tcp.md), [15](specs/15-file-io.md), [16](specs/16-async-file-io.md), [25](specs/25-blocking-fd-offload.md), [50](specs/50-dial-listen-open.md), [51](specs/51-io-errors.md), [52](specs/52-write-all.md), [53](specs/53-io-timeouts.md), [56](specs/56-socket-options.md), [69](specs/69-udp.md) |
 | OS, processes, file system | [40](specs/40-os-api.md), [43](specs/43-random.md), [57](specs/57-signals-graceful-shutdown.md), [59](specs/59-fs-path.md), [61](specs/61-process.md) |
 | Standard library and web | [58](specs/58-json.md), [60](specs/60-log.md), [62](specs/62-url-web-requests.md), [63](specs/63-web-static-middleware.md), [64](specs/64-web-keepalive.md), [65](specs/65-web-chunked-requests.md), [66](specs/66-template.md) |
-| Tools and runtime | [48](specs/48-rwc-check.md), [49](specs/49-did-you-mean.md), [67](specs/67-garbage-collection.md), [68](specs/68-rwc-test.md), [70](specs/70-optimization-levels.md) |
+| Tools and runtime | [48](specs/48-rwc-check.md), [49](specs/49-did-you-mean.md), [67](specs/67-garbage-collection.md), [68](specs/68-rwc-test.md), [70](specs/70-optimization-levels.md), [84](specs/84-multiple-errors.md) |
