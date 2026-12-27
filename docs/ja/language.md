@@ -43,7 +43,7 @@ def main() -> int:
     return 0
 ```
 
-モジュールのトップレベルに書けるのは次の 5 種類だけです。`import` は他の
+モジュールのトップレベルに書けるのは次の 6 種類だけです。`import` は他の
 すべてより前に置きます。
 
 | 要素 | 例 |
@@ -52,6 +52,7 @@ def main() -> int:
 | 定数 | `MAX: int = 10` |
 | 型エイリアス | `type Score = Dict[string, int]` |
 | レコード | `class Point:` |
+| 列挙型 | `enum Color:` |
 | 関数 | `def add(a: int, b: int) -> int:` |
 
 トップレベルに文（代入や式）は書けません。可変のグローバル変数はありません。
@@ -141,12 +142,12 @@ C ランタイム `runtime/librw.a` がなければ、初回のビルド時に `
 
 ### 2.4 キーワード
 
-字句解析器が予約しているキーワードは次の 43 個です。
+字句解析器が予約しているキーワードは次の 44 個です。
 
 ```
 def return if elif else while for in break continue match case
 assert with defer lambda and or not true false
-spawn await class type import from as extern
+spawn await class enum type import from as extern
 void int float bool string Bytes List Option Result Future
 Some None Ok Err
 ```
@@ -259,6 +260,7 @@ Some None Ok Err
 | `RWLock` | `rwlock_new()` | 読み書きロック。参照 |
 | `CondVar` | `cond_new()` | 条件変数。参照 |
 | レコード | `Point(1, 2)` | `class` で宣言した型。参照 |
+| 列挙型 | `Color.Red` | `enum` で宣言した型。値 |
 | `void` | — | 戻り値がないことを表す。戻り値の型と `Callable` の戻り値、`Future[void]` にだけ書ける |
 
 `void` は変数、引数、フィールド、リスト要素、`Option` などの中身には
@@ -497,7 +499,7 @@ type Score = Dict[string, int]
 
 | 値として振る舞う型 | 参照として振る舞う型 |
 |---|---|
-| `int`, `float`, `bool`, `string`, `Bytes`, `List[T]`, `tuple[...]`, `Option[T]`, `Result[T, E]` | レコード、`Dict[K, V]`, `Channel[T]`, `Mutex` |
+| `int`, `float`, `bool`, `string`, `Bytes`, `List[T]`, `tuple[...]`, `Option[T]`, `Result[T, E]`, 列挙型 | レコード、`Dict[K, V]`, `Channel[T]`, `Mutex` |
 
 値の型は不変なので、代入や引数渡しでコピーされたように振る舞い、受け取った
 側の操作が元の変数に影響することはありません。ただし、値の型の中に入れた
@@ -514,7 +516,7 @@ type Score = Dict[string, int]
 
 | 操作 | 使える型 |
 |---|---|
-| `==`, `!=` | `int`, `float`, `bool`, `string`, `Bytes`（両辺が同じ型） |
+| `==`, `!=` | `int`, `float`, `bool`, `string`, `Bytes`, 列挙型（両辺が同じ型） |
 | `<`, `<=`, `>`, `>=` | `int`, `float`, `string`（両辺が同じ型。文字列はバイトの辞書順） |
 | `print(x)` | `int`, `float`, `bool`, `string` |
 | `str(x)` | `int`, `float`, `bool`, `string` |
@@ -545,6 +547,40 @@ type Score = Dict[string, int]
 期待型を与える文脈は、型注釈付きの宣言、既存変数への代入、`return`、関数・
 メソッド・コンストラクタの引数、リストやタプルや辞書リテラルの要素、
 `list_push` の第 1 引数、条件式の両方の枝です。
+
+### 3.15 列挙型
+
+`enum` は、決まった名前付きの値の集合からなる型を宣言します。値は
+`Name.Variant` と書きます。
+
+```rw
+enum Light:
+    Red
+    Yellow
+    Green
+
+def next(l: Light) -> Light:
+    match l:
+        case Light.Red:
+            return Light.Green
+        case Light.Green:
+            return Light.Yellow
+        case Light.Yellow:
+            return Light.Red
+```
+
+- バリアントは 1 行に 1 つ書きます。バリアントは 1 つ以上必要で、同じ名前は
+  2 度書けません。
+- 列挙型はレコードと同じように型として使えます（型注釈、フィールド、
+  `List[Light]`、`Option[Light]`、タプルなど）。取り込み方もレコードと同じ
+  です（`from m import Light`、`m.Light`、`m.Light.Red`）。
+- 値は `==` / `!=` で比較し、`case Light.Red:` で照合します
+  （[4.10](#410-match)）。全バリアントを書いた `match` には `case _:` が
+  要りません。
+- バリアントはデータを持ちません。順序比較、算術、`print`、`str()` はなく、
+  `int` との相互変換もできず、`Dict` のキーにもできません。
+
+詳細: [spec 77](../specs/77-enums.md)
 
 ---
 
@@ -771,9 +807,10 @@ def main() -> int:
     return 0
 ```
 
-- 対象は `int`、`string`、`bool`、またはタプル（後述）です。
-- パターンはリテラル（負の整数を含む）、`|` でつないだ複数のリテラル、
-  `_`（何にでも一致）、名前（何にでも一致し、その値を束縛）です。
+- 対象は `int`、`string`、`bool`、列挙型、またはタプル（後述）です。
+- パターンはリテラル（負の整数を含む）、列挙型のバリアント（`Light.Red`）、
+  それらを `|` でつないだもの、`_`（何にでも一致）、名前（何にでも一致し、
+  その値を束縛）です。
 - 腕は上から順に試され、最初に一致した腕だけが実行されます。どれにも一致
   しなければ何も実行しません。そうなりうる `match` にはコンパイラが警告
   （`non-exhaustive-match`、[spec 75](../specs/75-match-exhaustiveness.md)）
@@ -781,7 +818,8 @@ def main() -> int:
 - 型の合わないパターン、重複したリテラル、何にでも一致する腕の後の腕は
   エラーです。
 - 腕がすべての値を覆い（何にでも一致する腕がある、`bool` で `true` と
-  `false` を両方書いた、タプルで全組み合わせを書いた、のいずれか）、全腕が
+  `false` を両方書いた、列挙型で全バリアントを書いた、タプルで全組み合わせを
+  書いた、のいずれか）、全腕が
   return する場合だけ、`match` 全体が return するとみなされます。
 
 **タプルパターン**
@@ -797,7 +835,7 @@ def quadrant(pt: tuple[int, int]) -> string:
             return "first" if x > 0 and y > 0 else "other"
 ```
 
-- 対象はタプルでもかまいません。タプルパターンの各要素はリテラル、`_`、
+- 対象はタプルでもかまいません。タプルパターンの各要素はリテラル、列挙型のバリアント、`_`、
   名前（その要素を束縛）、入れ子のタプルパターンのいずれかで、要素数は
   タプルと一致させます。
 - タプルパターンは `|` でつなげますが、その場合は名前を束縛できません。
@@ -805,7 +843,7 @@ def quadrant(pt: tuple[int, int]) -> string:
 
 詳細: [spec 10](../specs/10-option-type.md)、[spec 11](../specs/11-result-type.md)、
 [spec 38](../specs/38-value-match.md)、[spec 74](../specs/74-tuple-patterns.md)、
-[spec 75](../specs/75-match-exhaustiveness.md)
+[spec 75](../specs/75-match-exhaustiveness.md)、[spec 77](../specs/77-enums.md)
 
 ### 4.11 assert
 
@@ -1230,10 +1268,10 @@ from geo import Vec, area as circle_area, PI
 - `import m` はモジュール `m` を読み込み、`m.f(...)`、`m.Class(...)`、
   型 `m.Class`、定数 `m.NAME`、関数値 `m.f` を使えるようにします。
 - `import m as a` は修飾子を `a` にします。同じ修飾子を 2 回使うとエラーです。
-- `from m import x [as y], ...` は関数、クラス、定数を修飾なしの名前で取り
+- `from m import x [as y], ...` は関数、クラス、列挙型、定数を修飾なしの名前で取り
   込みます。型エイリアスは取り込めません。取り込んだ名前が同じモジュールの
   関数・クラス・組み込み関数・他の取り込み名と衝突するとエラーです。
-- `import` はモジュールの先頭、`def` / `type` / `class` / 定数より前に書きます。
+- `import` はモジュールの先頭、`def` / `type` / `class` / `enum` / 定数より前に書きます。
 - 名前空間はモジュールごとに分かれ、別のモジュールに同じ名前の関数が
   あっても衝突しません。
 - 取り込んだモジュールで起きたエラーは、そのモジュールのファイル名と行で
@@ -1640,7 +1678,7 @@ def test_add() -> void:
 | ファイバーとスケジューラ | [05](../specs/05-fibers.md), [06](../specs/06-scheduler-mn.md), [19](../specs/19-fiber-lifecycle.md), [23](../specs/23-preemption.md), [24](../specs/24-park-after-save.md) |
 | 文字列と Bytes | [07](../specs/07-string-builtins.md), [08](../specs/08-bytes-type.md), [18](../specs/18-string-search.md), [28](../specs/28-string-builtins.md), [55](../specs/55-string-extras.md) |
 | コレクション | [09](../specs/09-list-type.md), [22](../specs/22-generic-list.md), [29](../specs/29-list-syntax.md), [31](../specs/31-dict.md), [36](../specs/36-dict-literals.md), [37](../specs/37-tuples.md) |
-| Option / Result / match | [10](../specs/10-option-type.md), [11](../specs/11-result-type.md), [30](../specs/30-generic-option-result.md), [38](../specs/38-value-match.md), [74](../specs/74-tuple-patterns.md), [75](../specs/75-match-exhaustiveness.md) |
+| Option / Result / match | [10](../specs/10-option-type.md), [11](../specs/11-result-type.md), [30](../specs/30-generic-option-result.md), [38](../specs/38-value-match.md), [74](../specs/74-tuple-patterns.md), [75](../specs/75-match-exhaustiveness.md), [77](../specs/77-enums.md) |
 | 構文 | [13](../specs/13-for-range-loop.md), [14](../specs/14-ternary-expr.md), [27](../specs/27-compound-assignment.md), [32](../specs/32-local-inference.md), [34](../specs/34-fstrings.md), [35](../specs/35-constants.md), [41](../specs/41-default-keyword-args.md), [47](../specs/47-with-defer.md) |
 | レコード・関数値・クロージャ | [20](../specs/20-records.md), [21](../specs/21-function-values.md), [33](../specs/33-methods.md), [71](../specs/71-closures.md) |
 | 変換と演算 | [26](../specs/26-conversions.md), [42](../specs/42-checked-division.md) |

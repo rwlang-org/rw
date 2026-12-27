@@ -45,7 +45,7 @@ def main() -> int:
     return 0
 ```
 
-Only five kinds of items may appear at the top level of a module. `import`s
+Only six kinds of items may appear at the top level of a module. `import`s
 come before everything else.
 
 | Item | Example |
@@ -54,6 +54,7 @@ come before everything else.
 | constant | `MAX: int = 10` |
 | type alias | `type Score = Dict[string, int]` |
 | record | `class Point:` |
+| enum | `enum Color:` |
 | function | `def add(a: int, b: int) -> int:` |
 
 Statements (assignments, expressions) cannot appear at the top level. There
@@ -151,12 +152,12 @@ case-sensitive. Keywords cannot be used as identifiers.
 
 ### 2.4 Keywords
 
-The lexer reserves these 43 keywords:
+The lexer reserves these 44 keywords:
 
 ```
 def return if elif else while for in break continue match case
 assert with defer lambda and or not true false
-spawn await class type import from as extern
+spawn await class enum type import from as extern
 void int float bool string Bytes List Option Result Future
 Some None Ok Err
 ```
@@ -269,6 +270,7 @@ There is no `**`, `//`, `<<=`, `>>=`, `++`, `--`, or `!`.
 | `RWLock` | `rwlock_new()` | reader-writer lock; reference |
 | `CondVar` | `cond_new()` | condition variable; reference |
 | record | `Point(1, 2)` | a type declared with `class`; reference |
+| enum | `Color.Red` | a type declared with `enum`; value |
 | `void` | — | no value. Only as a return type, a `Callable` return type, and in `Future[void]` |
 
 `void` cannot be the type of a variable, parameter, field, list element, or
@@ -512,7 +514,7 @@ references are not allowed; a later alias may refer to an earlier one.
 
 | Types that behave as values | Types that behave as references |
 |---|---|
-| `int`, `float`, `bool`, `string`, `Bytes`, `List[T]`, `tuple[...]`, `Option[T]`, `Result[T, E]` | records, `Dict[K, V]`, `Channel[T]`, `Mutex` |
+| `int`, `float`, `bool`, `string`, `Bytes`, `List[T]`, `tuple[...]`, `Option[T]`, `Result[T, E]`, enums | records, `Dict[K, V]`, `Channel[T]`, `Mutex` |
 
 Value types are immutable, so assignment and argument passing behave as
 copies, and nothing the receiver does affects the original variable. Records
@@ -530,7 +532,7 @@ Details: [spec 67](specs/67-garbage-collection.md)
 
 | Operation | Types |
 |---|---|
-| `==`, `!=` | `int`, `float`, `bool`, `string`, `Bytes` (both sides the same type) |
+| `==`, `!=` | `int`, `float`, `bool`, `string`, `Bytes`, enums (both sides the same type) |
 | `<`, `<=`, `>`, `>=` | `int`, `float`, `string` (both sides the same type; strings compare byte-wise lexicographically) |
 | `print(x)` | `int`, `float`, `bool`, `string` |
 | `str(x)` | `int`, `float`, `bool`, `string` |
@@ -563,6 +565,40 @@ The contexts that supply an expected type are: an annotated declaration, an
 assignment to an existing variable, `return`, arguments of functions, methods,
 and constructors, elements of list, tuple, and dict literals, the first
 argument of `list_push`, and both branches of a conditional expression.
+
+### 3.15 Enums
+
+`enum` declares a type with a fixed set of named values. A value is written
+`Name.Variant`.
+
+```rw
+enum Light:
+    Red
+    Yellow
+    Green
+
+def next(l: Light) -> Light:
+    match l:
+        case Light.Red:
+            return Light.Green
+        case Light.Green:
+            return Light.Yellow
+        case Light.Yellow:
+            return Light.Red
+```
+
+- Variants are written one per line. An enum needs at least one variant,
+  and a variant name may appear only once.
+- An enum is used as a type like a record: in annotations, fields,
+  `List[Light]`, `Option[Light]`, tuples, and so on. It is imported the same
+  way (`from m import Light`, `m.Light`, `m.Light.Red`).
+- Enum values are compared with `==` / `!=` and matched with
+  `case Light.Red:` ([4.10](#410-match)). A match that names every variant
+  needs no `case _:`.
+- Variants carry no data. Enums have no ordering, arithmetic, `print`, or
+  `str()`, cannot be converted to or from `int`, and cannot be `Dict` keys.
+
+Details: [spec 77](specs/77-enums.md)
 
 ---
 
@@ -800,18 +836,18 @@ def main() -> int:
     return 0
 ```
 
-- The target is an `int`, `string`, `bool`, or a tuple (see below).
-- A pattern is a literal (negative integers included), several literals
-  joined by `|`, `_` (matches anything), or a name (matches anything and binds
-  the value).
+- The target is an `int`, `string`, `bool`, an enum, or a tuple (see below).
+- A pattern is a literal (negative integers included), an enum variant
+  (`Light.Red`), several of these joined by `|`, `_` (matches anything), or
+  a name (matches anything and binds the value).
 - Arms are tried top to bottom, and only the first matching arm runs. If none
   matches, nothing runs, and the compiler warns (`non-exhaustive-match`,
   [spec 75](specs/75-match-exhaustiveness.md)) when that can happen.
 - A pattern of the wrong type, a duplicate literal, or an arm after a
   catch-all arm is an error.
 - The whole `match` counts as returning only if its arms cover every value
-  (a catch-all arm, `true` and `false` for a `bool`, or every combination
-  for a tuple) and every arm returns.
+  (a catch-all arm, `true` and `false` for a `bool`, every variant of an
+  enum, or every combination for a tuple) and every arm returns.
 
 **Tuple patterns**
 
@@ -827,14 +863,14 @@ def quadrant(pt: tuple[int, int]) -> string:
 ```
 
 - The target may also be a tuple. Each element of a tuple pattern is a
-  literal, `_`, a name (binds the element), or a nested tuple pattern, and
+  literal, an enum variant, `_`, a name (binds the element), or a nested tuple pattern, and
   the pattern must have as many elements as the tuple.
 - Tuple patterns may be joined by `|`, but then they cannot bind names.
 - A tuple pattern made only of `_` and names is a catch-all.
 
 Details: [spec 10](specs/10-option-type.md), [spec 11](specs/11-result-type.md),
 [spec 38](specs/38-value-match.md), [spec 74](specs/74-tuple-patterns.md),
-[spec 75](specs/75-match-exhaustiveness.md)
+[spec 75](specs/75-match-exhaustiveness.md), [spec 77](specs/77-enums.md)
 
 ### 4.11 assert
 
@@ -1267,12 +1303,12 @@ from geo import Vec, area as circle_area, PI
   `m.Class`, the constant `m.NAME`, and the function value `m.f` available.
 - `import m as a` uses `a` as the qualifier. Using the same qualifier twice is
   an error.
-- `from m import x [as y], ...` brings functions, classes, and constants in
+- `from m import x [as y], ...` brings functions, classes, enums, and constants in
   under unqualified names. Type aliases cannot be imported. An imported name
   that clashes with a function or class of the module, a builtin, or another
   imported name is an error.
-- `import`s go at the top of the module, before any `def`, `type`, `class`, or
-  constant.
+- `import`s go at the top of the module, before any `def`, `type`, `class`,
+  `enum`, or constant.
 - Each module has its own namespace, so functions with the same name in
   different modules do not clash.
 - An error inside an imported module is reported with that module's file name
@@ -1684,7 +1720,7 @@ inference, no `for`, and so on).
 | Fibers and scheduler | [05](specs/05-fibers.md), [06](specs/06-scheduler-mn.md), [19](specs/19-fiber-lifecycle.md), [23](specs/23-preemption.md), [24](specs/24-park-after-save.md) |
 | Strings and Bytes | [07](specs/07-string-builtins.md), [08](specs/08-bytes-type.md), [18](specs/18-string-search.md), [28](specs/28-string-builtins.md), [55](specs/55-string-extras.md) |
 | Collections | [09](specs/09-list-type.md), [22](specs/22-generic-list.md), [29](specs/29-list-syntax.md), [31](specs/31-dict.md), [36](specs/36-dict-literals.md), [37](specs/37-tuples.md) |
-| Option / Result / match | [10](specs/10-option-type.md), [11](specs/11-result-type.md), [30](specs/30-generic-option-result.md), [38](specs/38-value-match.md), [74](specs/74-tuple-patterns.md), [75](specs/75-match-exhaustiveness.md) |
+| Option / Result / match | [10](specs/10-option-type.md), [11](specs/11-result-type.md), [30](specs/30-generic-option-result.md), [38](specs/38-value-match.md), [74](specs/74-tuple-patterns.md), [75](specs/75-match-exhaustiveness.md), [77](specs/77-enums.md) |
 | Syntax | [13](specs/13-for-range-loop.md), [14](specs/14-ternary-expr.md), [27](specs/27-compound-assignment.md), [32](specs/32-local-inference.md), [34](specs/34-fstrings.md), [35](specs/35-constants.md), [41](specs/41-default-keyword-args.md), [47](specs/47-with-defer.md) |
 | Records, function values, closures | [20](specs/20-records.md), [21](specs/21-function-values.md), [33](specs/33-methods.md), [71](specs/71-closures.md) |
 | Conversions and arithmetic | [26](specs/26-conversions.md), [42](specs/42-checked-division.md) |

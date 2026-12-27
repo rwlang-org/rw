@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple, Union
 
 from . import ast_nodes as A
 from . import types as T
@@ -30,13 +30,14 @@ FuncKey = Tuple[Optional[str], str]
 _Pat = tuple
 
 
-def _pattern_of(p: object) -> _Pat:
-    """An element of a value / tuple pattern as a _Pat."""
+def _pattern_of(p: object, key: Callable[[A.Expr], object]) -> _Pat:
+    """An element of a value / tuple pattern as a _Pat; `key` gives a
+    literal pattern's value."""
     if isinstance(p, A.TuplePattern):
-        return ("tuple", [_pattern_of(e) for e in p.elems])
+        return ("tuple", [_pattern_of(e, key) for e in p.elems])
     if isinstance(p, A.Name):
         return ("any",)   # `_` or a binding
-    return ("lit", p.value)  # type: ignore[attr-defined]
+    return ("lit", key(p))  # type: ignore[arg-type]
 
 
 def _show(ty: T.Type, value: object = None) -> str:
@@ -44,13 +45,15 @@ def _show(ty: T.Type, value: object = None) -> str:
         return "_"
     if ty is T.BOOL:
         return "true" if value else "false"
+    if isinstance(ty, T.EnumType):
+        return f"{ty.name}.{ty.variants[value]}"  # type: ignore[index]
     return repr(value)
 
 
 def _missing_case(rows: List[List[_Pat]], tys: List[T.Type]) -> Optional[List[str]]:
     """A value, one shown pattern per column of `tys`, that no row of the
     pattern matrix matches, or None when the rows cover every value.
-    bool and tuples are finite products here; int and string have values no
+    bool, enums, and tuples are finite here; int and string have values no
     list of literals covers, so only `_` / a binding covers them."""
     if not tys:
         return None if rows else []
@@ -65,8 +68,9 @@ def _missing_case(rows: List[List[_Pat]], tys: List[T.Type]) -> Optional[List[st
         if w is None:
             return None
         return ["(" + ", ".join(w[:n]) + ")"] + w[n:]
-    if ty is T.BOOL:
-        for c in (True, False):
+    if ty is T.BOOL or isinstance(ty, T.EnumType):
+        cases: List[object] = [True, False] if ty is T.BOOL else list(range(len(ty.variants)))  # type: ignore[union-attr]
+        for c in cases:
             spec = [r[1:] for r in rows if r[0][0] == "any" or (r[0][0] == "lit" and r[0][1] == c)]
             w = _missing_case(spec, rest)
             if w is not None:
@@ -75,6 +79,10 @@ def _missing_case(rows: List[List[_Pat]], tys: List[T.Type]) -> Optional[List[st
     default = [r[1:] for r in rows if r[0][0] == "any"]
     w = _missing_case(default, rest)
     return None if w is None else [_show(ty)] + w
+
+
+# A user-declared named type: a record (spec 20) or an enum (spec 77).
+_UserType = Union[T.ClassType, T.EnumType]
 
 
 @dataclass
@@ -346,8 +354,9 @@ class Sema:
         self._aliases_by_module: Dict[Optional[str], Dict[str, T.Type]] = {}
         self.type_alias_map: Dict[str, T.Type] = {}
         # Record types per module (spec 20); `class_map` is the current one.
-        self._classes_by_module: Dict[Optional[str], Dict[str, T.ClassType]] = {}
-        self.class_map: Dict[str, T.ClassType] = {}
+        # Enums (spec 77) share these tables: a type name is a class or an enum.
+        self._classes_by_module: Dict[Optional[str], Dict[str, _UserType]] = {}
+        self.class_map: Dict[str, _UserType] = {}
         # Constants per module (local name -> (definition, type)), spec 35.
         self._consts_by_module: Dict[Optional[str], Dict[str, Tuple[A.ConstDef, T.Type]]] = {}
         self.const_map: Dict[str, Tuple[A.ConstDef, T.Type]] = {}
@@ -479,6 +488,23 @@ class Sema:
                         f"class name `{cdef.name}` collides with a builtin",
                     ))
                 self.class_map[cdef.name] = T.ClassType(cdef.name, mod_name)
+            for edef in mod.enums:
+                if edef.name in self.class_map:
+                    raise CompileError(Diagnostic(
+                        self.filename, edef.line, edef.col, len(edef.name),
+                        f"duplicate type: {edef.name}",
+                    ))
+                if edef.name in _BUILTIN_FUNCS:
+                    raise CompileError(Diagnostic(
+                        self.filename, edef.line, edef.col, len(edef.name),
+                        f"enum name `{edef.name}` collides with a builtin",
+                    ))
+                if not edef.variants:
+                    raise CompileError(Diagnostic(
+                        self.filename, edef.line, edef.col, len(edef.name),
+                        f"enum {edef.name} has no variants",
+                    ))
+                self.class_map[edef.name] = T.EnumType(edef.name, mod_name, edef.variants)
 
         # Import qualifiers, and classes brought in by `from x import C`.
         for mod_name, mod in self._all_modules:
@@ -507,6 +533,7 @@ class Sema:
             self._enter_module(mod_name)
             for cdef in mod.classes:
                 cls = self.class_map[cdef.name]
+                assert isinstance(cls, T.ClassType)
                 for fdecl in cdef.fields:
                     if cls.field_index(fdecl.name) is not None:
                         raise CompileError(Diagnostic(
@@ -547,7 +574,8 @@ class Sema:
                 if fn.name in self.class_map:
                     raise CompileError(Diagnostic(
                         self.filename, fn.line, fn.col, len(fn.name),
-                        f"`{fn.name}` is already a class",
+                        f"`{fn.name}` is already "
+                        + ("an enum" if isinstance(self.class_map[fn.name], T.EnumType) else "a class"),
                     ))
                 if key in self.result.functions:
                     raise CompileError(Diagnostic(
@@ -654,7 +682,7 @@ class Sema:
                         ))
                     self.const_map[local] = src[src_name]
 
-    def _qualified_class(self, qualifier: str, name: str, line: int, col: int) -> T.ClassType:
+    def _qualified_class(self, qualifier: str, name: str, line: int, col: int) -> _UserType:
         """Resolve `qualifier.Name` to a class of an imported module."""
         if qualifier not in self._import_env:
             raise CompileError(Diagnostic(
@@ -1390,7 +1418,7 @@ class Sema:
                         self.filename, expr.line, expr.col, len(op),
                         f"`{op}` requires same type, found `{lt}` and `{rt}`",
                     ))
-                if lt not in (T.INT, T.FLOAT, T.BOOL, T.STRING, T.BYTES):
+                if lt not in (T.INT, T.FLOAT, T.BOOL, T.STRING, T.BYTES) and not isinstance(lt, T.EnumType):
                     raise CompileError(Diagnostic(
                         self.filename, expr.line, expr.col, len(op),
                         f"cannot compare `{lt}` with `{op}`",
@@ -1417,6 +1445,10 @@ class Sema:
             ))
         if isinstance(expr, A.Call):
             return self._check_call(fn, expr, locals_)
+        if isinstance(expr, A.FieldAccess):
+            enum_ty = self._enum_of(expr.obj, locals_)
+            if enum_ty is not None:
+                return self._enum_variant(enum_ty, expr)
         if (
             isinstance(expr, A.FieldAccess)
             and isinstance(expr.obj, A.Name)
@@ -2074,10 +2106,16 @@ class Sema:
         return self._check_user_call(fn, call, locals_)
 
     def _check_constructor(
-        self, fn: A.FuncDef, call: A.Call, locals_: Dict[str, T.Type], cls: T.ClassType
+        self, fn: A.FuncDef, call: A.Call, locals_: Dict[str, T.Type], cls: _UserType
     ) -> T.Type:
         """`ClassName(args...)`: one positional argument per field (spec 20);
         fields may also be passed by keyword (spec 41)."""
+        if isinstance(cls, T.EnumType):
+            raise CompileError(Diagnostic(
+                self.filename, call.line, call.col, len(call.callee),
+                f"enum `{cls.name}` cannot be called; use one of its variants, "
+                f"like `{call.callee}.{cls.variants[0]}`",
+            ))
         field_params = [A.Param(fname, A.TypeName("int", 0, 0), call.line, call.col)
                         for fname, _ in cls.fields]
         call.args = self._bind_args(call.args, field_params, str(cls), call.line, call.col)
@@ -2109,6 +2147,40 @@ class Sema:
     def _members(cls: T.ClassType) -> List[str]:
         return [*(f for f, _ in cls.fields), *cls.methods]
 
+    def _enum_of(self, obj: A.Expr, locals_: Dict[str, T.Type]) -> Optional[T.EnumType]:
+        """The enum `obj` names (`Enum` or `mod.Enum`) when it is one, for a
+        variant access `obj.Variant` (spec 77)."""
+        found: Optional[_UserType] = None
+        if isinstance(obj, A.Name) and obj.name not in locals_:
+            found = self.class_map.get(obj.name)
+        elif (isinstance(obj, A.FieldAccess) and isinstance(obj.obj, A.Name)
+              and obj.obj.name not in locals_ and obj.obj.name in self._import_env):
+            found = self._classes_by_module.get(self._import_env[obj.obj.name], {}).get(obj.field)
+        return found if isinstance(found, T.EnumType) else None
+
+    def _enum_variant(self, ty: T.EnumType, expr: A.FieldAccess) -> T.Type:
+        """`Enum.Variant`: a constant of type `ty` whose value is the
+        variant's index (spec 77)."""
+        if expr.field not in ty.variants:
+            raise CompileError(Diagnostic(
+                self.filename, expr.line, expr.col, len(expr.field),
+                f"enum {ty.name} has no variant `{expr.field}`",
+                help=did_you_mean(expr.field, ty.variants),
+            ))
+        idx = ty.variants.index(expr.field)
+        self.result.const_refs[id(expr)] = A.ConstDef(
+            f"{ty.name}.{expr.field}", A.TypeName("int", expr.line, expr.col),
+            A.IntLit(idx, expr.line, expr.col), expr.line, expr.col,
+        )
+        return ty
+
+    def _pattern_key(self, p: A.Expr) -> object:
+        """The value a literal or enum-variant pattern matches."""
+        cdef = self.result.const_refs.get(id(p))
+        if cdef is not None:
+            return cdef.value.value  # type: ignore[union-attr]
+        return p.value  # type: ignore[union-attr]
+
     def _field_of(self, obj_ty: T.Type, field: str, line: int, col: int) -> Tuple[T.ClassType, T.Type]:
         """Look up `field` on a record type, or raise a diagnostic."""
         if not isinstance(obj_ty, T.ClassType):
@@ -2130,10 +2202,10 @@ class Sema:
         """match on an int / string / bool with literal, `_`, and binding
         patterns (spec 38). Returns whether every path returns."""
         tt = self._check_expr(fn, stmt.target, locals_)
-        if tt not in (T.INT, T.STRING, T.BOOL) and not isinstance(tt, T.TupleType):
+        if tt not in (T.INT, T.STRING, T.BOOL) and not isinstance(tt, (T.TupleType, T.EnumType)):
             raise CompileError(Diagnostic(
                 self.filename, stmt.line, stmt.col, 5,
-                f"value patterns can only match int, string, bool, or a tuple, found `{tt}`",
+                f"value patterns can only match int, string, bool, an enum, or a tuple, found `{tt}`",
             ))
         seen: set = set()
         catch_all = False
@@ -2166,10 +2238,10 @@ class Sema:
                         self.filename, arm.line, arm.col, 4,
                         f"pattern of type `{pt}` cannot match a `{tt}`",
                     ))
-                key = p.value  # type: ignore[attr-defined]
+                key = self._pattern_key(p)
                 if key in seen:
                     raise CompileError(Diagnostic(self.filename, arm.line, arm.col, 4,
-                                                  f"duplicate pattern {key!r}"))
+                                                  f"duplicate pattern {_show(tt, key)}"))
                 seen.add(key)
             arm_locals = dict(locals_)
             if not arm.patterns:
@@ -2185,9 +2257,9 @@ class Sema:
         rows: List[_Pat] = []
         for arm in stmt.arms:
             if arm.tuple_pats:
-                rows.extend(_pattern_of(tp) for tp in arm.tuple_pats)
+                rows.extend(_pattern_of(tp, self._pattern_key) for tp in arm.tuple_pats)
             elif arm.patterns:
-                rows.extend(("lit", p.value) for p in arm.patterns)  # type: ignore[union-attr]
+                rows.extend(("lit", self._pattern_key(p)) for p in arm.patterns)
             else:
                 rows.append(("any",))
         missing = _missing_case([[r] for r in rows], [tt])
