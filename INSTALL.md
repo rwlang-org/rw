@@ -48,7 +48,7 @@ automatically, so you do not need a system Python.
 ## 2. Clone the repository
 
 ```sh
-git clone https://github.com/ryuichi1208/rw.git
+git clone https://github.com/rwlang-org/rw.git
 cd rw
 ```
 

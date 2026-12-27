@@ -24,7 +24,7 @@ Whenever you have a question about the spec or the design, we recommend checking
 ### Steps
 
 ```sh
-git clone https://github.com/ryuichi1208/rw
+git clone https://github.com/rwlang-org/rw
 cd rw
 uv sync --extra dev
 make -C runtime
