@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from .diagnostics import CompileError, WarningPolicy
@@ -66,6 +66,8 @@ def watch(
     report_error: Callable[[CompileError, str, Path], None],
     args: list[str] | None = None,
     warnings: WarningPolicy | None = None,
+    link_libs: Sequence[str] = (),
+    link_dirs: Sequence[str] = (),
 ) -> int:
     """Build and run `entry`; on every change to a `.rw` file in its
     directory, stop the running program and do it again. Runs until
@@ -77,7 +79,8 @@ def watch(
         try:
             while True:
                 snap = snapshot(entry)
-                proc = _start(entry, exe, checked, opt_level, report_error, args, warnings)
+                proc = _start(entry, exe, checked, opt_level, report_error, args, warnings,
+                              link_libs, link_dirs)
                 reported = proc is None
                 while True:
                     time.sleep(interval)
@@ -103,6 +106,8 @@ def _start(
     report_error: Callable[[CompileError, str, Path], None],
     args: list[str],
     warnings: WarningPolicy | None = None,
+    link_libs: Sequence[str] = (),
+    link_dirs: Sequence[str] = (),
 ) -> subprocess.Popen | None:
     """Compile `entry` to `exe` and start it in its own process group.
     Returns None, after printing the error, when the source does not read
@@ -114,7 +119,8 @@ def _start(
         _say(f"cannot read {entry}: {e.strerror}; waiting for changes")
         return None
     try:
-        compile_source(source, filename=str(entry), output=exe, checked=checked, opt_level=opt_level, warnings=warnings)
+        compile_source(source, filename=str(entry), output=exe, checked=checked, opt_level=opt_level, warnings=warnings,
+                       link_libs=link_libs, link_dirs=link_dirs)
     except CompileError as e:
         report_error(e, source, entry)
         _say("build failed; waiting for changes")

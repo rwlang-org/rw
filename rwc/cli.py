@@ -69,7 +69,8 @@ def cmd_build(args: argparse.Namespace) -> int:
     out_path = Path(args.output) if args.output else src_path.with_suffix("")
     try:
         compile_source(source, filename=str(src_path), output=out_path,
-                       checked=not args.unchecked, opt_level=args.opt, warnings=_warning_policy(args))
+                       checked=not args.unchecked, opt_level=args.opt, warnings=_warning_policy(args),
+                       link_libs=args.libs, link_dirs=args.lib_dirs)
     except CompileError as e:
         _report(e, source, src_path)
         return 1
@@ -85,7 +86,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         out = Path(td) / src_path.stem
         try:
             compile_source(source, filename=str(src_path), output=out,
-                           checked=not args.unchecked, opt_level=args.opt, warnings=_warning_policy(args))
+                           checked=not args.unchecked, opt_level=args.opt, warnings=_warning_policy(args),
+                           link_libs=args.libs, link_dirs=args.lib_dirs)
         except CompileError as e:
             _report(e, source, src_path)
             return 1
@@ -133,7 +135,8 @@ def cmd_test(args: argparse.Namespace) -> int:
     """Find and run rw tests (spec 68)."""
     from .testrunner import run
 
-    return run(args.paths, pattern=args.k, timeout=args.timeout, verbose=args.verbose, report_error=_report)
+    return run(args.paths, pattern=args.k, timeout=args.timeout, verbose=args.verbose, report_error=_report,
+               link_libs=args.libs, link_dirs=args.lib_dirs)
 
 
 def cmd_watch(args: argparse.Namespace) -> int:
@@ -146,7 +149,7 @@ def cmd_watch(args: argparse.Namespace) -> int:
         return 1
     return watch(src_path, interval=args.interval, checked=not args.unchecked, opt_level=args.opt,
                  report_error=_report, args=[a for i, a in enumerate(args.args) if i or a != "--"],
-                 warnings=_warning_policy(args))
+                 warnings=_warning_policy(args), link_libs=args.libs, link_dirs=args.lib_dirs)
 
 
 def cmd_emit_ast(args: argparse.Namespace) -> int:
@@ -186,6 +189,14 @@ def _format_ast(node, indent: int = 0) -> str:
     return f"{pad}{node!r}"
 
 
+def _add_link_args(p: argparse.ArgumentParser) -> None:
+    """-l / -L for C libraries used through extern "c" (spec 81)."""
+    p.add_argument("-l", dest="libs", action="append", default=[], metavar="LIB",
+                   help="link the C library LIB (repeatable)")
+    p.add_argument("-L", dest="lib_dirs", action="append", default=[], metavar="DIR",
+                   help="add DIR to the library search path (repeatable)")
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     ap = argparse.ArgumentParser(prog="rwc", description="rw language compiler")
     ap.add_argument("--version", action="version", version=f"rwc {__version__}")
@@ -200,6 +211,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_build.add_argument("-O", dest="opt", type=int, choices=range(4), default=None, metavar="LEVEL",
                          help=opt_help)
     _add_warning_args(p_build)
+    _add_link_args(p_build)
     p_build.set_defaults(func=cmd_build)
 
     p_run = sub.add_parser("run", help="compile and run a .rw file")
@@ -208,6 +220,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_run.add_argument("-O", dest="opt", type=int, choices=range(4), default=None, metavar="LEVEL",
                        help=opt_help)
     _add_warning_args(p_run)
+    _add_link_args(p_run)
     p_run.set_defaults(func=cmd_run)
 
     p_ir = sub.add_parser("emit-ir", help="print generated LLVM IR")
@@ -226,6 +239,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_test.add_argument("-k", metavar="SUBSTRING", help="only tests whose name contains SUBSTRING")
     p_test.add_argument("--timeout", type=float, default=60.0, help="seconds per test (default 60)")
     p_test.add_argument("-v", "--verbose", action="store_true", help="show output of passing tests too")
+    _add_link_args(p_test)
     p_test.set_defaults(func=cmd_test)
 
     p_watch = sub.add_parser("watch", help="rebuild and rerun a .rw file whenever its sources change")
@@ -237,6 +251,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_watch.add_argument("-O", dest="opt", type=int, choices=range(4), default=None, metavar="LEVEL",
                          help=opt_help)
     _add_warning_args(p_watch)
+    _add_link_args(p_watch)
     p_watch.set_defaults(func=cmd_watch)
 
     p_ast = sub.add_parser("emit-ast", help="print parsed AST")
