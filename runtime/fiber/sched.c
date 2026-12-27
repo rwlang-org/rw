@@ -146,7 +146,7 @@ struct rw_fiber_handle {
      * fiber, not the thread, because a fiber migrates between Ms. */
     int              last_error;
     /* Set by cancel(f) and read by the fiber itself through cancelled()
-     * (spec 75). Cancellation is cooperative: nothing else looks at it. */
+     * (spec 82). Cancellation is cooperative: nothing else looks at it. */
     _Atomic int      cancel_req;
 };
 

@@ -1,4 +1,4 @@
-# 75. Future cancellation and timed awaits
+# 82. Future cancellation and timed awaits
 
 Issue: #24
 
@@ -20,7 +20,7 @@ backend, and a supervisor cannot shut workers down.
 
 ## Decision: cooperative cancellation, no exceptions
 
-rw has no exceptions (spec 72), so cancellation cannot unwind a fiber.
+rw has no exceptions (spec 79), so cancellation cannot unwind a fiber.
 Stopping a fiber at an arbitrary point would also skip its `defer`s and leave
 a `Mutex` locked (spec 46, 47). Cancellation is therefore a **request**:
 

@@ -1,4 +1,4 @@
-"""Cooperative cancellation and await_timeout (spec 75)."""
+"""Cooperative cancellation and await_timeout (spec 82)."""
 
 from __future__ import annotations
 

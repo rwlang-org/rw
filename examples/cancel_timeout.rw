@@ -1,4 +1,4 @@
-# Cooperative cancellation and timed awaits (spec 75).
+# Cooperative cancellation and timed awaits (spec 82).
 
 # A worker that polls cancelled() and decides what to return when asked to stop.
 def count_until_cancelled() -> string:
