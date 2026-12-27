@@ -1,4 +1,4 @@
-# 73. Sized integer types
+# 80. Sized integer types
 
 Issue: #103 (relates to #21 and #23)
 

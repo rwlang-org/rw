@@ -1,0 +1,84 @@
+# RWLock: many readers at once, one writer at a time.
+# CondVar: wait for a condition under a Mutex.
+class Config:
+    version: int
+    checksum: int        # always version * 10 while no writer is inside
+    lock: RWLock
+
+def read_config(c: Config, times: int) -> int:
+    bad = 0
+    for i in range(0, times):
+        rwlock_lock_read(c.lock)
+        v = c.version
+        sleep(0)
+        if c.checksum != v * 10:
+            bad += 1
+        rwlock_unlock_read(c.lock)
+    return bad
+
+def update_config(c: Config, times: int) -> int:
+    for i in range(0, times):
+        rwlock_lock_write(c.lock)
+        c.version = c.version + 1
+        sleep(0)                 # readers must not see the half-done update
+        c.checksum = c.version * 10
+        rwlock_unlock_write(c.lock)
+    return 0
+
+class Queue:
+    items: List[int]
+    closed: bool
+    mu: Mutex
+    ready: CondVar
+
+def produce(q: Queue, n: int) -> int:
+    for i in range(1, n + 1):
+        mutex_lock(q.mu)
+        q.items = list_push(q.items, i)
+        cond_signal(q.ready)
+        mutex_unlock(q.mu)
+        sleep(0)
+    mutex_lock(q.mu)
+    q.closed = true
+    cond_broadcast(q.ready)
+    mutex_unlock(q.mu)
+    return 0
+
+def consume(q: Queue) -> int:
+    total = 0
+    while true:
+        mutex_lock(q.mu)
+        while len(q.items) == 0 and not q.closed:
+            cond_wait(q.ready, q.mu)
+        if len(q.items) == 0:
+            mutex_unlock(q.mu)
+            return total
+        total += q.items[0]
+        q.items = q.items[1:]
+        mutex_unlock(q.mu)
+    return total
+
+def main() -> int:
+    c = Config(0, 0, rwlock_new())
+    fs: List[Future[int]] = []
+    for i in range(0, 20):
+        fs = list_push(fs, spawn read_config(c, 50))
+    for i in range(0, 4):
+        fs = list_push(fs, spawn update_config(c, 25))
+    bad = 0
+    for n in await_all(fs):
+        bad += n
+    print(f"version {c.version}, inconsistent reads: {bad}")
+
+    empty: List[int] = []
+    q = Queue(empty, false, mutex_new(), cond_new())
+    cs: List[Future[int]] = []
+    for i in range(0, 4):
+        cs = list_push(cs, spawn consume(q))
+    p = spawn produce(q, 100)
+    await p
+    sum = 0
+    for n in await_all(cs):
+        sum += n
+    print(f"consumed sum: {sum}")
+    return 0
