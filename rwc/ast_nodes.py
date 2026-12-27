@@ -91,7 +91,7 @@ class TypeTuple:
 
 @dataclass
 class TypePtr:
-    """`ptr[T]`: an opaque C pointer (spec 74)."""
+    """`ptr[T]`: an opaque C pointer (spec 81)."""
     elem: "TypeExpr"
     line: int
     col: int
@@ -201,6 +201,14 @@ class AwaitExpr:
 
 
 @dataclass
+class TryExpr:
+    """`expr?`: unwrap an Option / Result or return its None / Err (spec 79)."""
+    target: "Expr"
+    line: int
+    col: int
+
+
+@dataclass
 class SomeExpr:
     arg: "Expr"
     line: int
@@ -302,7 +310,7 @@ class FieldAccess:
 
 Expr = Union[
     IntLit, FloatLit, BoolLit, StringLit, Name,
-    UnaryOp, BinOp, IfExpr, Call, SpawnExpr, AwaitExpr,
+    UnaryOp, BinOp, IfExpr, Call, SpawnExpr, AwaitExpr, TryExpr,
     SomeExpr, NoneExpr,
     OkExpr, ErrExpr,
     FieldAccess, CallValue, ListLit, Index, Slice, DictLit, TupleLit, KeywordArg, Lambda,
@@ -426,15 +434,27 @@ class MatchStmt:
 
 
 @dataclass
+class TuplePattern:
+    """`(p1, ..., pn)` in a `case` (spec 74). Each element is an int /
+    string / bool literal, a Name (`_` matches anything, any other name
+    binds the element), or a nested TuplePattern."""
+    elems: List[Union[Expr, "TuplePattern"]]
+    line: int
+    col: int
+
+
+@dataclass
 class MatchArm:
     """One `case` of a ValueMatch. `patterns` are literals joined by `|`;
     when empty the arm is a catch-all, binding the value to `bind` unless
-    it is `_` (bind is None)."""
+    it is `_` (bind is None), or it has `tuple_pats`: tuple patterns
+    joined by `|` (spec 74)."""
     patterns: List[Expr]
     bind: Optional[str]
     body: List["Stmt"]
     line: int
     col: int
+    tuple_pats: List[TuplePattern] = field(default_factory=list)
 
 
 @dataclass
@@ -442,6 +462,25 @@ class ValueMatch:
     """`match e:` with literal / `_` / binding patterns (spec 38)."""
     target: Expr
     arms: List[MatchArm]
+    line: int
+    col: int
+
+
+@dataclass
+class SelectArm:
+    """One `case` of a select (spec 78): `case chan_recv(chan) [as bind]:`,
+    or the default `case _:` when chan is None."""
+    chan: Optional[Expr]
+    bind: Optional[str]
+    body: List["Stmt"]
+    line: int
+    col: int
+
+
+@dataclass
+class SelectStmt:
+    """`select:` over channel receives (spec 78)."""
+    arms: List[SelectArm]
     line: int
     col: int
 
@@ -505,7 +544,7 @@ class LocalFunc:
 
 Stmt = Union[
     VarDecl, Assign, ExprStmt, Return, If, While, For, MatchStmt, Break, Continue, Assert,
-    FieldAssign, ForEach, IndexAssign, TupleAssign, ValueMatch, Defer, With, LocalFunc,
+    FieldAssign, ForEach, IndexAssign, TupleAssign, ValueMatch, SelectStmt, Defer, With, LocalFunc,
 ]
 
 
@@ -529,7 +568,7 @@ class FuncDef:
     body: List[Stmt]
     line: int
     col: int
-    # `extern "c" def ...` (spec 74): the C symbol it names; the body is empty.
+    # `extern "c" def ...` (spec 81): the C symbol it names; the body is empty.
     extern_symbol: Optional[str] = None
 
 
@@ -574,6 +613,17 @@ class ClassDef:
 
 
 @dataclass
+class EnumDef:
+    """`enum Name:` with one variant name per line (spec 77). Variants have
+    no payload; each is the index of its declaration."""
+    name: str
+    variants: List[str]
+    line: int
+    col: int
+    variant_pos: List["tuple[int, int]"] = field(default_factory=list)
+
+
+@dataclass
 class ConstDef:
     """Module-level `NAME: T = literal` (spec 35)."""
     name: str
@@ -590,3 +640,4 @@ class Module:
     imports: List[Import] = field(default_factory=list)
     classes: List[ClassDef] = field(default_factory=list)
     constants: List[ConstDef] = field(default_factory=list)
+    enums: List[EnumDef] = field(default_factory=list)

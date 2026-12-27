@@ -1,4 +1,4 @@
-# Sized integer types (spec 73): i8..i64, u8..u64, usize / isize.
+# Sized integer types (spec 80): i8..i64, u8..u64, usize / isize.
 
 # A literal takes the integer type the context expects.
 MAGIC: u32 = 0xCAFEBABE

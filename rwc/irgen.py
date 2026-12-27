@@ -40,11 +40,13 @@ FN_VALUE_TY = ir.LiteralStructType([I8P, I8P])
 
 def _spawn_slot(t: T.Type) -> T.Type:
     """The type a Future carries through the runtime: every integer type
-    travels as int (spec 73)."""
+    travels as int (spec 80)."""
     return T.INT if isinstance(t, T.IntType) else t
 
 
 def llvm_type_of(t: T.Type) -> ir.Type:
+    if isinstance(t, T.EnumType):
+        return I64  # an enum value is its variant index (spec 77)
     if isinstance(t, T.IntType):
         return I64 if t.bits == 64 else ir.IntType(t.bits)
     if t is T.FLOAT:
@@ -52,7 +54,7 @@ def llvm_type_of(t: T.Type) -> ir.Type:
     if t is T.BOOL:
         return I8  # ABI: pass bool as i8
     if isinstance(t, T.PtrType):
-        return I8P  # an opaque C pointer (spec 74)
+        return I8P  # an opaque C pointer (spec 81)
     if t is T.STRING:
         return RW_STR_TY
     if t is T.BYTES:
@@ -76,8 +78,8 @@ def llvm_type_of(t: T.Type) -> ir.Type:
         return I8P  # pointer to a heap hash table (spec 31)
     if isinstance(t, T.ChannelType):
         return I8P  # pointer to a runtime channel (spec 44)
-    if t is T.MUTEX:
-        return I8P  # pointer to a runtime mutex (spec 46)
+    if t is T.MUTEX or t is T.RWLOCK or t is T.CONDVAR:
+        return I8P  # pointer to a runtime lock (specs 46 and 76)
     if isinstance(t, T.TupleType):
         return ir.LiteralStructType([llvm_type_of(e) for e in t.elems])  # by value (spec 37)
     if isinstance(t, T.FunctionType):
@@ -165,7 +167,7 @@ class IRGen:
             m, ir.FunctionType(RW_STR_TY, [I64]), "rw_str_from_int")
         self._rw_str_from_u64 = ir.Function(
             m, ir.FunctionType(RW_STR_TY, [I64]), "rw_str_from_u64")
-        # C interop (spec 74)
+        # C interop (spec 81)
         self._rw_cstr = ir.Function(m, ir.FunctionType(I8P, [RW_STR_TY]), "rw_cstr")
         self._rw_str_from_cstr = ir.Function(m, ir.FunctionType(RW_STR_TY, [I8P]), "rw_str_from_cptr")
         self._rw_bytes_from_ptr = ir.Function(
@@ -183,6 +185,8 @@ class IRGen:
         self._rw_chan_new = ir.Function(m, ir.FunctionType(I8P, [I64, I64]), "rw_chan_new")
         self._rw_chan_send = ir.Function(m, ir.FunctionType(ir.VoidType(), [I8P, I8P]), "rw_chan_send")
         self._rw_chan_recv = ir.Function(m, ir.FunctionType(I8, [I8P, I8P]), "rw_chan_recv")
+        self._rw_chan_select = ir.Function(
+            m, ir.FunctionType(I64, [I8P.as_pointer(), I64, I8P.as_pointer(), I8P, I8]), "rw_chan_select")
         self._rw_chan_close = ir.Function(m, ir.FunctionType(ir.VoidType(), [I8P]), "rw_chan_close")
         self._rw_chan_len = ir.Function(m, ir.FunctionType(I64, [I8P]), "rw_chan_len")
         # Mutex (spec 46)
@@ -190,6 +194,15 @@ class IRGen:
         self._rw_mutex_lock = ir.Function(m, ir.FunctionType(ir.VoidType(), [I8P]), "rw_mutex_lock")
         self._rw_mutex_unlock = ir.Function(m, ir.FunctionType(ir.VoidType(), [I8P]), "rw_mutex_unlock")
         self._rw_mutex_try_lock = ir.Function(m, ir.FunctionType(I8, [I8P]), "rw_mutex_try_lock")
+        # RWLock and CondVar (spec 76)
+        self._rw_rwlock_new = ir.Function(m, ir.FunctionType(I8P, []), "rw_rwlock_new")
+        self._rw_cond_new = ir.Function(m, ir.FunctionType(I8P, []), "rw_cond_new")
+        self._rw_cond_wait = ir.Function(m, ir.FunctionType(ir.VoidType(), [I8P, I8P]), "rw_cond_wait")
+        self._rw_lock_ops = {
+            name: ir.Function(m, ir.FunctionType(ir.VoidType(), [I8P]), f"rw_{name}")
+            for name in ("rwlock_lock_read", "rwlock_unlock_read", "rwlock_lock_write",
+                         "rwlock_unlock_write", "cond_signal", "cond_broadcast")
+        }
         # await_any (spec 45)
         self._rw_await_any = ir.Function(
             m, ir.FunctionType(I64, [RW_LIST_INT_TY.as_pointer()]), "rw_await_any")
@@ -471,7 +484,7 @@ class IRGen:
         return self.mod
 
     def _declare_extern(self, symbol: str, fty: ir.FunctionType, sig) -> ir.Function:
-        """`declare` a C function (spec 74). Sema has checked that every
+        """`declare` a C function (spec 81). Sema has checked that every
         declaration of one symbol has the same signature. Integers narrower
         than 32 bits and bools carry signext / zeroext, as clang emits them,
         so the C ABI's promotion to int is done by the caller."""
@@ -568,6 +581,9 @@ class IRGen:
             return
         if isinstance(stmt, A.ValueMatch):
             self._emit_value_match(stmt, ctx)
+            return
+        if isinstance(stmt, A.SelectStmt):
+            self._emit_select(stmt, ctx)
             return
         if isinstance(stmt, A.TupleAssign):
             v = self._emit_expr(stmt.value, ctx)
@@ -767,7 +783,27 @@ class IRGen:
         for arm in stmt.arms:
             body_bb = ctx.function.append_basic_block("vmatch.arm")
             next_bb = ctx.function.append_basic_block("vmatch.next")
-            if arm.patterns:
+            binds: List[Tuple[str, ir.Value, T.Type]] = []
+            if arm.tuple_pats:
+                # OR over the alternatives of the AND of each one's tests; an
+                # alternative without tests matches everything.
+                hit = None
+                always = False
+                for tp in arm.tuple_pats:
+                    tests: List[ir.Value] = []
+                    self._tuple_pattern_tests(tp, v, tt, tests, binds, ctx)
+                    if not tests:
+                        always = True
+                        continue
+                    alt = tests[0]
+                    for t in tests[1:]:
+                        alt = b.and_(alt, t)
+                    hit = alt if hit is None else b.or_(hit, alt)
+                if always or hit is None:
+                    b.branch(body_bb)
+                else:
+                    b.cbranch(hit, body_bb, next_bb)
+            elif arm.patterns:
                 hit = None
                 for p in arm.patterns:
                     pv = self._emit_expr(p, ctx)
@@ -780,22 +816,91 @@ class IRGen:
             else:
                 b.branch(body_bb)
             b.position_at_end(body_bb)
-            saved = None
             if arm.bind is not None:
-                slot = ctx.alloca(llvm_type_of(tt), name=arm.bind)
-                b.store(v, slot)
-                saved = ctx.locals.get(arm.bind)
-                ctx.locals[arm.bind] = slot
+                binds.append((arm.bind, v, tt))
+            saved = []
+            for name, val, ty in binds:
+                slot = ctx.alloca(llvm_type_of(ty), name=name)
+                b.store(val, slot)
+                saved.append((name, ctx.locals.get(name)))
+                ctx.locals[name] = slot
             self._emit_block(arm.body, ctx)
-            if arm.bind is not None:
-                if saved is None:
-                    ctx.locals.pop(arm.bind, None)
+            for name, old in saved:
+                if old is None:
+                    ctx.locals.pop(name, None)
                 else:
-                    ctx.locals[arm.bind] = saved
+                    ctx.locals[name] = old
             if not b.block.is_terminated:
                 b.branch(end_bb)
             b.position_at_end(next_bb)
         b.branch(end_bb)  # no arm matched
+        b.position_at_end(end_bb)
+
+    def _tuple_pattern_tests(self, pat: A.TuplePattern, v: ir.Value, ty: T.Type,
+                             tests: List[ir.Value], binds: List[Tuple[str, ir.Value, T.Type]],
+                             ctx: "FunctionCtx") -> None:
+        """Equality tests for the literals in `pat` and the values its names
+        bind, for the tuple value `v` (spec 74)."""
+        b = ctx.builder
+        assert isinstance(ty, T.TupleType)
+        for i, (p, et) in enumerate(zip(pat.elems, ty.elems, strict=True)):
+            ev = b.extract_value(v, i)
+            if isinstance(p, A.TuplePattern):
+                self._tuple_pattern_tests(p, ev, et, tests, binds, ctx)
+            elif isinstance(p, A.Name):
+                if p.name != "_":
+                    binds.append((p.name, ev, et))
+            else:
+                pv = self._emit_expr(p, ctx)
+                if et is T.STRING:
+                    tests.append(b.icmp_unsigned("!=", b.call(self._rw_str_eq, [ev, pv]), ir.Constant(I8, 0)))
+                else:
+                    tests.append(b.icmp_signed("==", ev, pv))
+
+    def _emit_select(self, stmt: A.SelectStmt, ctx: "FunctionCtx") -> None:
+        """Hand every channel and a receive slot per case to rw_chan_select,
+        then run the arm whose index it returns (-1: the default arm)."""
+        b = ctx.builder
+        cases = [a for a in stmt.arms if a.chan is not None]
+        default = next((a for a in stmt.arms if a.chan is None), None)
+        n = len(cases)
+        chs = ctx.alloca(ir.ArrayType(I8P, n))
+        outs = ctx.alloca(ir.ArrayType(I8P, n))
+        oks = ctx.alloca(ir.ArrayType(I8, n))
+        zero = ir.Constant(I32, 0)
+        slots = []
+        for i, arm in enumerate(cases):
+            assert arm.chan is not None
+            ct = self.sema.expr_types[id(arm.chan)]
+            assert isinstance(ct, T.ChannelType)
+            idx = ir.Constant(I32, i)
+            b.store(self._emit_expr(arm.chan, ctx), b.gep(chs, [zero, idx]))
+            slot = ctx.alloca(llvm_type_of(ct.elem))
+            b.store(ir.Constant(llvm_type_of(ct.elem), None), slot)
+            b.store(b.bitcast(slot, I8P), b.gep(outs, [zero, idx]))
+            slots.append((slot, ct))
+        won = b.call(self._rw_chan_select, [
+            b.gep(chs, [zero, zero]), ir.Constant(I64, n), b.gep(outs, [zero, zero]),
+            b.gep(oks, [zero, zero]), ir.Constant(I8, 1 if default else 0),
+        ])
+        end_bb = ctx.function.append_basic_block("select.end")
+        default_bb = ctx.function.append_basic_block("select.default")
+        sw = b.switch(won, default_bb)
+        for i, (arm, (slot, ct)) in enumerate(zip(cases, slots, strict=True)):
+            bb = ctx.function.append_basic_block("select.case")
+            sw.add_case(ir.Constant(I64, i), bb)
+            b.position_at_end(bb)
+            ok = b.load(b.gep(oks, [zero, ir.Constant(I32, i)]))
+            opt_ty = T.option_of(ct.elem)
+            opt = ir.Constant(llvm_type_of(opt_ty), None)
+            opt = b.insert_value(opt, b.zext(ok, I64), 0)
+            opt = b.insert_value(opt, b.load(slot), 1)
+            self._emit_arm(arm.bind, arm.body, opt, opt_ty, ctx, end_bb)
+        b.position_at_end(default_bb)
+        if default is not None:
+            self._emit_arm(None, default.body, None, None, ctx, end_bb)
+        else:
+            b.unreachable()
         b.position_at_end(end_bb)
 
     def _emit_arm(self, var_name, block, payload, payload_ty, ctx, end_bb):
@@ -1237,6 +1342,8 @@ class IRGen:
             return self._emit_spawn(expr, ctx)
         if isinstance(expr, A.AwaitExpr):
             return self._emit_await(expr, ctx)
+        if isinstance(expr, A.TryExpr):
+            return self._emit_try(expr, ctx)
         if isinstance(expr, (A.SomeExpr, A.NoneExpr, A.OkExpr, A.ErrExpr)):
             # Start from all-zero (tag 0) and insert the tag and the payload
             # (spec 30): Some/Ok have tag 1; Some/Ok store at 1, Err at 2.
@@ -1251,6 +1358,26 @@ class IRGen:
         if isinstance(expr, A.IfExpr):
             return self._emit_if_expr(expr, ctx)
         raise RuntimeError(f"unsupported expr: {type(expr).__name__}")
+
+    def _emit_try(self, expr: A.TryExpr, ctx: "FunctionCtx") -> ir.Value:
+        """`x?` (spec 79): on tag 0 return `None` / `Err(e)` from the
+        function, running the pending cleanups like `return`; otherwise the
+        payload at index 1."""
+        b = ctx.builder
+        tgt_ty = self.sema.expr_types[id(expr.target)]
+        v = self._emit_expr(expr.target, ctx)
+        tag = b.extract_value(v, 0)
+        fail_bb = ctx.function.append_basic_block("try.fail")
+        ok_bb = ctx.function.append_basic_block("try.ok")
+        b.cbranch(b.icmp_signed("!=", tag, ir.Constant(I64, 0)), ok_bb, fail_bb)
+        b.position_at_end(fail_bb)
+        out = ir.Constant(llvm_type_of(ctx.return_ty), None)
+        if isinstance(tgt_ty, T.ResultType):
+            out = b.insert_value(out, b.extract_value(v, 2), 2)
+        self._emit_cleanups(ctx, 0)
+        b.ret(out)
+        b.position_at_end(ok_bb)
+        return b.extract_value(v, 1)
 
     def _emit_if_expr(self, expr: A.IfExpr, ctx: "FunctionCtx") -> ir.Value:
         # `then if cond else els` lowered to cbranch + phi, mirroring the
@@ -1323,8 +1450,8 @@ class IRGen:
         r = self._emit_expr(expr.right, ctx)
         lty = self.sema.expr_types[id(expr.left)]
         is_float = lty is T.FLOAT
-        is_int = T.is_integer(lty)
-        signed = is_int and lty.signed
+        is_int = T.is_integer(lty) or isinstance(lty, T.EnumType)
+        signed = isinstance(lty, T.IntType) and lty.signed
         is_str = lty is T.STRING
         is_strlike = lty is T.STRING or lty is T.BYTES
 
@@ -1414,7 +1541,7 @@ class IRGen:
         return v
 
     def _emit_ptr_builtin(self, call: A.Call, ctx: "FunctionCtx") -> ir.Value:
-        """C pointer helpers (spec 74)."""
+        """C pointer helpers (spec 81)."""
         b = ctx.builder
         if call.callee == "ptr_null":
             return ir.Constant(I8P, None)
@@ -1430,7 +1557,7 @@ class IRGen:
     @staticmethod
     def _int_cast(b: ir.IRBuilder, v: ir.Value, src: T.IntType, dst: T.IntType) -> ir.Value:
         """Convert between integer types: truncate, or extend by the
-        source's signedness (spec 73)."""
+        source's signedness (spec 80)."""
         if dst.bits == src.bits:
             return v
         if dst.bits < src.bits:
@@ -1590,6 +1717,10 @@ class IRGen:
             "mutex_lock": self._rw_mutex_lock,
             "mutex_unlock": self._rw_mutex_unlock,
             "mutex_try_lock": self._rw_mutex_try_lock,
+            "rwlock_new": self._rw_rwlock_new,
+            "cond_new": self._rw_cond_new,
+            "cond_wait": self._rw_cond_wait,
+            **self._rw_lock_ops,
             "os_setenv": self._rw_os_setenv,
             "os_exit": self._rw_os_exit,
             "os_getcwd": self._rw_os_getcwd,
@@ -1764,7 +1895,7 @@ class IRGen:
         return self._await_value(fut, target_ty.inner, b)
 
     def _await_value(self, fut: ir.Value, ty: T.Type, b: ir.IRBuilder) -> ir.Value:
-        """rw_await_<slot>(fut), narrowed back to a sized integer (spec 73)."""
+        """rw_await_<slot>(fut), narrowed back to a sized integer (spec 80)."""
         v = b.call(self._decl_await(ty), [fut])
         return self._int_cast(b, v, T.INT, ty) if isinstance(ty, T.IntType) else v
 

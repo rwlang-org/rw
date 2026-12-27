@@ -18,7 +18,7 @@ from typing import Optional, Sequence
 from llvmlite import binding as llvm_binding
 
 from .ast_nodes import Module as ASTModule
-from .diagnostics import CompileError, Diagnostic
+from .diagnostics import CompileError, Diagnostic, WarningPolicy
 from .irgen import generate as irgen_generate
 from .lexer import LexerError
 from .loader import load_program
@@ -114,16 +114,20 @@ def compile_source(
     target_triple: Optional[str] = None,
     checked: bool = True,
     opt_level: Optional[int] = None,
+    warnings: Optional[WarningPolicy] = None,
     link_libs: Sequence[str] = (),
     link_dirs: Sequence[str] = (),
 ) -> CompileResult:
     """Compile a single rw source string to a native executable. `checked`
     keeps the run-time checks for integer division (spec 42). `opt_level`
     (0-3) is the LLVM optimization level (spec 70); None means
-    $RW_OPT_LEVEL, else the default."""
+    $RW_OPT_LEVEL, else the default. Warnings go to `warnings`, or are
+    dropped when it is None (spec 73)."""
     try:
         program = load_program(source, filename)
         sema = analyze_program(program, filename=filename)
+        if warnings is not None:
+            warnings.apply(sema.warnings)
         llmod = irgen_generate(program, sema, checked)
     except LexerError as e:
         raise CompileError(Diagnostic(filename, e.line, e.col, e.length, e.message)) from e
@@ -154,7 +158,7 @@ def compile_source(
         # to libm calls (e.g. `pow`) by the backend. macOS bundles these in
         # libSystem, but GNU/Linux requires explicit linking against libm.
         level = resolve_opt_level(opt_level)
-        # -L / -l for the C libraries of extern "c" functions (spec 74).
+        # -L / -l for the C libraries of extern "c" functions (spec 81).
         user_link = [f"-L{d}" for d in link_dirs] + [f"-l{lib}" for lib in link_libs]
         cmd = [clang, f"-O{level}", ll_path, str(librw), "-o", str(output), *user_link,
                *gc_link_flags(), "-lpthread", "-lm"]
@@ -182,12 +186,14 @@ def emit_ir(source: str, filename: str, checked: bool = True) -> str:
     return str(llmod)
 
 
-def check_source(source: str, filename: str) -> None:
+def check_source(source: str, filename: str, warnings: Optional[WarningPolicy] = None) -> None:
     """Parse and type-check without generating code (`rwc check`, spec 48).
     Raises CompileError on the first error."""
     try:
         program = load_program(source, filename)
-        analyze_program(program, filename=filename)
+        sema = analyze_program(program, filename=filename)
+        if warnings is not None:
+            warnings.apply(sema.warnings)
     except LexerError as e:
         raise CompileError(Diagnostic(filename, e.line, e.col, e.length, e.message)) from e
     except ParserError as e:

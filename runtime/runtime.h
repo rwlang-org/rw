@@ -16,7 +16,7 @@ typedef struct rw_future rw_future_t;
 
 /* print */
 void rw_print_i64(int64_t v);
-void rw_print_u64(int64_t v);   /* the bits of a u64 (spec 73) */
+void rw_print_u64(int64_t v);   /* the bits of a u64 (spec 80) */
 void rw_print_f64(double v);
 void rw_print_bool(int8_t v);
 void rw_print_str(rw_str s);
@@ -47,7 +47,7 @@ int8_t  rw_str_starts_with(rw_str s, rw_str prefix);
 rw_str  rw_str_from_int   (int64_t n);
 rw_str  rw_str_from_u64   (int64_t n);
 
-/* C interop (spec 74). */
+/* C interop (spec 81). */
 char   *rw_cstr          (rw_str s);
 rw_str  rw_str_from_cptr (const char *p);
 rw_str  rw_bytes_from_ptr(const char *p, int64_t n);

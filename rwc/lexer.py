@@ -80,6 +80,7 @@ class TokenKind(Enum):
     KW_AS = auto()
     KW_FROM = auto()
     KW_TYPE = auto()
+    KW_ENUM = auto()
 
     # Punctuation / operators
     LPAREN = auto()
@@ -117,6 +118,7 @@ class TokenKind(Enum):
     PIPE = auto()  # |
     CARET = auto()  # ^
     TILDE = auto()  # ~
+    QUESTION = auto()  # ? (error propagation, spec 79)
     LSHIFT = auto()  # <<
     RSHIFT = auto()  # >>
 
@@ -165,6 +167,7 @@ KEYWORDS: dict[str, TokenKind] = {
     "as": TokenKind.KW_AS,
     "from": TokenKind.KW_FROM,
     "type": TokenKind.KW_TYPE,
+    "enum": TokenKind.KW_ENUM,
 }
 
 
@@ -595,6 +598,7 @@ class Lexer:
             "|": TokenKind.PIPE,
             "^": TokenKind.CARET,
             "~": TokenKind.TILDE,
+            "?": TokenKind.QUESTION,
         }
         if two in two_char:
             self._advance()

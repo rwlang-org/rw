@@ -358,7 +358,7 @@ def test_integer_division_is_checked_unless_unchecked():
     assert "division by zero" not in unchecked
 
 
-# ----- sized integer types (spec 73) -----
+# ----- sized integer types (spec 80) -----
 
 def test_sized_ints_use_their_width_and_signedness():
     ir_text = ir_for(

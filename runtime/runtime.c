@@ -237,7 +237,7 @@ static rw_str str_from_buf(const char *buf, int len) {
     return out;
 }
 
-/* ---------- C interop (spec 74) ---------- */
+/* ---------- C interop (spec 81) ---------- */
 
 /* A NUL-terminated copy of s on the GC heap. It stays alive while the
    program holds the pointer; C code must not keep it beyond that. */

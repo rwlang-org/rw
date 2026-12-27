@@ -1,6 +1,6 @@
-# 74. Calling C: `extern "c"` and `ptr[T]`
+# 81. Calling C: `extern "c"` and `ptr[T]`
 
-Issue: #23 (builds on spec 73; a step of #230)
+Issue: #23 (builds on spec 80; a step of #230)
 
 ## Context
 
@@ -67,7 +67,7 @@ clang:
 rwc run app.rw -L /opt/zlib/lib -l z
 ```
 
-`rwc build` and `rwc run` take repeatable `-l LIB` and `-L DIR`. A missing
+`rwc build`, `run`, `test`, and `watch` take repeatable `-l LIB` and `-L DIR`. A missing
 symbol is a `linker error` naming it.
 
 ## Errors

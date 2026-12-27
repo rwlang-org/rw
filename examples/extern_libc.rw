@@ -1,4 +1,4 @@
-# Calling C functions with extern "c" (spec 74).
+# Calling C functions with extern "c" (spec 81).
 
 extern "c" def strlen(s: ptr[u8]) -> usize
 extern "c" def abs(x: i32) -> i32

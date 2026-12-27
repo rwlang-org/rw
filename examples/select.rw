@@ -1,0 +1,60 @@
+# select (spec 78): wait on several channels at once.
+
+def numbers(out: Channel[int], n: int) -> void:
+    for i in range(n):
+        chan_send(out, i)
+    chan_close(out)
+
+def words(out: Channel[string]) -> void:
+    for w in ["alpha", "beta", "gamma"]:
+        chan_send(out, w)
+    chan_close(out)
+
+def main() -> int:
+    nums: Channel[int] = chan_new(0)
+    strs: Channel[string] = chan_new(0)
+    spawn numbers(nums, 5)
+    spawn words(strs)
+    total = 0
+    letters = 0
+    open_chans = 2
+    nums_open = true
+    strs_open = true
+    while open_chans > 0:
+        select:
+            case chan_recv(nums) as v:
+                match v:
+                    case Some(x):
+                        total += x
+                    case None:
+                        if nums_open:
+                            nums_open = false
+                            open_chans -= 1
+            case chan_recv(strs) as w:
+                match w:
+                    case Some(s):
+                        letters += len(s)
+                    case None:
+                        if strs_open:
+                            strs_open = false
+                            open_chans -= 1
+    print(f"sum {total}, letters {letters}")
+
+    # With `case _:`, select does not wait.
+    idle: Channel[int] = chan_new(1)
+    select:
+        case chan_recv(idle):
+            print("got a value")
+        case _:
+            print("nothing ready")
+    chan_send(idle, 42)
+    select:
+        case chan_recv(idle) as v:
+            match v:
+                case Some(x):
+                    print(f"got {x}")
+                case None:
+                    print("closed")
+        case _:
+            print("nothing ready")
+    return 0

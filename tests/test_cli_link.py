@@ -1,4 +1,4 @@
-"""extern "c" with a user C library: rwc run -L DIR -l LIB (spec 74)."""
+"""extern "c" with a user C library: rwc run -L DIR -l LIB (spec 81)."""
 
 from __future__ import annotations
 
@@ -43,6 +43,14 @@ def test_link_a_user_library(tmp_path):
                        capture_output=True, text=True, cwd=REPO, timeout=120)
     assert r.returncode == 0, r.stderr
     assert r.stdout.split() == ["9497", "120", "6"]
+    # `rwc test` links the library too.
+    (tmp_path / "test_p.rw").write_text(
+        'extern "c" def low_byte(x: u32) -> u8\n\n'
+        "def test_low() -> void:\n    assert_eq(low_byte(0x12345678), 120)\n")
+    r = subprocess.run([sys.executable, "-m", "rwc.cli", "test", str(tmp_path / "test_p.rw"),
+                        "-L", str(tmp_path), "-l", "mylib"],
+                       capture_output=True, text=True, cwd=REPO, timeout=120)
+    assert r.returncode == 0, r.stdout + r.stderr
 
 
 def test_missing_library_is_a_linker_error(tmp_path):
