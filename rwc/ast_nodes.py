@@ -451,6 +451,25 @@ class ValueMatch:
 
 
 @dataclass
+class SelectArm:
+    """One `case` of a select (spec 78): `case chan_recv(chan) [as bind]:`,
+    or the default `case _:` when chan is None."""
+    chan: Optional[Expr]
+    bind: Optional[str]
+    body: List["Stmt"]
+    line: int
+    col: int
+
+
+@dataclass
+class SelectStmt:
+    """`select:` over channel receives (spec 78)."""
+    arms: List[SelectArm]
+    line: int
+    col: int
+
+
+@dataclass
 class FieldAssign:
     """`obj.field = value` on a record (spec 20)."""
     obj: Expr
@@ -509,7 +528,7 @@ class LocalFunc:
 
 Stmt = Union[
     VarDecl, Assign, ExprStmt, Return, If, While, For, MatchStmt, Break, Continue, Assert,
-    FieldAssign, ForEach, IndexAssign, TupleAssign, ValueMatch, Defer, With, LocalFunc,
+    FieldAssign, ForEach, IndexAssign, TupleAssign, ValueMatch, SelectStmt, Defer, With, LocalFunc,
 ]
 
 

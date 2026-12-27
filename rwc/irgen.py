@@ -167,6 +167,8 @@ class IRGen:
         self._rw_chan_new = ir.Function(m, ir.FunctionType(I8P, [I64, I64]), "rw_chan_new")
         self._rw_chan_send = ir.Function(m, ir.FunctionType(ir.VoidType(), [I8P, I8P]), "rw_chan_send")
         self._rw_chan_recv = ir.Function(m, ir.FunctionType(I8, [I8P, I8P]), "rw_chan_recv")
+        self._rw_chan_select = ir.Function(
+            m, ir.FunctionType(I64, [I8P.as_pointer(), I64, I8P.as_pointer(), I8P, I8]), "rw_chan_select")
         self._rw_chan_close = ir.Function(m, ir.FunctionType(ir.VoidType(), [I8P]), "rw_chan_close")
         self._rw_chan_len = ir.Function(m, ir.FunctionType(I64, [I8P]), "rw_chan_len")
         # Mutex (spec 46)
@@ -531,6 +533,9 @@ class IRGen:
         if isinstance(stmt, A.ValueMatch):
             self._emit_value_match(stmt, ctx)
             return
+        if isinstance(stmt, A.SelectStmt):
+            self._emit_select(stmt, ctx)
+            return
         if isinstance(stmt, A.TupleAssign):
             v = self._emit_expr(stmt.value, ctx)
             for i, name in enumerate(stmt.names):
@@ -802,6 +807,52 @@ class IRGen:
                     tests.append(b.icmp_unsigned("!=", b.call(self._rw_str_eq, [ev, pv]), ir.Constant(I8, 0)))
                 else:
                     tests.append(b.icmp_signed("==", ev, pv))
+
+    def _emit_select(self, stmt: A.SelectStmt, ctx: "FunctionCtx") -> None:
+        """Hand every channel and a receive slot per case to rw_chan_select,
+        then run the arm whose index it returns (-1: the default arm)."""
+        b = ctx.builder
+        cases = [a for a in stmt.arms if a.chan is not None]
+        default = next((a for a in stmt.arms if a.chan is None), None)
+        n = len(cases)
+        chs = ctx.alloca(ir.ArrayType(I8P, n))
+        outs = ctx.alloca(ir.ArrayType(I8P, n))
+        oks = ctx.alloca(ir.ArrayType(I8, n))
+        zero = ir.Constant(I32, 0)
+        slots = []
+        for i, arm in enumerate(cases):
+            assert arm.chan is not None
+            ct = self.sema.expr_types[id(arm.chan)]
+            assert isinstance(ct, T.ChannelType)
+            idx = ir.Constant(I32, i)
+            b.store(self._emit_expr(arm.chan, ctx), b.gep(chs, [zero, idx]))
+            slot = ctx.alloca(llvm_type_of(ct.elem))
+            b.store(ir.Constant(llvm_type_of(ct.elem), None), slot)
+            b.store(b.bitcast(slot, I8P), b.gep(outs, [zero, idx]))
+            slots.append((slot, ct))
+        won = b.call(self._rw_chan_select, [
+            b.gep(chs, [zero, zero]), ir.Constant(I64, n), b.gep(outs, [zero, zero]),
+            b.gep(oks, [zero, zero]), ir.Constant(I8, 1 if default else 0),
+        ])
+        end_bb = ctx.function.append_basic_block("select.end")
+        default_bb = ctx.function.append_basic_block("select.default")
+        sw = b.switch(won, default_bb)
+        for i, (arm, (slot, ct)) in enumerate(zip(cases, slots, strict=True)):
+            bb = ctx.function.append_basic_block("select.case")
+            sw.add_case(ir.Constant(I64, i), bb)
+            b.position_at_end(bb)
+            ok = b.load(b.gep(oks, [zero, ir.Constant(I32, i)]))
+            opt_ty = T.option_of(ct.elem)
+            opt = ir.Constant(llvm_type_of(opt_ty), None)
+            opt = b.insert_value(opt, b.zext(ok, I64), 0)
+            opt = b.insert_value(opt, b.load(slot), 1)
+            self._emit_arm(arm.bind, arm.body, opt, opt_ty, ctx, end_bb)
+        b.position_at_end(default_bb)
+        if default is not None:
+            self._emit_arm(None, default.body, None, None, ctx, end_bb)
+        else:
+            b.unreachable()
+        b.position_at_end(end_bb)
 
     def _emit_arm(self, var_name, block, payload, payload_ty, ctx, end_bb):
         """Emit one match arm. var_name=None means no payload binding."""
