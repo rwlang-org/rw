@@ -60,7 +60,8 @@ def discover(paths: Sequence[str]) -> List[Path]:
 
 def test_names(path: Path, source: str) -> List[str]:
     mod = _parse_module(source, str(path))
-    return [fn.name for fn in mod.functions if fn.name.startswith("test_") and not fn.params]
+    return [fn.name for fn in mod.functions
+            if fn.name.startswith("test_") and not fn.params and fn.extern_symbol is None]
 
 
 def runner_source(module: str, names: Sequence[str]) -> str:
@@ -80,14 +81,16 @@ def runner_source(module: str, names: Sequence[str]) -> str:
     return "\n".join(lines)
 
 
-def build_runner(path: Path, names: Sequence[str], out: Path) -> None:
+def build_runner(path: Path, names: Sequence[str], out: Path,
+                 link_libs: Sequence[str] = (), link_dirs: Sequence[str] = ()) -> None:
     module = path.stem
     if not _IDENT.match(module):
         raise CompileError(Diagnostic(str(path), 1, 1, 1,
                                       f"test file name `{path.name}` is not a valid module name"))
     # The runner is compiled as if it sat next to the test file, so `import`
     # finds the file and its neighbours; nothing is written there.
-    compile_source(runner_source(module, names), filename=str(path.parent / "rwtest_runner.rw"), output=out)
+    compile_source(runner_source(module, names), filename=str(path.parent / "rwtest_runner.rw"), output=out,
+                   link_libs=link_libs, link_dirs=link_dirs)
 
 
 def run_one(exe: Path, name: str, timeout: float) -> Outcome:
@@ -108,7 +111,8 @@ def _indent(text: str, by: str = "    ") -> str:
 
 
 def run(paths: Sequence[str], pattern: Optional[str] = None, timeout: float = 60.0,
-        verbose: bool = False, report_error=None) -> int:
+        verbose: bool = False, report_error=None,
+        link_libs: Sequence[str] = (), link_dirs: Sequence[str] = ()) -> int:
     files = discover(paths)
     if not files:
         print("no test files found (test_*.rw or *_test.rw)")
@@ -131,7 +135,7 @@ def run(paths: Sequence[str], pattern: Optional[str] = None, timeout: float = 60
                 continue
             exe = Path(td) / f"t{passed + failed + errors}_{path.stem}"
             try:
-                build_runner(path, names, exe)
+                build_runner(path, names, exe, link_libs, link_dirs)
             except CompileError as e:
                 if report_error:
                     report_error(e, source, path)
