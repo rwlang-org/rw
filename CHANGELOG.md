@@ -1,5 +1,25 @@
 # Changelog
 
+## [v0.0.15](https://github.com/rwlang-org/rw/compare/v0.0.14...v0.0.15) - 2026-12-27
+
+- **Language**: enums, sized integers (`i8`–`u64`) with `checked_*` / `saturating_*` arithmetic, the `?` operator for `Option` / `Result`, and C calls through `extern "c"`.
+- **Concurrency**: `select` over channels, cooperative `cancel` for futures, and `await_timeout`.
+- **Tooling**: type errors are reported together (up to 20), and releases now ship standalone binaries for macOS arm64 and Linux x86_64 / arm64, plus a wheel.
+
+### Changes
+
+- ci: bump Songmu/tagpr from 1.21.2 to 1.22.0 by @dependabot[bot] in https://github.com/rwlang-org/rw/pull/246
+- ci: bump astral-sh/setup-uv from 10.2.0 to 10.4.2 by @dependabot[bot] in https://github.com/rwlang-org/rw/pull/256
+- feat: enums without payloads by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/254
+- feat: select over channel receives by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/255
+- feat: error-handling RFC (Result over exceptions) and the ? operator by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/236
+- feat: sized integer types (i8..i64, u8..u64, usize, isize) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/237
+- feat: extern "c" declarations and ptr[T] by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/238
+- feat: cooperative Future cancellation and await_timeout by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/239
+- feat: checked and saturating integer arithmetic; document the overflow policy by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/258
+- feat: report several type errors at once by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/259
+- ci: build release binaries and the wheel, attach them to the release by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/240
+
 ## [v0.0.14](https://github.com/rwlang-org/rw/compare/v0.0.13...v0.0.14) - 2026-11-29
 
 - feat: closures (nested def and lambda, capture by value) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/231
