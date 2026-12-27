@@ -275,6 +275,8 @@ Some None Ok Err
 ### 3.2 int、float、bool
 
 - `int` の `+`、`-`、`*` はオーバーフローすると 2 の補数で折り返します。
+  オーバーフローを検出したり上限で止めたりするには
+  [5.11](#511-オーバーフローを扱う演算) の関数を使います。
 - `int` の `/` は 0 方向への切り捨て、`%` の符号は被除数と同じです
   （`-7 / 2 == -3`、`-7 % 2 == -1`。Python とは異なります）。0 による除算は
   実行時エラーです（[9.2](#92-実行時チェック)）。
@@ -1149,6 +1151,29 @@ def main() -> int:
 
 詳細: [spec 26](../specs/26-conversions.md)、[spec 80](../specs/80-sized-integers.md)
 
+### 5.11 オーバーフローを扱う演算
+
+`+`、`-`、`*` は、どのビルドでも常に折り返します。オーバーフローを別の形で
+扱う組み込み関数が 2 種類あります。2 つの引数は同じ整数型 `T` で、リテラルの
+型は演算子の場合と同じように決まります。
+
+| 呼び出し | 結果 |
+|---|---|
+| `checked_add(a, b)`、`checked_sub(a, b)`、`checked_mul(a, b)` | `Option[T]`。正確な結果の `Some`。`T` に収まらなければ `None` |
+| `saturating_add(a, b)`、`saturating_sub(a, b)`、`saturating_mul(a, b)` | `T`。正確な結果。収まらなければ `T` の最小値と最大値のうち近いほう |
+
+```rw
+def total(prices: List[int]) -> Option[int]:
+    sum = 0
+    for p in prices:
+        sum = checked_add(sum, p)?
+    return Some(sum)
+
+level: u8 = saturating_add(250, 10)     # 255
+```
+
+詳細: [spec 83](../specs/83-overflow-arithmetic.md)
+
 ---
 
 ## 6. 並行処理
@@ -1564,6 +1589,13 @@ I/O 系の関数が返す「ハンドル」は `int` です。現在は OS の f
 
 `int` を渡すときは `float(n)` で変換します。
 
+`T` は任意の整数型です（[5.11](#511-オーバーフローを扱う演算)）。
+
+| 関数 | 説明 |
+|---|---|
+| `checked_add` / `checked_sub` / `checked_mul` `(a: T, b: T) -> Option[T]` | 正確な結果。収まらなければ `None` |
+| `saturating_add` / `saturating_sub` / `saturating_mul` `(a: T, b: T) -> T` | 正確な結果を `T` の範囲に丸めた値 |
+
 ### 8.8 時間
 
 | 関数 | 説明 |
@@ -1755,7 +1787,8 @@ rw に例外はありません。失敗しうる操作は `Option` / `Result` �
 
 - 整数除算のチェックは `--unchecked` で省けます。省いた場合の 0 除算は
   未定義動作です。`INT64_MIN % -1` はチェックの有無にかかわらず 0 です。
-- `+`、`-`、`*` のオーバーフローはチェックされず、折り返します。
+- `+`、`-`、`*` のオーバーフローはチェックされず、折り返します（検査付きの
+  演算は [5.11](#511-オーバーフローを扱う演算)）。
 - 浮動小数点の除算は IEEE 754 に従います（`inf`、`nan`）。
 - `rwc run` は子プロセスの終了ステータスを返します。abort の場合は
   シグナルによる終了になります。
@@ -1830,7 +1863,7 @@ def test_add() -> void:
 | Option / Result / match | [10](../specs/10-option-type.md), [11](../specs/11-result-type.md), [30](../specs/30-generic-option-result.md), [38](../specs/38-value-match.md), [74](../specs/74-tuple-patterns.md), [75](../specs/75-match-exhaustiveness.md), [77](../specs/77-enums.md), [79](../specs/79-error-handling.md) |
 | 構文 | [13](../specs/13-for-range-loop.md), [14](../specs/14-ternary-expr.md), [27](../specs/27-compound-assignment.md), [32](../specs/32-local-inference.md), [34](../specs/34-fstrings.md), [35](../specs/35-constants.md), [41](../specs/41-default-keyword-args.md), [47](../specs/47-with-defer.md) |
 | レコード・関数値・クロージャ | [20](../specs/20-records.md), [21](../specs/21-function-values.md), [33](../specs/33-methods.md), [71](../specs/71-closures.md) |
-| 変換と演算 | [26](../specs/26-conversions.md), [42](../specs/42-checked-division.md), [80](../specs/80-sized-integers.md) |
+| 変換と演算 | [26](../specs/26-conversions.md), [42](../specs/42-checked-division.md), [80](../specs/80-sized-integers.md), [83](../specs/83-overflow-arithmetic.md) |
 | C との連携 | [81](../specs/81-extern-c.md) |
 | モジュール | [17](../specs/17-namespaced-imports.md), [54](../specs/54-stdlib-bufio.md) |
 | 並行処理 | [39](../specs/39-sleep-and-clocks.md), [44](../specs/44-channels.md), [45](../specs/45-await-all-any.md), [46](../specs/46-mutex.md), [76](../specs/76-rwlock-condvar.md), [78](../specs/78-select.md), [82](../specs/82-cancel-timeout.md) |

@@ -17,7 +17,7 @@ process dies with SIGFPE, or the optimizer assumes it never happens (#62).
 
 ## Non-Goals
 
-- Overflow checks for `+`, `-`, `*` (they wrap; the policy is #21)
+- Overflow checks for `+`, `-`, `*` (they wrap; see spec 83)
 - Float division (IEEE: `x / 0.0` is `inf` or `nan`)
 - Recovering from the panic
 

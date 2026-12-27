@@ -178,6 +178,7 @@ _BUILTIN_FUNCS: frozenset[str] = frozenset({
     "str_find", "str_slice", "str_starts_with", "str_from_int", "str_to_int",
     "int", "float", "str",
     "i8", "i16", "i32", "i64", "isize", "u8", "u16", "u32", "u64", "usize",
+    "checked_add", "checked_sub", "checked_mul", "saturating_add", "saturating_sub", "saturating_mul",
     "ptr_null", "ptr_is_null", "cstr", "str_from_cstr", "bytes_ptr", "bytes_from_ptr",
     "str_split", "str_join", "str_strip", "str_replace", "str_lower", "str_upper",
     "str_contains", "str_ends_with",
@@ -205,6 +206,11 @@ _BUILTIN_FUNCS: frozenset[str] = frozenset({
     "assert_eq",
     "recv_from", "send_to",
 })
+
+# Overflow-aware arithmetic (spec 83): checked_* gives an Option, saturating_*
+# the nearest value of the type.
+_CHECKED_ARITH = frozenset({"checked_add", "checked_sub", "checked_mul"})
+_SATURATING_ARITH = frozenset({"saturating_add", "saturating_sub", "saturating_mul"})
 
 # Binary operators whose result has the type of their operands.
 _INT_RESULT_OPS = frozenset({"+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>"})
@@ -926,6 +932,34 @@ class Sema:
                                           f"await_timeout timeout must be int milliseconds, found `{mt}`"))
         return T.option_of(ft.inner)
 
+    def _check_operands(self, fn: A.FuncDef, left: A.Expr, right: A.Expr,
+                        locals_: Dict[str, T.Type]) -> Tuple[T.Type, T.Type]:
+        """The types of two operands that should agree. A literal takes the
+        integer type of the other one: `x + 1`, `1 << n`, `b == 255` (spec 80)."""
+        if _is_int_literal(right) and not _is_int_literal(left):
+            lt = self._check_expr(fn, left, locals_)
+            return lt, self._check_expr_expect(fn, right, locals_, lt)
+        if _is_int_literal(left) and not _is_int_literal(right):
+            rt = self._check_expr(fn, right, locals_)
+            return self._check_expr_expect(fn, left, locals_, rt), rt
+        lt = self._check_expr(fn, left, locals_)
+        return lt, self._check_expr(fn, right, locals_)
+
+    def _check_overflow_arith(self, fn: A.FuncDef, call: A.Call, locals_: Dict[str, T.Type]) -> T.Type:
+        """checked_add(a, b) -> Option[T], saturating_add(a, b) -> T, and the
+        same for sub and mul, for every integer type T (spec 83)."""
+        def fail(message: str, hint: Optional[str] = None) -> CompileError:
+            return CompileError(Diagnostic(self.filename, call.line, call.col, len(call.callee),
+                                           message, help=hint))
+        if len(call.args) != 2:
+            raise fail(f"{call.callee} takes 2 arguments, got {len(call.args)}")
+        lt, rt = self._check_operands(fn, call.args[0], call.args[1], locals_)
+        if not T.is_integer(lt) or lt != rt:
+            raise fail(f"{call.callee} requires the same integer type for both arguments, "
+                       f"found `{lt}` and `{rt}`",
+                       conversion_hint(lt, rt) if T.is_integer(lt) else None)
+        return T.option_of(lt) if call.callee in _CHECKED_ARITH else lt
+
     def _check_int_literal(self, lit: A.IntLit, ty: T.IntType, negated: bool) -> None:
         v = -lit.value if negated else lit.value
         if not ty.min <= v <= ty.max:
@@ -1456,6 +1490,14 @@ class Sema:
             self._type_hints[id(expr)] = expected
         elif isinstance(expected, T.TupleType) and isinstance(expr, A.TupleLit):
             self._type_hints[id(expr)] = expected
+        elif isinstance(expr, A.Call) and any(
+            self._is_builtin_call(expr, name, locals_)
+            for name in (_CHECKED_ARITH if isinstance(expected, T.OptionType) else _SATURATING_ARITH)
+        ):
+            # The operands of checked_* / saturating_* are like those of `+`.
+            want = expected.inner if isinstance(expected, T.OptionType) else expected
+            for a in expr.args:
+                self._hint_expected(a, want, locals_)
         elif isinstance(expected, T.OptionType) and isinstance(expr, (A.NoneExpr, A.SomeExpr)):
             self._type_hints[id(expr)] = expected
         elif isinstance(expected, T.ResultType) and isinstance(expr, (A.OkExpr, A.ErrExpr)):
@@ -1585,17 +1627,7 @@ class Sema:
                                           f"internal: unknown unary op {expr.op}"))
         if isinstance(expr, A.BinOp):
             op = expr.op
-            # A literal operand takes the integer type of the other one:
-            # `x + 1`, `1 << n`, `b == 255` (spec 80).
-            if op not in ("and", "or") and _is_int_literal(expr.right) and not _is_int_literal(expr.left):
-                lt = self._check_expr(fn, expr.left, locals_)
-                rt = self._check_expr_expect(fn, expr.right, locals_, lt)
-            elif op not in ("and", "or") and _is_int_literal(expr.left) and not _is_int_literal(expr.right):
-                rt = self._check_expr(fn, expr.right, locals_)
-                lt = self._check_expr_expect(fn, expr.left, locals_, rt)
-            else:
-                lt = self._check_expr(fn, expr.left, locals_)
-                rt = self._check_expr(fn, expr.right, locals_)
+            lt, rt = self._check_operands(fn, expr.left, expr.right, locals_)
             if op == "+" and lt is T.STRING and rt is T.STRING:
                 return T.STRING
             if op in ("+", "-", "*", "/", "%"):
@@ -2068,6 +2100,8 @@ class Sema:
             return self._check_chan_builtin(fn, call, locals_)
         if call.callee in ("cancel", "cancelled", "is_done", "await_timeout"):
             return self._check_future_control(fn, call, locals_)
+        if call.callee in _CHECKED_ARITH or call.callee in _SATURATING_ARITH:
+            return self._check_overflow_arith(fn, call, locals_)
         if call.callee in ("await_all", "await_any"):
             if len(call.args) != 1:
                 raise CompileError(Diagnostic(self.filename, call.line, call.col, len(call.callee),

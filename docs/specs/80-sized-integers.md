@@ -24,7 +24,7 @@ is a `u16`.
 - Literal suffixes (`42_u8`)
 - Implicit widening (`i32` → `i64`)
 - Indexing with, or `len` returning, anything other than `int`
-- `checked_add`-style builtins and overflow traps (#21; arithmetic wraps)
+- `checked_add`-style builtins and overflow traps (arithmetic wraps; see spec 83)
 - Sized integers as `Dict` keys, `range` bounds, or builtin parameters that
   take `int` (convert with `int(x)`)
 - 32-bit targets

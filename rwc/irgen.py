@@ -1079,6 +1079,38 @@ class IRGen:
         phi.add_incoming(some, done_end)
         return phi
 
+    def _emit_overflow_arith(self, call: A.Call, ctx: "FunctionCtx") -> ir.Value:
+        """checked_* / saturating_* via LLVM's `*.with.overflow` (spec 83)."""
+        b = ctx.builder
+        ty = self.sema.expr_types[id(call.args[0])]
+        assert isinstance(ty, T.IntType)
+        lt = llvm_type_of(ty)
+        l, r = (self._emit_expr(a, ctx) for a in call.args)
+        kind, op = call.callee.split("_")
+        res = {
+            ("add", True): b.sadd_with_overflow, ("add", False): b.uadd_with_overflow,
+            ("sub", True): b.ssub_with_overflow, ("sub", False): b.usub_with_overflow,
+            ("mul", True): b.smul_with_overflow, ("mul", False): b.umul_with_overflow,
+        }[(op, ty.signed)](l, r)
+        value, overflow = b.extract_value(res, 0), b.extract_value(res, 1)
+        if kind == "checked":
+            opt_ty = llvm_type_of(self.sema.expr_types[id(call)])
+            some = b.insert_value(ir.Constant(opt_ty, None), ir.Constant(I64, 1), 0)
+            return b.select(overflow, ir.Constant(opt_ty, None), b.insert_value(some, value, 1))
+        lo, hi = ir.Constant(lt, ty.min), ir.Constant(lt, ty.max)
+        if not ty.signed:
+            limit = lo if op == "sub" else hi
+        else:
+            # Which side it overflowed on: a + b and a - b leave the range on
+            # the side b pushes to; a * b on the side of the product's sign.
+            zero = ir.Constant(lt, 0)
+            if op == "mul":
+                below = b.icmp_signed("<", b.xor(l, r), zero)
+            else:
+                below = b.icmp_signed("<" if op == "add" else ">", r, zero)
+            limit = b.select(below, lo, hi)
+        return b.select(overflow, limit, value)
+
     def _emit_await_many(self, call: A.Call, ctx: "FunctionCtx") -> ir.Value:
         """await_all: await each Future in order into a List[T].
         await_any: (index, value) of the first Future to finish (spec 45)."""
@@ -1687,6 +1719,8 @@ class IRGen:
             return self._emit_await_many(call, ctx)
         if call.callee in ("cancel", "cancelled", "is_done", "await_timeout"):
             return self._emit_future_control(call, ctx)
+        if call.callee.startswith(("checked_", "saturating_")):
+            return self._emit_overflow_arith(call, ctx)
         if call.callee in ("dict_new", "dict_get", "dict_has", "dict_remove", "dict_keys", "dict_values"):
             return self._emit_dict_builtin(call, ctx)
         if call.callee == "os_args":

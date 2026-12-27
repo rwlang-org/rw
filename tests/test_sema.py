@@ -2546,3 +2546,31 @@ def test_future_control_errors(body, msg):
     src = ("def v() -> void:\n    return\n\ndef i() -> int:\n    return 1\n\n"
            "def main() -> int:\n" + body + "    return 0\n")
     assert msg in err(src).diagnostic.message
+
+
+# ----- overflow-aware arithmetic (spec 83) -----
+
+def test_overflow_arith_types():
+    res = check(
+        "def f(x: u8) -> Option[u8]:\n    return checked_add(1, x)\n\n"
+        "def main() -> int:\n"
+        "    a: i16 = 5\n"
+        "    b = checked_mul(a, 1000)\n"
+        "    c = saturating_sub(a, 1)\n"
+        "    d: u8 = saturating_add(250, 10)\n"
+        "    e: Option[u32] = checked_sub(1, 2)\n"
+        "    g = checked_add(1, 2)\n"
+        "    return 0\n"
+    )
+    ty = {n: res.local_types[(None, "main", n)] for n in "bceg"}
+    assert ty == {"b": T.option_of(T.I16), "c": T.I16, "e": T.option_of(T.U32), "g": T.OPTION_INT}
+
+
+@pytest.mark.parametrize("expr, msg", [
+    ("checked_add(1)", "checked_add takes 2 arguments, got 1"),
+    ("saturating_mul(1.5, 2.0)", "saturating_mul requires the same integer type for both arguments, found `float`"),
+    ("checked_sub(u8(1), int(2))", "found `u8` and `int`"),
+    ("checked_add(u8(1), 256)", "out of range for `u8`"),
+])
+def test_overflow_arith_errors(expr, msg):
+    assert msg in err(f"def main() -> int:\n    r = {expr}\n    return 0\n").diagnostic.message

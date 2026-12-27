@@ -285,7 +285,8 @@ or `int(b)`.
 
 ### 3.2 int, float, bool
 
-- `int` `+`, `-`, and `*` wrap around in two's complement on overflow.
+- `int` `+`, `-`, and `*` wrap around in two's complement on overflow. To
+  detect or clamp an overflow, see [5.11](#511-overflow-aware-arithmetic).
 - `int` `/` truncates toward zero, and `%` takes the sign of the dividend
   (`-7 / 2 == -3`, `-7 % 2 == -1`; unlike Python). Division by zero is a
   run-time error ([9.2](#92-run-time-checks)).
@@ -1183,6 +1184,29 @@ Converting from a string can fail, so use the functions that return an
 
 Details: [spec 26](specs/26-conversions.md), [spec 80](specs/80-sized-integers.md)
 
+### 5.11 Overflow-aware arithmetic
+
+`+`, `-`, and `*` always wrap, in every build. Two families of builtins treat
+overflow differently. Both arguments have the same integer type `T`, and
+literals are typed as for an operator.
+
+| Call | Result |
+|---|---|
+| `checked_add(a, b)`, `checked_sub(a, b)`, `checked_mul(a, b)` | `Option[T]`: `Some` of the exact result, or `None` if it does not fit in `T` |
+| `saturating_add(a, b)`, `saturating_sub(a, b)`, `saturating_mul(a, b)` | `T`: the exact result, or the minimum or maximum of `T`, whichever is nearer |
+
+```rw
+def total(prices: List[int]) -> Option[int]:
+    sum = 0
+    for p in prices:
+        sum = checked_add(sum, p)?
+    return Some(sum)
+
+level: u8 = saturating_add(250, 10)     # 255
+```
+
+Details: [spec 83](specs/83-overflow-arithmetic.md)
+
 ---
 
 ## 6. Concurrency
@@ -1602,6 +1626,13 @@ Details: [spec 18](specs/18-string-search.md), [spec 28](specs/28-string-builtin
 
 Convert an `int` argument with `float(n)`.
 
+For any integer type `T` ([5.11](#511-overflow-aware-arithmetic)):
+
+| Function | Description |
+|---|---|
+| `checked_add` / `checked_sub` / `checked_mul` `(a: T, b: T) -> Option[T]` | the exact result, or `None` if it does not fit |
+| `saturating_add` / `saturating_sub` / `saturating_mul` `(a: T, b: T) -> T` | the exact result clamped to the range of `T` |
+
 ### 8.8 Time
 
 | Function | Description |
@@ -1796,7 +1827,8 @@ first error.
 
 - `--unchecked` omits the integer division checks. Division by zero is then
   undefined behaviour. `INT64_MIN % -1` is 0 with or without the checks.
-- Overflow in `+`, `-`, and `*` is not checked; it wraps.
+- Overflow in `+`, `-`, and `*` is not checked; it wraps
+  ([5.11](#511-overflow-aware-arithmetic) has the checked alternatives).
 - Float division follows IEEE 754 (`inf`, `nan`).
 - `rwc run` returns the child's exit status. An abort ends the child with a
   signal.
@@ -1873,7 +1905,7 @@ inference, no `for`, and so on).
 | Option / Result / match | [10](specs/10-option-type.md), [11](specs/11-result-type.md), [30](specs/30-generic-option-result.md), [38](specs/38-value-match.md), [74](specs/74-tuple-patterns.md), [75](specs/75-match-exhaustiveness.md), [77](specs/77-enums.md), [79](specs/79-error-handling.md) |
 | Syntax | [13](specs/13-for-range-loop.md), [14](specs/14-ternary-expr.md), [27](specs/27-compound-assignment.md), [32](specs/32-local-inference.md), [34](specs/34-fstrings.md), [35](specs/35-constants.md), [41](specs/41-default-keyword-args.md), [47](specs/47-with-defer.md) |
 | Records, function values, closures | [20](specs/20-records.md), [21](specs/21-function-values.md), [33](specs/33-methods.md), [71](specs/71-closures.md) |
-| Conversions and arithmetic | [26](specs/26-conversions.md), [42](specs/42-checked-division.md), [80](specs/80-sized-integers.md) |
+| Conversions and arithmetic | [26](specs/26-conversions.md), [42](specs/42-checked-division.md), [80](specs/80-sized-integers.md), [83](specs/83-overflow-arithmetic.md) |
 | C interop | [81](specs/81-extern-c.md) |
 | Modules | [17](specs/17-namespaced-imports.md), [54](specs/54-stdlib-bufio.md) |
 | Concurrency | [39](specs/39-sleep-and-clocks.md), [44](specs/44-channels.md), [45](specs/45-await-all-any.md), [46](specs/46-mutex.md), [76](specs/76-rwlock-condvar.md), [78](specs/78-select.md), [82](specs/82-cancel-timeout.md) |
