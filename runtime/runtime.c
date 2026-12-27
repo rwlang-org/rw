@@ -16,6 +16,10 @@ void rw_print_i64(int64_t v) {
     printf("%lld\n", (long long)v);
 }
 
+void rw_print_u64(int64_t v) {
+    printf("%llu\n", (unsigned long long)(uint64_t)v);
+}
+
 void rw_print_f64(double v) {
     printf("%g\n", v);
 }
@@ -53,6 +57,13 @@ static void put_where(rw_str where) {
 void rw_assert_eq_fail_i64(int64_t a, int64_t b, rw_str where) {
     put_where(where);
     fprintf(stderr, "  left:  %lld\n  right: %lld\n", (long long)a, (long long)b);
+    exit(1);
+}
+
+void rw_assert_eq_fail_u64(int64_t a, int64_t b, rw_str where) {
+    put_where(where);
+    fprintf(stderr, "  left:  %llu\n  right: %llu\n",
+            (unsigned long long)(uint64_t)a, (unsigned long long)(uint64_t)b);
     exit(1);
 }
 
@@ -200,9 +211,21 @@ int8_t rw_str_starts_with(rw_str s, rw_str prefix) {
     return memcmp(s.ptr, prefix.ptr, (size_t)prefix.len) == 0 ? 1 : 0;
 }
 
+static rw_str str_from_buf(const char *buf, int len);
+
+rw_str rw_str_from_u64(int64_t n) {
+    char buf[32];
+    int len = snprintf(buf, sizeof buf, "%llu", (unsigned long long)(uint64_t)n);
+    return str_from_buf(buf, len);
+}
+
 rw_str rw_str_from_int(int64_t n) {
     char buf[32];
     int len = snprintf(buf, sizeof buf, "%lld", (long long)n);
+    return str_from_buf(buf, len);
+}
+
+static rw_str str_from_buf(const char *buf, int len) {
     rw_str out;
     out.len = 0;
     out.ptr = NULL;
@@ -211,6 +234,34 @@ rw_str rw_str_from_int(int64_t n) {
     memcpy(p, buf, (size_t)len);
     out.len = len;
     out.ptr = p;
+    return out;
+}
+
+/* ---------- C interop (spec 81) ---------- */
+
+/* A NUL-terminated copy of s on the GC heap. It stays alive while the
+   program holds the pointer; C code must not keep it beyond that. */
+char *rw_cstr(rw_str s) {
+    char *p = (char *)rw_gc_alloc_atomic((size_t)s.len + 1);
+    if (s.len > 0) memcpy(p, s.ptr, (size_t)s.len);
+    p[s.len] = '\0';
+    return p;
+}
+
+/* A copy of the C string p (up to its NUL); "" for NULL. */
+rw_str rw_str_from_cptr(const char *p) {
+    if (p == NULL) return (rw_str){0, NULL};
+    return rw_bytes_from_ptr(p, (int64_t)strlen(p));
+}
+
+/* A copy of n bytes at p; empty for NULL or n <= 0. */
+rw_str rw_bytes_from_ptr(const char *p, int64_t n) {
+    rw_str out = {0, NULL};
+    if (p == NULL || n <= 0) return out;
+    char *q = (char *)rw_gc_alloc_atomic((size_t)n);
+    memcpy(q, p, (size_t)n);
+    out.len = n;
+    out.ptr = q;
     return out;
 }
 
@@ -1067,6 +1118,35 @@ int64_t rw_await_any(const rw_list *futures) {
         /* A fiber cannot sit on several wait lists at once, so poll; the
          * sleep parks a fiber (or sleeps the main thread) between checks. */
         rw_sleep_ms(1);
+    }
+}
+
+/* ---- cancellation and timeouts (spec 82) ---- */
+
+void rw_cancel(rw_future_t *f) {
+    rw_sched_cancel((rw_fiber_handle *)f);
+}
+
+int8_t rw_cancelled(void) {
+    return rw_sched_cancelled();
+}
+
+int8_t rw_is_done(rw_future_t *f) {
+    return rw_sched_is_done((rw_fiber_handle *)f);
+}
+
+/* Wait until f finishes or ms milliseconds pass; 1 if it finished. Polls
+ * like rw_await_any: a fiber can sit on one wait list only, and taking it
+ * off again when the deadline passes first would race with the target's
+ * wake-up. The 1 ms sleep parks a fiber (or sleeps the main thread). */
+int8_t rw_wait_timeout(rw_future_t *f, int64_t ms) {
+    rw_fiber_handle *h = (rw_fiber_handle *)f;
+    int64_t deadline = rw_mono_ns() + (ms > 0 ? ms : 0) * 1000000;
+    for (;;) {
+        if (rw_sched_is_done(h)) return 1;
+        int64_t left = deadline - rw_mono_ns();
+        if (left <= 0) return 0;
+        rw_sleep_ms(left < 1000000 ? 0 : 1);
     }
 }
 

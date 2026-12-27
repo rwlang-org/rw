@@ -1828,9 +1828,9 @@ def test_conversions_ok():
 @pytest.mark.parametrize(
     "expr, msg",
     [
-        ('int("1")', "int argument must be int, float or bool"),
-        ("float(true)", "float argument must be int or float"),
-        ("str(bytes_from_str(\"a\"))", "str argument must be int, float, bool or string"),
+        ('int("1")', "int argument must be an integer, float or bool"),
+        ("float(true)", "float argument must be an integer or float"),
+        ("str(bytes_from_str(\"a\"))", "str argument must be an integer, float, bool or string"),
         ("int(1, 2)", "int takes 1 argument"),
         ('"a" < 1', "requires int or float on both sides, or two strings"),
     ],
@@ -2193,7 +2193,9 @@ def test_value_match_ok_and_returns():
 @pytest.mark.parametrize(
     "body, msg",
     [
-        ("    match 1.5:\n        case _:\n            print(1)\n", "can only match int, string, bool, an enum, or a tuple"),
+        ("    match 1.5:\n        case _:\n            print(1)\n", "can only match an integer, string, bool, an enum, or a tuple"),
+
+
         ('    match 1:\n        case "a":\n            print(1)\n', "pattern of type `string` cannot match a `int`"),
         ("    match 1:\n        case 1:\n            print(1)\n        case 1:\n            print(2)\n", "duplicate pattern 1"),
         ("    match 1:\n        case _:\n            print(1)\n        case 2:\n            print(2)\n", "unreachable case after a catch-all"),
@@ -2388,3 +2390,187 @@ def test_cond_wait_needs_a_mutex():
 def test_with_rejects_rwlock():
     e = err("def main() -> int:\n    l = rwlock_new()\n    with l:\n        print(1)\n    return 0\n")
     assert "with needs a Mutex" in e.diagnostic.message
+
+
+# ----- ? error propagation (spec 79) -----
+
+def test_try_payload_types():
+    res = check(
+        "def p(s: string) -> Result[int, string]:\n    return Ok(1)\n\n"
+        "def f() -> Result[string, string]:\n"
+        "    n = p(\"1\")?\n"
+        "    return Ok(f\"{n + 1}\")\n\n"
+        "def g(xs: List[int]) -> Option[bool]:\n"
+        "    v = list_at_opt(xs, 0)?\n"
+        "    return Some(v > 0)\n\n"
+        "def main() -> int:\n    return 0\n"
+    )
+    assert res.functions[(None, "f")].return_type == T.result_of(T.STRING, T.STRING)
+
+
+@pytest.mark.parametrize("src, msg", [
+    ("def main() -> int:\n    x = 3?\n    return x\n",
+     "`?` requires an Option or a Result, found `int`"),
+    ("def main() -> int:\n    x = str_to_int(\"1\")?\n    return x\n",
+     "`?` on `Option[int]` needs the function to return an Option, but it returns `int`"),
+    ("def f() -> Result[int, int]:\n    return Ok(1)\n\n"
+     "def g() -> Result[int, string]:\n    x = f()?\n    return Ok(x)\n\n"
+     "def main() -> int:\n    return 0\n",
+     "needs the function to return `Result[_, int]`, but it returns `Result[int, string]`"),
+    ("def f() -> Option[int]:\n    return None\n\n"
+     "def g() -> Result[int, int]:\n    x = f()?\n    return Ok(x)\n\n"
+     "def main() -> int:\n    return 0\n",
+     "needs the function to return an Option"),
+    ("def f() -> Option[int]:\n    return None\n\n"
+     "def g() -> Option[int]:\n    defer print(f()?)\n    return None\n\n"
+     "def main() -> int:\n    return 0\n",
+     "`?` cannot be used in a deferred statement"),
+])
+def test_try_errors(src, msg):
+    assert msg in err(src).diagnostic.message
+
+
+# ----- sized integer types (spec 80) -----
+
+def test_int_aliases_and_literal_inference():
+    res = check(
+        "N: u16 = 65535\n\n"
+        "def f(a: i64, b: isize, c: usize = 7) -> u64:\n"
+        "    x: u8 = 255\n"
+        "    y: i8 = -128\n"
+        "    z = x + 1\n"
+        "    w: u32 = 1 << 31\n"
+        "    return c * 2\n\n"
+        "def main() -> int:\n    print(f(1, 2))\n    return 0\n"
+    )
+    sig = res.functions[(None, "f")]
+    assert [t for _, t in sig.params] == [T.INT, T.INT, T.U64]
+    assert sig.return_type is T.U64
+    assert res.local_types[(None, "f", "z")] is T.U8
+
+
+@pytest.mark.parametrize("body, msg", [
+    ("    x: u8 = 256\n", "integer literal `256` is out of range for `u8` (0..255)"),
+    ("    x: i8 = -129\n", "integer literal `-129` is out of range for `i8`"),
+    ("    x: u64 = -1\n", "integer literal `-1` is out of range for `u64`"),
+    ("    print(9223372036854775808)\n", "out of range for `int`"),
+    ("    a: u8 = 1\n    b = 2\n    print(a + b)\n", "requires same type on both sides, found `u8` and `int`"),
+    ("    a: u8 = 1\n    b: u16 = 2\n    print(a & b)\n", "requires the same integer type on both sides"),
+    ("    a: u32 = 1\n    print(-a)\n", "unary `-` cannot be applied to unsigned `u32`"),
+    ("    a: i32 = 1\n    b: int = a\n", "declared `int`, value has type `i32`"),
+])
+def test_sized_int_errors(body, msg):
+    assert msg in err("def main() -> int:\n" + body + "    return 0\n").diagnostic.message
+
+
+def test_sized_int_mismatch_suggests_conversion():
+    e = err("def main() -> int:\n    a: i32 = 1\n    b: int = a\n    return 0\n")
+    assert "convert with `int(...)`" in e.diagnostic.help
+
+
+def test_function_named_like_an_int_type_is_rejected():
+    e = err("def u8(x: int) -> int:\n    return x\n\ndef main() -> int:\n    return 0\n")
+    assert "`u8` is an integer type and its conversion function" in e.diagnostic.message
+
+
+def test_tuple_patterns_take_the_element_integer_type():
+    src = ("def f(t: tuple[u8, i32]) -> int:\n    match t:\n        case (255, -1):\n            return 1\n"
+           "        case _:\n            return 0\n\ndef main() -> int:\n    return f((1, 2))\n")
+    check(src)
+    assert "out of range for `u8`" in err(src.replace("255", "256")).diagnostic.message
+
+
+# ----- extern "c" (spec 81) -----
+
+def test_extern_signature_and_ptr_builtins():
+    res = check(
+        'extern "c" def getenv(name: ptr[u8]) -> ptr[u8]\n'
+        'extern "c" def c_write(fd: i32, buf: ptr[u8], n: usize) -> isize as "write"\n\n'
+        "def main() -> int:\n"
+        '    p = getenv(cstr("HOME"))\n'
+        "    q: ptr[u8] = ptr_null()\n"
+        "    print(ptr_is_null(p) and p == q)\n"
+        '    b = bytes_from_str("x")\n'
+        "    print(c_write(1, bytes_ptr(b), 1) == 1)\n"
+        "    print(str_from_cstr(p) + str_from_bytes(bytes_from_ptr(p, 1)))\n"
+        "    return 0\n"
+    )
+    sig = res.functions[(None, "c_write")]
+    assert [t for _, t in sig.params] == [T.I32, T.PtrType(T.U8), T.U64]
+    assert sig.return_type is T.INT
+    assert res.local_types[(None, "main", "p")] == T.PtrType(T.U8)
+
+
+@pytest.mark.parametrize("decl, msg", [
+    ('extern "c" def puts(s: string) -> i32\n', "parameter `s` of extern function `puts` cannot be `string`"),
+    ('extern "c" def f() -> List[int]\n', "the return type of extern function `f` cannot be `List[int]`"),
+    ('extern "c" def write(fd: i32, b: ptr[u8], n: usize) -> isize\n', "`write` is a builtin"),
+    ('extern "c" def init() -> void as "rw_init"\n', "C symbol `rw_init` is reserved"),
+    ('extern "c" def a(x: i32) -> i32 as "abs"\nextern "c" def b(x: int) -> int as "abs"\n',
+     "C symbol `abs` is already declared with a different signature"),
+])
+def test_extern_errors(decl, msg):
+    assert msg in err(decl + "\ndef main() -> int:\n    return 0\n").diagnostic.message
+
+
+def test_ptr_is_null_needs_a_pointer():
+    e = err("def main() -> int:\n    print(ptr_is_null(3))\n    return 0\n")
+    assert "ptr_is_null argument must be a ptr" in e.diagnostic.message
+
+
+# ----- cancellation and await_timeout (spec 82) -----
+
+def test_future_control_types():
+    res = check(
+        "def f() -> string:\n    return \"x\"\n\n"
+        "def g() -> void:\n    print(cancelled())\n\n"
+        "def main() -> int:\n"
+        "    a = spawn f()\n"
+        "    b = spawn g()\n"
+        "    cancel(b)\n"
+        "    print(is_done(a))\n"
+        "    r = await_timeout(a, 10)\n"
+        "    await b\n"
+        "    return 0\n"
+    )
+    assert res.local_types[(None, "main", "r")] == T.option_of(T.STRING)
+
+
+@pytest.mark.parametrize("body, msg", [
+    ("    cancel(3)\n", "cancel argument must be a Future, found `int`"),
+    ("    print(cancelled(1))\n", "cancelled takes 0 arguments"),
+    ("    f = spawn v()\n    r = await_timeout(f, 1)\n", "await_timeout needs a Future with a value"),
+    ("    f = spawn i()\n    r = await_timeout(f, 1.5)\n", "timeout must be int milliseconds"),
+])
+def test_future_control_errors(body, msg):
+    src = ("def v() -> void:\n    return\n\ndef i() -> int:\n    return 1\n\n"
+           "def main() -> int:\n" + body + "    return 0\n")
+    assert msg in err(src).diagnostic.message
+
+
+# ----- overflow-aware arithmetic (spec 83) -----
+
+def test_overflow_arith_types():
+    res = check(
+        "def f(x: u8) -> Option[u8]:\n    return checked_add(1, x)\n\n"
+        "def main() -> int:\n"
+        "    a: i16 = 5\n"
+        "    b = checked_mul(a, 1000)\n"
+        "    c = saturating_sub(a, 1)\n"
+        "    d: u8 = saturating_add(250, 10)\n"
+        "    e: Option[u32] = checked_sub(1, 2)\n"
+        "    g = checked_add(1, 2)\n"
+        "    return 0\n"
+    )
+    ty = {n: res.local_types[(None, "main", n)] for n in "bceg"}
+    assert ty == {"b": T.option_of(T.I16), "c": T.I16, "e": T.option_of(T.U32), "g": T.OPTION_INT}
+
+
+@pytest.mark.parametrize("expr, msg", [
+    ("checked_add(1)", "checked_add takes 2 arguments, got 1"),
+    ("saturating_mul(1.5, 2.0)", "saturating_mul requires the same integer type for both arguments, found `float`"),
+    ("checked_sub(u8(1), int(2))", "found `u8` and `int`"),
+    ("checked_add(u8(1), 256)", "out of range for `u8`"),
+])
+def test_overflow_arith_errors(expr, msg):
+    assert msg in err(f"def main() -> int:\n    r = {expr}\n    return 0\n").diagnostic.message

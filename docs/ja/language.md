@@ -64,11 +64,11 @@ def main() -> int:
 
 | コマンド | 説明 |
 |---|---|
-| `rwc build FILE [-o OUT] [-O N] [--unchecked] [-W no-RULE] [--warn-as-error]` | 実行ファイルを作る。`-o` を省略すると `FILE` から拡張子を除いたパス |
-| `rwc run FILE [-O N] [--unchecked] [-W no-RULE] [--warn-as-error]` | 一時ディレクトリでビルドして実行し、その終了ステータスを返す。プログラムへ引数は渡せない |
+| `rwc build FILE [-o OUT] [-O N] [--unchecked] [-W no-RULE] [--warn-as-error] [-l LIB] [-L DIR]` | 実行ファイルを作る。`-o` を省略すると `FILE` から拡張子を除いたパス。`-l` / `-L` で C ライブラリをリンクする（[4.16](#416-c-の呼び出しextern-c)） |
+| `rwc run FILE [-O N] [--unchecked] [-W no-RULE] [--warn-as-error] [-l LIB] [-L DIR]` | 一時ディレクトリでビルドして実行し、その終了ステータスを返す。プログラムへ引数は渡せない |
 | `rwc check [-q] [-W no-RULE] [--warn-as-error] FILE...` | 型検査だけを行う。IR 生成もリンクもしない。成功したファイルごとに `FILE: ok` を表示（`-q` で抑止）。1 つでも失敗すれば終了ステータス 1 |
-| `rwc test [PATH...] [-k SUBSTR] [--timeout SEC] [-v]` | `test_*.rw` / `*_test.rw` 内の `test_*` 関数を実行する（[9.4](#94-テストrwc-test-と-assert_eq)） |
-| `rwc watch [--interval SEC] [-O N] [--unchecked] [-W no-RULE] [--warn-as-error] FILE [-- ARGS...]` | `FILE` をビルドして実行し、同じディレクトリの `.rw` ファイルが変わるたびに停止・再ビルド・再実行する。ビルドエラーは表示して次の変更を待つ。Ctrl-C で終了（[spec 72](../specs/72-rwc-watch.md)） |
+| `rwc test [PATH...] [-k SUBSTR] [--timeout SEC] [-v] [-l LIB] [-L DIR]` | `test_*.rw` / `*_test.rw` 内の `test_*` 関数を実行する（[9.4](#94-テストrwc-test-と-assert_eq)） |
+| `rwc watch [--interval SEC] [-O N] [--unchecked] [-l LIB] [-L DIR] [-W no-RULE] [--warn-as-error] FILE [-- ARGS...]` | `FILE` をビルドして実行し、同じディレクトリの `.rw` ファイルが変わるたびに停止・再ビルド・再実行する。ビルドエラーは表示して次の変更を待つ。Ctrl-C で終了（[spec 72](../specs/72-rwc-watch.md)） |
 | `rwc emit-ir FILE [--unchecked]` | 生成した LLVM IR を標準出力に書く |
 | `rwc emit-ast FILE` | エントリモジュールの AST を表示する |
 | `rwc --version` | バージョンを表示する |
@@ -152,7 +152,7 @@ void int float bool string Bytes List Option Result Future
 Some None Ok Err
 ```
 
-`extern` は予約されているだけで、構文としての意味はありません。
+`extern` は C 関数の宣言に使います（[4.16](#416-c-の呼び出しextern-c)）。
 
 ### 2.5 文脈で特別扱いされる名前
 
@@ -163,6 +163,7 @@ Some None Ok Err
 | `Dict`, `Callable`, `Channel`, `tuple` / `Tuple` | 型の位置で `[` が続くとき |
 | `Mutex` | 型名として |
 | `range` | `for x in range(...)` のヘッダ内だけ |
+| `select` | `select:` だけの行で文として（[6.3](#63-チャネル)） |
 | `self` | メソッドの第 1 引数 |
 | `_` | タプル分解で値を捨てる、値の `match` でワイルドカード |
 | `str` など組み込み関数名 | 関数呼び出しとして（[8 章](#8-組み込み関数リファレンス)） |
@@ -230,7 +231,7 @@ Some None Ok Err
 +  -  *  /  %  &  |  ^  ~  <<  >>
 == !=  <  <=  >  >=
 =  +=  -=  *=  /=  %=  &=  |=  ^=
-(  )  [  ]  {  }  ,  :  .  ->
+(  )  [  ]  {  }  ,  :  .  ->  ?
 ```
 
 `**`、`//`、`<<=`、`>>=`、`++`、`--`、`!` はありません。
@@ -244,6 +245,7 @@ Some None Ok Err
 | 型 | 例 | 意味論 |
 |---|---|---|
 | `int` | `42` | 64 ビット符号付き整数。値 |
+| `i8` … `i32`、`u8` … `u64` | `x: u8 = 255` | 幅を指定した整数（[3.2](#32-intfloatbool)）。値 |
 | `float` | `3.14` | 倍精度浮動小数点数。値 |
 | `bool` | `true` | 値 |
 | `string` | `"hi"` | 不変のバイト列。値 |
@@ -259,6 +261,7 @@ Some None Ok Err
 | `Mutex` | `mutex_new()` | ロック。参照 |
 | `RWLock` | `rwlock_new()` | 読み書きロック。参照 |
 | `CondVar` | `cond_new()` | 条件変数。参照 |
+| `ptr[T]` | `cstr("hi")` | 不透明な C のポインタ（[4.16](#416-c-の呼び出しextern-c)）。値 |
 | レコード | `Point(1, 2)` | `class` で宣言した型。参照 |
 | 列挙型 | `Color.Red` | `enum` で宣言した型。値 |
 | `void` | — | 戻り値がないことを表す。戻り値の型と `Callable` の戻り値、`Future[void]` にだけ書ける |
@@ -266,12 +269,14 @@ Some None Ok Err
 `void` は変数、引数、フィールド、リスト要素、`Option` などの中身には
 使えません。
 
-暗黙の型変換はありません。`int` と `float` を混ぜた演算も書けないので、
-`float(n)` のように明示的に変換します。
+暗黙の型変換はありません。`int` と `float`、あるいは異なる整数型どうしを
+混ぜた演算も書けないので、`float(n)` や `int(b)` のように明示的に変換します。
 
 ### 3.2 int、float、bool
 
 - `int` の `+`、`-`、`*` はオーバーフローすると 2 の補数で折り返します。
+  オーバーフローを検出したり上限で止めたりするには
+  [5.11](#511-オーバーフローを扱う演算) の関数を使います。
 - `int` の `/` は 0 方向への切り捨て、`%` の符号は被除数と同じです
   （`-7 / 2 == -3`、`-7 % 2 == -1`。Python とは異なります）。0 による除算は
   実行時エラーです（[9.2](#92-実行時チェック)）。
@@ -279,6 +284,32 @@ Some None Ok Err
   `1.0 / 0.0` は `inf` です。
 - `bool` は `true` / `false` だけで、整数とは相互に変換されません
   （`int(true)` は 1）。
+
+**幅を指定した整数** `i8`、`i16`、`i32`、`u8`、`u16`、`u32`、`u64` は
+ビット幅が固定の整数です。`i64` と `isize` は `int` の別名、`usize` は
+`u64` の別名です。値としては `int` と同じ場所（フィールド、リスト、
+Option、チャネル、`spawn`、値の `match` など）で使えますが、添字、`len`、
+`range`、`int` を受け取る組み込み関数は `int` のままです。
+
+- 整数リテラルは文脈が期待する整数型になります
+  （[3.14](#314-期待型による型付け)）。演算子のもう一方の項も文脈に含まれ、
+  `x: u8` のとき `x + 1` の `1` は `u8` です。範囲に収まらないリテラルは
+  コンパイルエラーです。
+- 演算は型の幅で折り返します。符号なし型の除算・シフト（`>>` は論理
+  シフト）・比較は符号なしで行います。符号なし型への単項 `-` はエラーです。
+- 変換には型名を使います: `u8(x)`、`int(x)`、`u64(x)`。整数型どうしでは
+  切り詰めるか拡張し、ビット列を保ちます（`u8(-1) == 255`、
+  `i8(200) == -56`）。
+
+```rw
+def checksum(data: List[u8]) -> u8:
+    s: u8 = 0
+    for x in data:
+        s += x          # 256 を法として折り返す
+    return s
+```
+
+詳細: [spec 80](../specs/80-sized-integers.md)
 
 ### 3.3 string と Bytes
 
@@ -386,7 +417,7 @@ def main() -> int:
 
 `Option[T]` は `Some(x)` か `None`、`Result[T, E]` は `Ok(x)` か `Err(e)` です。
 `T` と `E` は `void` 以外の任意の型で、入れ子にできます。中身を取り出すには
-`match` を使います（[4.10](#410-match)）。`==` と `print` は使えず、
+`match` を使うか、`?` で呼び出し元へ伝播します（後述）。`==` と `print` は使えず、
 `unwrap` のようなメソッドもありません。
 
 `None`、`Some(...)`、`Ok(...)`、`Err(...)` は期待型があればその型になります。
@@ -412,8 +443,24 @@ def main() -> int:
     return 0
 ```
 
+**`?` による伝播** `x?` は `Some` / `Ok` の中身を取り出します。`x` が
+`None` や `Err(e)` のときは、それを囲む関数（最も内側の `def` か `lambda`）が
+代わりに `None` / `Err(e)` を返します。このとき `return` と同じく、保留中の
+`defer` と `with` の後始末が実行されます。`Option` に使うときは関数の戻り値も
+`Option`、`Result[T, E]` に使うときは同じ `E` を持つ `Result[_, E]` で
+なければなりません。`?` は呼び出しやフィールドアクセスと同じ強さで結合します
+（`f(x)?.name`）。`await` した値を取り出すには `(await fut)?` と書きます。
+`defer` の中では使えません。
+
+```rw
+def add(a: string, b: string) -> Result[int, string]:
+    x = parse(a)?        # a が数でなければ Err(...) を返す
+    y = parse(b)?
+    return Ok(x + y)
+```
+
 詳細: [spec 10](../specs/10-option-type.md)、[spec 11](../specs/11-result-type.md)、
-[spec 30](../specs/30-generic-option-result.md)
+[spec 30](../specs/30-generic-option-result.md)、[spec 79](../specs/79-error-handling.md)
 
 ### 3.8 Callable（関数値）
 
@@ -499,7 +546,7 @@ type Score = Dict[string, int]
 
 | 値として振る舞う型 | 参照として振る舞う型 |
 |---|---|
-| `int`, `float`, `bool`, `string`, `Bytes`, `List[T]`, `tuple[...]`, `Option[T]`, `Result[T, E]`, 列挙型 | レコード、`Dict[K, V]`, `Channel[T]`, `Mutex` |
+| 整数型, `float`, `bool`, `string`, `Bytes`, `List[T]`, `tuple[...]`, `Option[T]`, `Result[T, E]`, 列挙型 | レコード、`Dict[K, V]`, `Channel[T]`, `Mutex` |
 
 値の型は不変なので、代入や引数渡しでコピーされたように振る舞い、受け取った
 側の操作が元の変数に影響することはありません。ただし、値の型の中に入れた
@@ -517,10 +564,10 @@ type Score = Dict[string, int]
 | 操作 | 使える型 |
 |---|---|
 | `==`, `!=` | `int`, `float`, `bool`, `string`, `Bytes`, 列挙型（両辺が同じ型） |
-| `<`, `<=`, `>`, `>=` | `int`, `float`, `string`（両辺が同じ型。文字列はバイトの辞書順） |
-| `print(x)` | `int`, `float`, `bool`, `string` |
-| `str(x)` | `int`, `float`, `bool`, `string` |
-| `assert_eq(a, b)` | `int`, `float`, `bool`, `string` |
+| `<`, `<=`, `>`, `>=` | 整数型, `float`, `string`（両辺が同じ型。文字列はバイトの辞書順） |
+| `print(x)` | 整数型, `float`, `bool`, `string` |
+| `str(x)` | 整数型, `float`, `bool`, `string` |
+| `assert_eq(a, b)` | 整数型, `float`, `bool`, `string` |
 
 リスト、辞書、タプル、Option、Result、レコード、関数値は比較も表示も
 できません。必要なら自分で関数を書きます。
@@ -543,10 +590,12 @@ type Score = Dict[string, int]
 | `chan_new(n)` | エラー |
 | `None`, `Some(x)`, `Ok(x)`, `Err(e)` | [3.7](#37-optiont-と-resultt-e) の既定 |
 | `lambda ...` | エラー |
+| 整数リテラル | `int` |
 
 期待型を与える文脈は、型注釈付きの宣言、既存変数への代入、`return`、関数・
 メソッド・コンストラクタの引数、リストやタプルや辞書リテラルの要素、
-`list_push` の第 1 引数、条件式の両方の枝です。
+`list_push` の第 1 引数、条件式の両方の枝です。整数リテラルについては、
+算術・ビット・比較演算子のもう一方の項と、値の `match` の対象も文脈になります。
 
 ### 3.15 列挙型
 
@@ -957,6 +1006,40 @@ def main() -> int:
 
 詳細: [spec 71](../specs/71-closures.md)
 
+### 4.16 C の呼び出し（extern "c"）
+
+```rw
+extern "c" def strlen(s: ptr[u8]) -> usize
+extern "c" def getenv(name: ptr[u8]) -> ptr[u8]
+extern "c" def c_write(fd: i32, buf: ptr[u8], n: usize) -> isize as "write"
+
+def main() -> int:
+    print(strlen(cstr("hello")))                     # 5
+    home = getenv(cstr("HOME"))
+    if not ptr_is_null(home):
+        print(str_from_cstr(home))
+    msg = bytes_from_str("to stderr\n")
+    c_write(2, bytes_ptr(msg), usize(len(msg)))
+    return 0
+```
+
+- モジュールの最上位に `extern "c" def name(引数) -> R` と書くと C 関数を
+  宣言できます。本体はありません。rw での名前と C のシンボル名が異なる
+  ときは `as "シンボル"` で指定します（C の名前が `write` のような rw の
+  組み込み関数と同じ場合に必要です）。
+- 引数と戻り値に使えるのは整数型（[3.2](#32-intfloatbool)）、`float`
+  （`double`）、`bool`、`ptr[T]` です。文字列やバイト列は `cstr(s)`
+  （NUL 終端のコピー）や `bytes_ptr(b)` で渡します。
+- `ptr[T]` は不透明な型です。使えるのは `ptr_null()`、`ptr_is_null(p)`、
+  `==`、`str_from_cstr(p)`（C 文字列のコピー。NULL なら `""`）、
+  `bytes_from_ptr(p, n)`（n バイトのコピー）で、参照外しはできません。
+- libc は常にリンクされます。それ以外のライブラリは `-l` / `-L` で指定します:
+  `rwc run app.rw -l z`。
+- C の呼び出しはワーカースレッドをブロックし、ファイバーの 64 KiB の
+  スタック上で実行されます。可変長引数の関数（`printf`）は宣言できません。
+
+詳細: [spec 81](../specs/81-extern-c.md)
+
 ---
 
 ## 5. 式と演算子
@@ -980,7 +1063,7 @@ def main() -> int:
 | 11 | `+` `-` | 左結合 |
 | 12 | `*` `/` `%` | 左結合 |
 | 13 | 単項 `-` `~`、`await`、`spawn` | 前置 |
-| 14 | 呼び出し `f(...)`、インデックス `x[i]`、スライス `x[a:b]`、フィールド `x.f` | 左結合 |
+| 14 | 呼び出し `f(...)`、インデックス `x[i]`、スライス `x[a:b]`、フィールド `x.f`、`x?` | 左結合 |
 
 ビット演算子は比較より強く結合します（Python と同じで、C とは異なります）。
 `x & 1 == 1` は `(x & 1) == 1` です。比較の連鎖 `a < b < c` は構文エラー
@@ -990,9 +1073,9 @@ def main() -> int:
 
 | 演算子 | オペランド | 結果 |
 |---|---|---|
-| `+` `-` `*` `/` `%` | 同じ型の `int` 同士、または `float` 同士 | オペランドの型 |
+| `+` `-` `*` `/` `%` | 同じ整数型同士、または `float` 同士 | オペランドの型 |
 | `+` | `string` 同士 | 連結した `string` |
-| 単項 `-` | `int` または `float` | 同じ型 |
+| 単項 `-` | 符号付き整数型または `float` | 同じ型 |
 
 整数演算の詳細は [3.2](#32-intfloatbool) を見てください。
 
@@ -1005,8 +1088,10 @@ def main() -> int:
 
 ### 5.4 ビット演算子
 
-`&`、`|`、`^`、`<<`、`>>`、単項 `~` は `int` だけに使えます。`>>` は算術
-シフト（符号を保つ）です。シフト量が 0–63 の範囲外の場合の結果は未規定です。
+`&`、`|`、`^`、`<<`、`>>`、単項 `~` は整数型に使え、両辺は同じ型です。
+`>>` は符号付き型では算術シフト（符号を保つ）、符号なし型では論理シフトです。
+シフト量が 0 から ビット数−1（`int` なら 0–63）の範囲外の場合の結果は
+未規定です。
 
 ### 5.5 論理演算子
 
@@ -1057,14 +1142,37 @@ def main() -> int:
 
 | 呼び出し | 受け付ける型 | 結果 |
 |---|---|---|
-| `int(x)` | `int`, `float`, `bool` | `float` は 0 方向に切り捨て、`bool` は 0 / 1。NaN や範囲外の `float` の結果は未規定 |
-| `float(x)` | `int`, `float` | `float` |
-| `str(x)` | `int`, `float`, `bool`, `string` | 10 進表記、最短の往復表記（[3.13](#313-等値順序print)）、`"true"` / `"false"`、そのまま |
+| `int(x)`、`u8(x)`、… `u64(x)` | 整数型, `float`, `bool` | 他の整数型はビット列を保って切り詰めまたは拡張、`float` は 0 方向に切り捨て、`bool` は 0 / 1。NaN や範囲外の `float` の結果は未規定 |
+| `float(x)` | 整数型, `float` | `float` |
+| `str(x)` | 整数型, `float`, `bool`, `string` | 10 進表記、最短の往復表記（[3.13](#313-等値順序print)）、`"true"` / `"false"`、そのまま |
 
 文字列からの変換は失敗しうるので `Option` を返す関数を使います:
 `str_to_int(s)`、`str_to_float(s)`。
 
-詳細: [spec 26](../specs/26-conversions.md)
+詳細: [spec 26](../specs/26-conversions.md)、[spec 80](../specs/80-sized-integers.md)
+
+### 5.11 オーバーフローを扱う演算
+
+`+`、`-`、`*` は、どのビルドでも常に折り返します。オーバーフローを別の形で
+扱う組み込み関数が 2 種類あります。2 つの引数は同じ整数型 `T` で、リテラルの
+型は演算子の場合と同じように決まります。
+
+| 呼び出し | 結果 |
+|---|---|
+| `checked_add(a, b)`、`checked_sub(a, b)`、`checked_mul(a, b)` | `Option[T]`。正確な結果の `Some`。`T` に収まらなければ `None` |
+| `saturating_add(a, b)`、`saturating_sub(a, b)`、`saturating_mul(a, b)` | `T`。正確な結果。収まらなければ `T` の最小値と最大値のうち近いほう |
+
+```rw
+def total(prices: List[int]) -> Option[int]:
+    sum = 0
+    for p in prices:
+        sum = checked_add(sum, p)?
+    return Some(sum)
+
+level: u8 = saturating_add(250, 10)     # 255
+```
+
+詳細: [spec 83](../specs/83-overflow-arithmetic.md)
 
 ---
 
@@ -1164,10 +1272,40 @@ def main() -> int:
 - `for v in ch:` は閉じられて空になるまで受信します。`len(ch)` はバッファ
   中の値の数です。
 - ブロックするとファイバーは待機状態になり、ワーカーは他を実行します。
-  メインスレッドからも送受信できます。`select` やタイムアウト付きの送受信は
-  ありません。
+  メインスレッドからも送受信できます。タイムアウト付きの送受信はありません。
 
-詳細: [spec 44](../specs/44-channels.md)
+`select` は複数のチャネルを同時に待ち、最初に受信できたチャネルの腕を
+実行します。
+
+```rw
+def worker(jobs: Channel[int], quit: Channel[int]) -> int:
+    done = 0
+    while true:
+        select:
+            case chan_recv(jobs) as job:
+                match job:
+                    case Some(n):
+                        done += n
+                    case None:
+                        return done
+            case chan_recv(quit):
+                return done
+    return done
+```
+
+- 各腕は `case chan_recv(ch) as name:` と書きます。`name` は
+  `chan_recv(ch)` が返すのと同じ `Option[T]` で、チャネルが閉じて空になると
+  `None` です。`as name` は省略できます。
+- 最後に `case _:` を置くと、受信できるチャネルがないときにその腕を実行
+  します。この場合 `select` は待ちません。
+- 複数のチャネルが受信できるときは、ランダムに 1 つ選びます。要素の型が
+  異なるチャネルを混ぜてもかまいません。
+- 閉じたチャネルは常に受信できる状態なので、ループで選び続けると毎回
+  `None` が返ります。
+- `select` はキーワードではなく、`select:` だけの行が文の始まりになります。
+  送信の腕はありません。
+
+詳細: [spec 44](../specs/44-channels.md)、[spec 78](../specs/78-select.md)
 
 ### 6.4 Mutex、RWLock、CondVar
 
@@ -1252,6 +1390,40 @@ def wait_until_ready(st: State) -> void:
 詳細: [spec 12](../specs/12-netpoller-tcp.md)、[spec 16](../specs/16-async-file-io.md)、
 [spec 25](../specs/25-blocking-fd-offload.md)、[spec 51](../specs/51-io-errors.md)、
 [spec 53](../specs/53-io-timeouts.md)
+
+### 6.8 キャンセルとタイムアウト
+
+```rw
+def worker() -> int:
+    n = 0
+    while not cancelled():
+        sleep(10)
+        n += 1
+    return n                    # 止めるよう頼まれたときに返す値
+
+def main() -> int:
+    f = spawn worker()
+    match await_timeout(f, 100):
+        case Some(n):
+            print(n)
+        case None:
+            cancel(f)           # 止めるよう頼み、
+            print(await f)      # その結果を受け取る
+    return 0
+```
+
+- `cancel(f)` はファイバーに停止を頼み、すぐに戻ります。キャンセルは協調的
+  です。ファイバーは `cancelled()` を確認して普通に return するので、`defer`
+  も実行され、`await f` はその戻り値を返します。`sleep` や I/O で待っている
+  ファイバーが気付くのは、次に `cancelled()` を確認したときです。
+- `await_timeout(f, ms) -> Option[T]` は、`f` が `ms` ミリ秒以内に終われば
+  `Some(await f)`、終わらなければ `None` です。`None` のとき `f` はそのまま
+  残り、あとで await したり、再び待ったり、キャンセルしたりできます。
+  `Future[void]` には使えません。
+- `is_done(f) -> bool` は、待たずに `f` が終わったかどうかを返します。
+- メインスレッドでは `cancelled()` は常に `false` です。
+
+詳細: [spec 82](../specs/82-cancel-timeout.md)
 
 ---
 
@@ -1417,6 +1589,13 @@ I/O 系の関数が返す「ハンドル」は `int` です。現在は OS の f
 
 `int` を渡すときは `float(n)` で変換します。
 
+`T` は任意の整数型です（[5.11](#511-オーバーフローを扱う演算)）。
+
+| 関数 | 説明 |
+|---|---|
+| `checked_add` / `checked_sub` / `checked_mul` `(a: T, b: T) -> Option[T]` | 正確な結果。収まらなければ `None` |
+| `saturating_add` / `saturating_sub` / `saturating_mul` `(a: T, b: T) -> T` | 正確な結果を `T` の範囲に丸めた値 |
+
 ### 8.8 時間
 
 | 関数 | 説明 |
@@ -1578,7 +1757,9 @@ IPv6 は `tcp://[::1]:80` のように角括弧で囲みます。`listen` では
 
 rw に例外はありません。失敗しうる操作は `Option` / `Result` か -1 などの
 番兵値で結果を返し、回復できない誤りはプロセスを終了させます（パニック）。
-パニックを捕まえる手段はありません。
+パニックを捕まえる手段はありません。`x?` で `None` / `Err` を呼び出し元へ
+伝播できます（[3.7](#37-optiont-と-resultt-e)）。この設計の理由と、API ごとに
+どの仕組みを使うべきかは [spec 79](../specs/79-error-handling.md) にあります。
 
 ### 9.1 コンパイル時のエラー
 
@@ -1592,7 +1773,7 @@ rw に例外はありません。失敗しうる操作は `Option` / `Result` �
 | `assert` の失敗 | `rw: assertion failed: <メッセージ>` | 終了ステータス 1 |
 | `assert_eq` の失敗 | `rw: assert_eq failed in <関数> (line N)` と両辺 | 終了ステータス 1 |
 | 整数の 0 除算（`/`、`%`） | `rw: assertion failed: division by zero in <関数> (line N)` | 終了ステータス 1 |
-| `INT64_MIN / -1` | `rw: assertion failed: integer overflow in division in <関数> (line N)` | 終了ステータス 1 |
+| `INT64_MIN / -1`（符号付き型の最小値 / -1） | `rw: assertion failed: integer overflow in division in <関数> (line N)` | 終了ステータス 1 |
 | リストのインデックス範囲外（`xs[i]`、`list_at`） | `rw: list_at: index out of bounds` | abort（SIGABRT） |
 | 文字列のインデックス範囲外 | `rw: string index out of range` | abort |
 | 辞書にキーがない（`d[k]`） | `rw: dict key not found: <キー>` | abort |
@@ -1606,7 +1787,8 @@ rw に例外はありません。失敗しうる操作は `Option` / `Result` �
 
 - 整数除算のチェックは `--unchecked` で省けます。省いた場合の 0 除算は
   未定義動作です。`INT64_MIN % -1` はチェックの有無にかかわらず 0 です。
-- `+`、`-`、`*` のオーバーフローはチェックされず、折り返します。
+- `+`、`-`、`*` のオーバーフローはチェックされず、折り返します（検査付きの
+  演算は [5.11](#511-オーバーフローを扱う演算)）。
 - 浮動小数点の除算は IEEE 754 に従います（`inf`、`nan`）。
 - `rwc run` は子プロセスの終了ステータスを返します。abort の場合は
   シグナルによる終了になります。
@@ -1678,12 +1860,13 @@ def test_add() -> void:
 | ファイバーとスケジューラ | [05](../specs/05-fibers.md), [06](../specs/06-scheduler-mn.md), [19](../specs/19-fiber-lifecycle.md), [23](../specs/23-preemption.md), [24](../specs/24-park-after-save.md) |
 | 文字列と Bytes | [07](../specs/07-string-builtins.md), [08](../specs/08-bytes-type.md), [18](../specs/18-string-search.md), [28](../specs/28-string-builtins.md), [55](../specs/55-string-extras.md) |
 | コレクション | [09](../specs/09-list-type.md), [22](../specs/22-generic-list.md), [29](../specs/29-list-syntax.md), [31](../specs/31-dict.md), [36](../specs/36-dict-literals.md), [37](../specs/37-tuples.md) |
-| Option / Result / match | [10](../specs/10-option-type.md), [11](../specs/11-result-type.md), [30](../specs/30-generic-option-result.md), [38](../specs/38-value-match.md), [74](../specs/74-tuple-patterns.md), [75](../specs/75-match-exhaustiveness.md), [77](../specs/77-enums.md) |
+| Option / Result / match | [10](../specs/10-option-type.md), [11](../specs/11-result-type.md), [30](../specs/30-generic-option-result.md), [38](../specs/38-value-match.md), [74](../specs/74-tuple-patterns.md), [75](../specs/75-match-exhaustiveness.md), [77](../specs/77-enums.md), [79](../specs/79-error-handling.md) |
 | 構文 | [13](../specs/13-for-range-loop.md), [14](../specs/14-ternary-expr.md), [27](../specs/27-compound-assignment.md), [32](../specs/32-local-inference.md), [34](../specs/34-fstrings.md), [35](../specs/35-constants.md), [41](../specs/41-default-keyword-args.md), [47](../specs/47-with-defer.md) |
 | レコード・関数値・クロージャ | [20](../specs/20-records.md), [21](../specs/21-function-values.md), [33](../specs/33-methods.md), [71](../specs/71-closures.md) |
-| 変換と演算 | [26](../specs/26-conversions.md), [42](../specs/42-checked-division.md) |
+| 変換と演算 | [26](../specs/26-conversions.md), [42](../specs/42-checked-division.md), [80](../specs/80-sized-integers.md), [83](../specs/83-overflow-arithmetic.md) |
+| C との連携 | [81](../specs/81-extern-c.md) |
 | モジュール | [17](../specs/17-namespaced-imports.md), [54](../specs/54-stdlib-bufio.md) |
-| 並行処理 | [39](../specs/39-sleep-and-clocks.md), [44](../specs/44-channels.md), [45](../specs/45-await-all-any.md), [46](../specs/46-mutex.md), [76](../specs/76-rwlock-condvar.md) |
+| 並行処理 | [39](../specs/39-sleep-and-clocks.md), [44](../specs/44-channels.md), [45](../specs/45-await-all-any.md), [46](../specs/46-mutex.md), [76](../specs/76-rwlock-condvar.md), [78](../specs/78-select.md), [82](../specs/82-cancel-timeout.md) |
 | I/O とネットワーク | [12](../specs/12-netpoller-tcp.md), [15](../specs/15-file-io.md), [16](../specs/16-async-file-io.md), [25](../specs/25-blocking-fd-offload.md), [50](../specs/50-dial-listen-open.md), [51](../specs/51-io-errors.md), [52](../specs/52-write-all.md), [53](../specs/53-io-timeouts.md), [56](../specs/56-socket-options.md), [69](../specs/69-udp.md) |
 | OS・プロセス・ファイルシステム | [40](../specs/40-os-api.md), [43](../specs/43-random.md), [57](../specs/57-signals-graceful-shutdown.md), [59](../specs/59-fs-path.md), [61](../specs/61-process.md) |
 | 標準ライブラリ・Web | [58](../specs/58-json.md), [60](../specs/60-log.md), [62](../specs/62-url-web-requests.md), [63](../specs/63-web-static-middleware.md), [64](../specs/64-web-keepalive.md), [65](../specs/65-web-chunked-requests.md), [66](../specs/66-template.md) |

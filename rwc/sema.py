@@ -177,6 +177,9 @@ _BUILTIN_FUNCS: frozenset[str] = frozenset({
     "sqrt", "floor", "ceil", "exp", "log", "sin", "cos", "fabs", "pow",
     "str_find", "str_slice", "str_starts_with", "str_from_int", "str_to_int",
     "int", "float", "str",
+    "i8", "i16", "i32", "i64", "isize", "u8", "u16", "u32", "u64", "usize",
+    "checked_add", "checked_sub", "checked_mul", "saturating_add", "saturating_sub", "saturating_mul",
+    "ptr_null", "ptr_is_null", "cstr", "str_from_cstr", "bytes_ptr", "bytes_from_ptr",
     "str_split", "str_join", "str_strip", "str_replace", "str_lower", "str_upper",
     "str_contains", "str_ends_with",
     "str_lstrip", "str_rstrip", "str_rfind",
@@ -185,6 +188,7 @@ _BUILTIN_FUNCS: frozenset[str] = frozenset({
     "rand_int", "rand_float", "rand_seed", "rand_bytes",
     "chan_new", "chan_send", "chan_recv", "chan_close",
     "await_all", "await_any",
+    "cancel", "cancelled", "is_done", "await_timeout",
     "mutex_new", "mutex_lock", "mutex_unlock", "mutex_try_lock",
     "rwlock_new", "rwlock_lock_read", "rwlock_unlock_read", "rwlock_lock_write", "rwlock_unlock_write",
     "cond_new", "cond_wait", "cond_signal", "cond_broadcast",
@@ -203,20 +207,57 @@ _BUILTIN_FUNCS: frozenset[str] = frozenset({
     "recv_from", "send_to",
 })
 
+# Overflow-aware arithmetic (spec 83): checked_* gives an Option, saturating_*
+# the nearest value of the type.
+_CHECKED_ARITH = frozenset({"checked_add", "checked_sub", "checked_mul"})
+_SATURATING_ARITH = frozenset({"saturating_add", "saturating_sub", "saturating_mul"})
+
+# Binary operators whose result has the type of their operands.
+_INT_RESULT_OPS = frozenset({"+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>"})
+
+
+def _ffi_type(t: T.Type) -> bool:
+    return T.is_integer(t) or t is T.FLOAT or t is T.BOOL or isinstance(t, T.PtrType)
+
+
+def _is_int_literal(e: A.Expr) -> bool:
+    """An expression made only of integer literals (`3`, `-1`, `1 << 4`):
+    it takes its type from the other operand or the context (spec 80)."""
+    if isinstance(e, A.IntLit):
+        return True
+    if isinstance(e, A.UnaryOp) and e.op in ("-", "~"):
+        return _is_int_literal(e.operand)
+    if isinstance(e, A.BinOp) and e.op in _INT_RESULT_OPS:
+        return _is_int_literal(e.left) and _is_int_literal(e.right)
+    return False
+
+
 _DICT_BUILTINS = frozenset({
     "dict_new", "dict_get", "dict_has", "dict_remove", "dict_keys", "dict_values",
 })
 
 # Accepted argument types for the conversion builtins (spec 26).
+_ALL_INTS: Tuple[T.Type, ...] = tuple(dict.fromkeys(T.INT_TYPE_NAMES.values()))
 _CONVERSIONS: Dict[str, Tuple[Tuple[T.Type, ...], T.Type, str]] = {
-    "int": ((T.INT, T.FLOAT, T.BOOL), T.INT, "int, float or bool"),
-    "float": ((T.INT, T.FLOAT), T.FLOAT, "int or float"),
-    "str": ((T.INT, T.FLOAT, T.BOOL, T.STRING), T.STRING, "int, float, bool or string"),
+    "float": (_ALL_INTS + (T.FLOAT,), T.FLOAT, "an integer or float"),
+    "str": (_ALL_INTS + (T.FLOAT, T.BOOL, T.STRING), T.STRING,
+            "an integer, float, bool or string"),
 }
+# `int(x)`, `u8(x)`, ...: between integer types the value is truncated or
+# extended (wrapping like Rust's `as`); from float it truncates toward zero
+# (spec 26, 73).
+for _name, _ity in T.INT_TYPE_NAMES.items():
+    _CONVERSIONS[_name] = (_ALL_INTS + (T.FLOAT, T.BOOL), _ity, "an integer, float or bool")
 
 # Fixed signatures (parameter types, return type) for builtins that need no
 # special-casing beyond argument count and type checks. See spec 18.
+_PTR_U8 = T.PtrType(T.U8)
 _SIMPLE_BUILTIN_SIGS: Dict[str, Tuple[Tuple[T.Type, ...], T.Type]] = {
+    # C interop (spec 81)
+    "cstr": ((T.STRING,), _PTR_U8),
+    "str_from_cstr": ((_PTR_U8,), T.STRING),
+    "bytes_ptr": ((T.BYTES,), _PTR_U8),
+    "bytes_from_ptr": ((_PTR_U8, T.INT), T.BYTES),
     "str_find": ((T.STRING, T.STRING), T.INT),
     "str_slice": ((T.STRING, T.INT, T.INT), T.STRING),
     "str_starts_with": ((T.STRING, T.STRING), T.BOOL),
@@ -318,7 +359,7 @@ _SIMPLE_BUILTIN_SIGS: Dict[str, Tuple[Tuple[T.Type, ...], T.Type]] = {
 
 
 _BUILTIN_TYPES: Dict[str, T.Type] = {
-    "int": T.INT,
+    **T.INT_TYPE_NAMES,
     "float": T.FLOAT,
     "bool": T.BOOL,
     "string": T.STRING,
@@ -343,6 +384,9 @@ class Sema:
         self.result = SemaResult(filename=filename, functions={})
         # Depth of enclosing loops; break/continue are only valid when > 0.
         self._loop_depth = 0
+        # ids of IntLits directly under unary `-` (their range check is negated).
+        self._negated_lits: set = set()
+        self._in_defer = 0   # > 0 while checking a deferred statement
         # Closures being checked, innermost last (spec 71).
         self._closure_stack: List[_ClosureCtx] = []
         self._closure_counter = 0
@@ -407,6 +451,8 @@ class Sema:
                 self.filename, ty.line, ty.col, len(ty.name), f"unknown type: {ty.name}",
                 help=did_you_mean(ty.name, [*_BUILTIN_TYPES, *self.type_alias_map, *self.class_map]),
             ))
+        if isinstance(ty, A.TypePtr):
+            return T.PtrType(self._resolve_type(ty.elem))
         if isinstance(ty, A.TypeChannel):
             elem = self._resolve_type(ty.elem)
             if elem is T.VOID:
@@ -577,10 +623,28 @@ class Sema:
                         f"`{fn.name}` is already "
                         + ("an enum" if isinstance(self.class_map[fn.name], T.EnumType) else "a class"),
                     ))
+                if fn.name in T.INT_TYPE_NAMES:
+                    raise CompileError(Diagnostic(
+                        self.filename, fn.line, fn.col, len(fn.name),
+                        f"`{fn.name}` is an integer type and its conversion function; "
+                        "a function cannot use this name",
+                    ))
                 if key in self.result.functions:
                     raise CompileError(Diagnostic(
                         self.filename, fn.line, fn.col, len(fn.name),
                         f"duplicate function: {fn.name}",
+                    ))
+                if fn.extern_symbol is not None and (fn.extern_symbol == "main"
+                                                     or fn.extern_symbol.startswith("rw_")):
+                    raise CompileError(Diagnostic(
+                        self.filename, fn.line, fn.col, len(fn.name),
+                        f"C symbol `{fn.extern_symbol}` is reserved by the rw runtime",
+                    ))
+                if fn.extern_symbol is not None and fn.name in _BUILTIN_FUNCS:
+                    raise CompileError(Diagnostic(
+                        self.filename, fn.line, fn.col, len(fn.name),
+                        f"`{fn.name}` is a builtin; give the extern function another name",
+                        help=f'keep the C symbol with `as`: `extern "c" def c_{fn.name}(...) -> ... as "{fn.name}"`',
                     ))
                 params: List[Tuple[str, T.Type]] = []
                 seen: set[str] = set()
@@ -593,9 +657,7 @@ class Sema:
                     seen.add(p.name)
                     pt = self._resolve_type(p.type_expr)
                     if p.default is not None:
-                        lit = p.default.operand if isinstance(p.default, A.UnaryOp) else p.default
-                        dt = {A.IntLit: T.INT, A.FloatLit: T.FLOAT, A.StringLit: T.STRING,
-                              A.BoolLit: T.BOOL}[type(lit)]
+                        dt = self._literal_type(p.default, pt)
                         if dt != pt:
                             raise CompileError(Diagnostic(
                                 self.filename, p.line, p.col, len(p.name),
@@ -608,6 +670,8 @@ class Sema:
                         ))
                     params.append((p.name, pt))
                 rt = self._resolve_type(fn.return_type)
+                if fn.extern_symbol is not None:
+                    self._check_extern_types(fn, params, rt)
                 self.result.functions[key] = FuncSig(fn.name, params, rt, fn, mod_name)
 
         # main is required, in the entry module only.
@@ -654,8 +718,7 @@ class Sema:
             ))
         declared = self._resolve_type(cdef.type_expr)
         v = cdef.value.operand if isinstance(cdef.value, A.UnaryOp) else cdef.value
-        lit_ty = {A.IntLit: T.INT, A.FloatLit: T.FLOAT, A.StringLit: T.STRING,
-                  A.BoolLit: T.BOOL}[type(v)]
+        lit_ty = self._literal_type(cdef.value, declared)
         if declared != lit_ty:
             raise CompileError(Diagnostic(
                 self.filename, cdef.line, cdef.col, len(cdef.name),
@@ -785,7 +848,7 @@ class Sema:
                 inner = getattr(s, attr, None)
                 if isinstance(inner, list):
                     self._reject_nested_defer(inner, False)
-            if isinstance(s, A.ValueMatch):
+            if isinstance(s, (A.ValueMatch, A.SelectStmt)):
                 for arm in s.arms:
                     self._reject_nested_defer(arm.body, False)
 
@@ -840,6 +903,116 @@ class Sema:
                     help="keep shared mutable state in a record field, or use a different name",
                 ))
 
+    def _check_future_control(self, fn: A.FuncDef, call: A.Call, locals_: Dict[str, T.Type]) -> T.Type:
+        """cancel(f), cancelled(), is_done(f), await_timeout(f, ms) (spec 82)."""
+        arity = {"cancel": 1, "cancelled": 0, "is_done": 1, "await_timeout": 2}[call.callee]
+        if len(call.args) != arity:
+            noun = "argument" if arity == 1 else "arguments"
+            raise CompileError(Diagnostic(self.filename, call.line, call.col, len(call.callee),
+                                          f"{call.callee} takes {arity} {noun}, got {len(call.args)}"))
+        if call.callee == "cancelled":
+            return T.BOOL
+        ft = self._check_expr(fn, call.args[0], locals_)
+        if not isinstance(ft, T.FutureType):
+            raise CompileError(Diagnostic(self.filename, call.line, call.col, len(call.callee),
+                                          f"{call.callee} argument must be a Future, found `{ft}`"))
+        if call.callee == "cancel":
+            return T.VOID
+        if call.callee == "is_done":
+            return T.BOOL
+        if ft.inner is T.VOID:
+            raise CompileError(Diagnostic(
+                self.filename, call.line, call.col, len(call.callee),
+                "await_timeout needs a Future with a value, found `Future[void]`",
+                help="wait with `is_done(f)` and `sleep`, then `await f`",
+            ))
+        mt = self._check_expr_expect(fn, call.args[1], locals_, T.INT)
+        if mt is not T.INT:
+            raise CompileError(Diagnostic(self.filename, call.line, call.col, len(call.callee),
+                                          f"await_timeout timeout must be int milliseconds, found `{mt}`"))
+        return T.option_of(ft.inner)
+
+    def _check_operands(self, fn: A.FuncDef, left: A.Expr, right: A.Expr,
+                        locals_: Dict[str, T.Type]) -> Tuple[T.Type, T.Type]:
+        """The types of two operands that should agree. A literal takes the
+        integer type of the other one: `x + 1`, `1 << n`, `b == 255` (spec 80)."""
+        if _is_int_literal(right) and not _is_int_literal(left):
+            lt = self._check_expr(fn, left, locals_)
+            return lt, self._check_expr_expect(fn, right, locals_, lt)
+        if _is_int_literal(left) and not _is_int_literal(right):
+            rt = self._check_expr(fn, right, locals_)
+            return self._check_expr_expect(fn, left, locals_, rt), rt
+        lt = self._check_expr(fn, left, locals_)
+        return lt, self._check_expr(fn, right, locals_)
+
+    def _check_overflow_arith(self, fn: A.FuncDef, call: A.Call, locals_: Dict[str, T.Type]) -> T.Type:
+        """checked_add(a, b) -> Option[T], saturating_add(a, b) -> T, and the
+        same for sub and mul, for every integer type T (spec 83)."""
+        def fail(message: str, hint: Optional[str] = None) -> CompileError:
+            return CompileError(Diagnostic(self.filename, call.line, call.col, len(call.callee),
+                                           message, help=hint))
+        if len(call.args) != 2:
+            raise fail(f"{call.callee} takes 2 arguments, got {len(call.args)}")
+        lt, rt = self._check_operands(fn, call.args[0], call.args[1], locals_)
+        if not T.is_integer(lt) or lt != rt:
+            raise fail(f"{call.callee} requires the same integer type for both arguments, "
+                       f"found `{lt}` and `{rt}`",
+                       conversion_hint(lt, rt) if T.is_integer(lt) else None)
+        return T.option_of(lt) if call.callee in _CHECKED_ARITH else lt
+
+    def _check_int_literal(self, lit: A.IntLit, ty: T.IntType, negated: bool) -> None:
+        v = -lit.value if negated else lit.value
+        if not ty.min <= v <= ty.max:
+            raise CompileError(Diagnostic(
+                self.filename, lit.line, lit.col, len(str(lit.value)),
+                f"integer literal `{v}` is out of range for `{ty}` ({ty.min}..{ty.max})",
+            ))
+
+    def _literal_type(self, node: A.Expr, declared: T.Type) -> T.Type:
+        """The type of the literal default value or constant `node` given
+        the declared type: an integer literal takes any integer type."""
+        lit = node.operand if isinstance(node, A.UnaryOp) else node
+        if isinstance(lit, A.IntLit) and isinstance(declared, T.IntType):
+            self._check_int_literal(lit, declared, lit is not node)
+            return declared
+        return {A.IntLit: T.INT, A.FloatLit: T.FLOAT, A.StringLit: T.STRING,
+                A.BoolLit: T.BOOL}[type(lit)]
+
+    def _check_try(self, fn: A.FuncDef, expr: A.TryExpr, locals_: Dict[str, T.Type]) -> T.Type:
+        """`x?` (spec 79): the payload of `Some` / `Ok`; `None` / `Err(e)`
+        returns from the enclosing function, which must return an Option, or
+        a Result with the same error type."""
+        tgt = self._check_expr(fn, expr.target, locals_)
+        if self._in_defer:
+            raise CompileError(Diagnostic(
+                self.filename, expr.line, expr.col, 1,
+                "`?` cannot be used in a deferred statement: it runs while the function returns",
+            ))
+        sig = self.result.functions.get((self.current_module, fn.name))
+        ret = sig.return_type if sig is not None else None
+        if isinstance(tgt, T.OptionType):
+            if not isinstance(ret, T.OptionType):
+                raise CompileError(Diagnostic(
+                    self.filename, expr.line, expr.col, 1,
+                    f"`?` on `{tgt}` needs the function to return an Option, "
+                    f"but it returns `{ret if ret is not None else 'nothing'}`",
+                    help="use `match` to handle `None` here",
+                ))
+            return tgt.inner
+        if isinstance(tgt, T.ResultType):
+            if not (isinstance(ret, T.ResultType) and ret.err == tgt.err):
+                raise CompileError(Diagnostic(
+                    self.filename, expr.line, expr.col, 1,
+                    f"`?` on `{tgt}` needs the function to return `Result[_, {tgt.err}]`, "
+                    f"but it returns `{ret if ret is not None else 'nothing'}`",
+                    help="use `match` to handle or convert the `Err` here",
+                ))
+            return tgt.ok
+        raise CompileError(Diagnostic(
+            self.filename, expr.line, expr.col, 1,
+            f"`?` requires an Option or a Result, found `{tgt}`",
+        ))
+
     def _check_closure(self, fn: A.FuncDef, node: object, label: str,
                        params: List[Tuple[str, T.Type]], ret: T.Type, body: List[A.Stmt],
                        outer: Dict[str, T.Type], self_name: Optional[str],
@@ -866,14 +1039,15 @@ class Sema:
         ctx = _ClosureCtx(set(candidates), set())
         self._closure_stack.append(ctx)
         self._frames.append(_Frame())
-        saved_loops = self._loop_depth
+        saved_loops, saved_defer = self._loop_depth, self._in_defer
         self._loop_depth = 0   # break / continue do not cross into a closure
+        self._in_defer = 0
         try:
             self._reject_nested_defer(body, True)
             ended = self._check_block(synth, body, inner, ret)
         finally:
             self._closure_stack.pop()
-            self._loop_depth = saved_loops
+            self._loop_depth, self._in_defer = saved_loops, saved_defer
         self._pop_frame()
         if ret is not T.VOID and not ended:
             raise CompileError(Diagnostic(self.filename, line, col, max(1, len(label)),
@@ -887,7 +1061,37 @@ class Sema:
         self.result.closures[id(node)] = info
         return info
 
+    def _check_extern_types(self, fn: A.FuncDef, params: List[Tuple[str, T.Type]], rt: T.Type) -> None:
+        """Only integers, float, bool, and ptr[T] cross the C boundary (spec 81)."""
+        def bad(t: T.Type, what: str, line: int, col: int, length: int) -> CompileError:
+            hint = None
+            if t is T.STRING:
+                hint = "pass a NUL-terminated copy with `cstr(s)` as a `ptr[u8]`"
+            elif t is T.BYTES:
+                hint = "pass the bytes with `bytes_ptr(b)` as a `ptr[u8]` and the length separately"
+            return CompileError(Diagnostic(
+                self.filename, line, col, length,
+                f"{what} of extern function `{fn.name}` cannot be `{t}`: "
+                "only integers, float, bool, and ptr[T] can be passed to C",
+                help=hint,
+            ))
+        for (pname, pt), prm in zip(params, fn.params, strict=True):
+            if not _ffi_type(pt):
+                raise bad(pt, f"parameter `{pname}`", prm.line, prm.col, len(pname))
+        if rt is not T.VOID and not _ffi_type(rt):
+            raise bad(rt, "the return type", fn.line, fn.col, len(fn.name))
+        others = [(k, s) for k, s in self.result.functions.items()
+                  if s.node.extern_symbol == fn.extern_symbol]
+        for _, other in others:
+            if ([t for _, t in other.params], other.return_type) != ([t for _, t in params], rt):
+                raise CompileError(Diagnostic(
+                    self.filename, fn.line, fn.col, len(fn.name),
+                    f"C symbol `{fn.extern_symbol}` is already declared with a different signature",
+                ))
+
     def _check_func(self, fn: A.FuncDef) -> None:
+        if fn.extern_symbol is not None:
+            return
         self._reject_nested_defer(fn.body, True)
         sig = self.result.functions[(self.current_module, fn.name)]
         # Local scope: param name -> Type. New scopes are pushed for if/while bodies,
@@ -1005,8 +1209,15 @@ class Sema:
         if isinstance(stmt, A.ValueMatch):
             return self._check_value_match(fn, stmt, locals_, ret_ty)
 
+        if isinstance(stmt, A.SelectStmt):
+            return self._check_select(fn, stmt, locals_, ret_ty)
+
         if isinstance(stmt, A.Defer):
-            self._check_stmt(fn, stmt.stmt, locals_, ret_ty)
+            self._in_defer += 1
+            try:
+                self._check_stmt(fn, stmt.stmt, locals_, ret_ty)
+            finally:
+                self._in_defer -= 1
             return False
 
         if isinstance(stmt, A.With):
@@ -1273,14 +1484,32 @@ class Sema:
             self._is_builtin_call(expr, "dict_new", locals_) or isinstance(expr, A.DictLit)
         ):
             self._type_hints[id(expr)] = expected
+        elif isinstance(expected, T.PtrType) and self._is_builtin_call(expr, "ptr_null", locals_):
+            self._type_hints[id(expr)] = expected
         elif isinstance(expected, T.ChannelType) and self._is_builtin_call(expr, "chan_new", locals_):
             self._type_hints[id(expr)] = expected
         elif isinstance(expected, T.TupleType) and isinstance(expr, A.TupleLit):
             self._type_hints[id(expr)] = expected
+        elif isinstance(expr, A.Call) and any(
+            self._is_builtin_call(expr, name, locals_)
+            for name in (_CHECKED_ARITH if isinstance(expected, T.OptionType) else _SATURATING_ARITH)
+        ):
+            # The operands of checked_* / saturating_* are like those of `+`.
+            want = expected.inner if isinstance(expected, T.OptionType) else expected
+            for a in expr.args:
+                self._hint_expected(a, want, locals_)
         elif isinstance(expected, T.OptionType) and isinstance(expr, (A.NoneExpr, A.SomeExpr)):
             self._type_hints[id(expr)] = expected
         elif isinstance(expected, T.ResultType) and isinstance(expr, (A.OkExpr, A.ErrExpr)):
             self._type_hints[id(expr)] = expected
+        elif T.is_integer(expected) and isinstance(expr, A.IntLit):
+            self._type_hints[id(expr)] = expected
+        elif T.is_integer(expected) and isinstance(expr, A.UnaryOp) and expr.op in ("-", "~"):
+            self._hint_expected(expr.operand, expected, locals_)
+        elif T.is_integer(expected) and isinstance(expr, A.BinOp) and expr.op in _INT_RESULT_OPS:
+            # `x: u8 = 1 + 2`: the literals take the expected integer type (spec 80).
+            self._hint_expected(expr.left, expected, locals_)
+            self._hint_expected(expr.right, expected, locals_)
         elif isinstance(expr, A.IfExpr):
             self._hint_expected(expr.then, expected, locals_)
             self._hint_expected(expr.els, expected, locals_)
@@ -1302,7 +1531,10 @@ class Sema:
         locals_: Dict[str, T.Type],
     ) -> T.Type:
         if isinstance(expr, A.IntLit):
-            return T.INT
+            hint = self._type_hints.get(id(expr))
+            ity = hint if isinstance(hint, T.IntType) else T.INT
+            self._check_int_literal(expr, ity, id(expr) in self._negated_lits)
+            return ity
         if isinstance(expr, A.FloatLit):
             return T.FLOAT
         if isinstance(expr, A.BoolLit):
@@ -1361,8 +1593,16 @@ class Sema:
                                        body, locals_, None, expr.line, expr.col)
             return info.type
         if isinstance(expr, A.UnaryOp):
+            if expr.op == "-" and isinstance(expr.operand, A.IntLit):
+                self._negated_lits.add(id(expr.operand))   # `-128` fits in i8
             inner = self._check_expr(fn, expr.operand, locals_)
             if expr.op == "-":
+                if isinstance(inner, T.IntType) and not inner.signed:
+                    raise CompileError(Diagnostic(
+                        self.filename, expr.line, expr.col, 1,
+                        f"unary `-` cannot be applied to unsigned `{inner}`",
+                        help="subtract from zero to wrap around: `0 - x`",
+                    ))
                 if not T.is_numeric(inner):
                     raise CompileError(Diagnostic(
                         self.filename, expr.line, expr.col, 1,
@@ -1377,18 +1617,17 @@ class Sema:
                     ))
                 return T.BOOL
             if expr.op == "~":
-                if inner is not T.INT:
+                if not T.is_integer(inner):
                     raise CompileError(Diagnostic(
                         self.filename, expr.line, expr.col, 1,
-                        f"unary `~` requires int, found `{inner}`",
+                        f"unary `~` requires an integer, found `{inner}`",
                     ))
-                return T.INT
+                return inner
             raise CompileError(Diagnostic(self.filename, expr.line, expr.col, 1,
                                           f"internal: unknown unary op {expr.op}"))
         if isinstance(expr, A.BinOp):
-            lt = self._check_expr(fn, expr.left, locals_)
-            rt = self._check_expr(fn, expr.right, locals_)
             op = expr.op
+            lt, rt = self._check_operands(fn, expr.left, expr.right, locals_)
             if op == "+" and lt is T.STRING and rt is T.STRING:
                 return T.STRING
             if op in ("+", "-", "*", "/", "%"):
@@ -1397,6 +1636,7 @@ class Sema:
                         self.filename, expr.line, expr.col, len(op),
                         f"operator `{op}` requires same type on both sides, "
                         f"found `{lt}` and `{rt}`",
+                        help=conversion_hint(lt, rt),
                     ))
                 if not T.is_numeric(lt):
                     raise CompileError(Diagnostic(
@@ -1405,20 +1645,22 @@ class Sema:
                     ))
                 return lt
             if op in ("&", "|", "^", "<<", ">>"):
-                if lt is not T.INT or rt is not T.INT:
+                if not T.is_integer(lt) or lt != rt:
                     raise CompileError(Diagnostic(
                         self.filename, expr.line, expr.col, len(op),
-                        f"operator `{op}` requires int on both sides, "
+                        f"operator `{op}` requires the same integer type on both sides, "
                         f"found `{lt}` and `{rt}`",
+                        help=conversion_hint(lt, rt) if T.is_integer(lt) else None,
                     ))
-                return T.INT
+                return lt
             if op in ("==", "!="):
                 if lt != rt:
                     raise CompileError(Diagnostic(
                         self.filename, expr.line, expr.col, len(op),
                         f"`{op}` requires same type, found `{lt}` and `{rt}`",
                     ))
-                if lt not in (T.INT, T.FLOAT, T.BOOL, T.STRING, T.BYTES) and not isinstance(lt, T.EnumType):
+                if (not T.is_integer(lt) and lt not in (T.FLOAT, T.BOOL, T.STRING, T.BYTES)
+                        and not isinstance(lt, (T.EnumType, T.PtrType))):
                     raise CompileError(Diagnostic(
                         self.filename, expr.line, expr.col, len(op),
                         f"cannot compare `{lt}` with `{op}`",
@@ -1619,7 +1861,7 @@ class Sema:
                 ))
             # The fiber runtime returns results through rw_spawn_<T> for
             # these types only.
-            if ret_ty not in (T.INT, T.FLOAT, T.BOOL, T.STRING, T.BYTES, T.VOID):
+            if not T.is_integer(ret_ty) and ret_ty not in (T.FLOAT, T.BOOL, T.STRING, T.BYTES, T.VOID):
                 raise CompileError(Diagnostic(
                     self.filename, expr.line, expr.col, 5,
                     f"cannot spawn a function returning `{ret_ty}`",
@@ -1633,6 +1875,8 @@ class Sema:
                     f"`await` requires a Future, found `{tgt}`",
                 ))
             return tgt.inner
+        if isinstance(expr, A.TryExpr):
+            return self._check_try(fn, expr, locals_)
         if isinstance(expr, (A.SomeExpr, A.NoneExpr, A.OkExpr, A.ErrExpr)):
             return self._check_variant(fn, expr, locals_)
         if isinstance(expr, A.IfExpr):
@@ -1795,10 +2039,10 @@ class Sema:
                 ))
             lt = self._check_expr(fn, call.args[0], locals_)
             rt = self._check_expr_expect(fn, call.args[1], locals_, lt)
-            if lt not in (T.INT, T.FLOAT, T.BOOL, T.STRING):
+            if not T.is_printable(lt):
                 raise CompileError(Diagnostic(
                     self.filename, call.line, call.col, len(call.callee),
-                    f"assert_eq compares int, float, bool or string values, found `{lt}`",
+                    f"assert_eq compares integer, float, bool or string values, found `{lt}`",
                 ))
             if rt != lt:
                 raise CompileError(Diagnostic(
@@ -1854,6 +2098,10 @@ class Sema:
             return self._check_dict_builtin(fn, call, locals_)
         if call.callee in ("chan_new", "chan_send", "chan_recv", "chan_close"):
             return self._check_chan_builtin(fn, call, locals_)
+        if call.callee in ("cancel", "cancelled", "is_done", "await_timeout"):
+            return self._check_future_control(fn, call, locals_)
+        if call.callee in _CHECKED_ARITH or call.callee in _SATURATING_ARITH:
+            return self._check_overflow_arith(fn, call, locals_)
         if call.callee in ("await_all", "await_any"):
             if len(call.args) != 1:
                 raise CompileError(Diagnostic(self.filename, call.line, call.col, len(call.callee),
@@ -1897,6 +2145,24 @@ class Sema:
                         f"{call.callee} argument {i} must be {want}, found `{at}`",
                     ))
             return ret
+        # C pointers (spec 81): ptr_null() takes the expected ptr type.
+        if call.callee in ("ptr_null", "ptr_is_null"):
+            want = 0 if call.callee == "ptr_null" else 1
+            if len(call.args) != want:
+                raise CompileError(Diagnostic(
+                    self.filename, call.line, call.col, len(call.callee),
+                    f"{call.callee} takes {want} argument{'s' if want != 1 else ''}, got {len(call.args)}",
+                ))
+            if call.callee == "ptr_null":
+                hint = self._type_hints.get(id(call))
+                return hint if isinstance(hint, T.PtrType) else T.PtrType(T.VOID)
+            at = self._check_expr(fn, call.args[0], locals_)
+            if not isinstance(at, T.PtrType):
+                raise CompileError(Diagnostic(
+                    self.filename, call.line, call.col, len(call.callee),
+                    f"ptr_is_null argument must be a ptr, found `{at}`",
+                ))
+            return T.BOOL
         # Builtin: list_new() -> List[T]. With no expected type (see
         # _check_expr_expect) it is List[int], as before spec 22.
         if call.callee == "list_new":
@@ -2168,9 +2434,11 @@ class Sema:
                 help=did_you_mean(expr.field, ty.variants),
             ))
         idx = ty.variants.index(expr.field)
+        index = A.IntLit(idx, expr.line, expr.col)
+        self.result.expr_types[id(index)] = T.INT
         self.result.const_refs[id(expr)] = A.ConstDef(
             f"{ty.name}.{expr.field}", A.TypeName("int", expr.line, expr.col),
-            A.IntLit(idx, expr.line, expr.col), expr.line, expr.col,
+            index, expr.line, expr.col,
         )
         return ty
 
@@ -2202,10 +2470,11 @@ class Sema:
         """match on an int / string / bool with literal, `_`, and binding
         patterns (spec 38). Returns whether every path returns."""
         tt = self._check_expr(fn, stmt.target, locals_)
-        if tt not in (T.INT, T.STRING, T.BOOL) and not isinstance(tt, (T.TupleType, T.EnumType)):
+        if (not T.is_integer(tt) and tt not in (T.STRING, T.BOOL)
+                and not isinstance(tt, (T.TupleType, T.EnumType))):
             raise CompileError(Diagnostic(
                 self.filename, stmt.line, stmt.col, 5,
-                f"value patterns can only match int, string, bool, an enum, or a tuple, found `{tt}`",
+                f"value patterns can only match an integer, string, bool, an enum, or a tuple, found `{tt}`",
             ))
         seen: set = set()
         catch_all = False
@@ -2232,7 +2501,7 @@ class Sema:
                 all_return = self._check_block(fn, arm.body, arm_locals, ret_ty) and all_return
                 continue
             for p in arm.patterns:
-                pt = self._check_expr(fn, p, locals_)
+                pt = self._check_expr_expect(fn, p, locals_, tt)
                 if pt != tt:
                     raise CompileError(Diagnostic(
                         self.filename, arm.line, arm.col, 4,
@@ -2274,6 +2543,30 @@ class Sema:
             ))
         return missing is None and all_return
 
+    def _check_select(self, fn: A.FuncDef, stmt: A.SelectStmt,
+                      locals_: Dict[str, T.Type], ret_ty: T.Type) -> bool:
+        """select over channel receives (spec 78). Exactly one arm runs, so
+        it returns when every arm does."""
+        all_return = True
+        for arm in stmt.arms:
+            arm_locals = dict(locals_)
+            if arm.chan is not None:
+                ct = self._check_expr(fn, arm.chan, locals_)
+                if not isinstance(ct, T.ChannelType):
+                    raise CompileError(Diagnostic(
+                        self.filename, arm.line, arm.col, 4,
+                        f"chan_recv in a select needs a Channel, found `{ct}`",
+                    ))
+                if arm.bind is not None:
+                    if arm.bind in locals_:
+                        raise CompileError(Diagnostic(
+                            self.filename, arm.line, arm.col, 4,
+                            f"variable `{arm.bind}` already declared",
+                        ))
+                    arm_locals[arm.bind] = T.option_of(ct.elem)
+            all_return = self._check_block(fn, arm.body, arm_locals, ret_ty) and all_return
+        return all_return
+
     def _check_tuple_pattern(self, fn: A.FuncDef, pat: A.TuplePattern, ty: T.Type,
                              binds: Dict[str, T.Type], locals_: Dict[str, T.Type]) -> bool:
         """Check `pat` against a value of type `ty` and collect its bindings
@@ -2298,7 +2591,7 @@ class Sema:
                                                   f"variable `{p.name}` already declared"))
                 binds[p.name] = et
             else:
-                pt = self._check_expr(fn, p, locals_)
+                pt = self._check_expr_expect(fn, p, locals_, et)
                 if pt != et:
                     raise CompileError(Diagnostic(self.filename, p.line, p.col, 1,
                                                   f"pattern of type `{pt}` cannot match a `{et}`"))

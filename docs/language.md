@@ -67,11 +67,11 @@ are no mutable global variables.
 
 | Command | Description |
 |---|---|
-| `rwc build FILE [-o OUT] [-O N] [--unchecked] [-W no-RULE] [--warn-as-error]` | Build an executable. Without `-o`, the output is `FILE` with its extension removed |
-| `rwc run FILE [-O N] [--unchecked] [-W no-RULE] [--warn-as-error]` | Build in a temporary directory, run it, and return its exit status. No arguments can be passed to the program |
+| `rwc build FILE [-o OUT] [-O N] [--unchecked] [-W no-RULE] [--warn-as-error] [-l LIB] [-L DIR]` | Build an executable. Without `-o`, the output is `FILE` with its extension removed. `-l` / `-L` link C libraries ([4.16](#416-calling-c-extern-c)) |
+| `rwc run FILE [-O N] [--unchecked] [-W no-RULE] [--warn-as-error] [-l LIB] [-L DIR]` | Build in a temporary directory, run it, and return its exit status. No arguments can be passed to the program |
 | `rwc check [-q] [-W no-RULE] [--warn-as-error] FILE...` | Type-check only; no IR generation or linking. Prints `FILE: ok` for each file that passes (`-q` suppresses it). Exit status 1 if any file fails |
-| `rwc test [PATH...] [-k SUBSTR] [--timeout SEC] [-v]` | Run the `test_*` functions in `test_*.rw` / `*_test.rw` files ([9.4](#94-tests-rwc-test-and-assert_eq)) |
-| `rwc watch [--interval SEC] [-O N] [--unchecked] [-W no-RULE] [--warn-as-error] FILE [-- ARGS...]` | Build and run `FILE`, then stop, rebuild, and rerun it whenever a `.rw` file in its directory changes. Build errors are printed and it waits for the next change. Ctrl-C exits ([spec 72](specs/72-rwc-watch.md)) |
+| `rwc test [PATH...] [-k SUBSTR] [--timeout SEC] [-v] [-l LIB] [-L DIR]` | Run the `test_*` functions in `test_*.rw` / `*_test.rw` files ([9.4](#94-tests-rwc-test-and-assert_eq)) |
+| `rwc watch [--interval SEC] [-O N] [--unchecked] [-l LIB] [-L DIR] [-W no-RULE] [--warn-as-error] FILE [-- ARGS...]` | Build and run `FILE`, then stop, rebuild, and rerun it whenever a `.rw` file in its directory changes. Build errors are printed and it waits for the next change. Ctrl-C exits ([spec 72](specs/72-rwc-watch.md)) |
 | `rwc emit-ir FILE [--unchecked]` | Write the generated LLVM IR to stdout |
 | `rwc emit-ast FILE` | Print the AST of the entry module |
 | `rwc --version` | Print the version |
@@ -162,7 +162,7 @@ void int float bool string Bytes List Option Result Future
 Some None Ok Err
 ```
 
-`extern` is only reserved; it has no meaning in the grammar.
+`extern` introduces a C function declaration ([4.16](#416-calling-c-extern-c)).
 
 ### 2.5 Names that are special in context
 
@@ -173,6 +173,7 @@ These names are not keywords, but have a special meaning in certain positions.
 | `Dict`, `Callable`, `Channel`, `tuple` / `Tuple` | in type position, followed by `[` |
 | `Mutex` | as a type name |
 | `range` | only in a `for x in range(...)` header |
+| `select` | as a statement, on a line that is exactly `select:` ([6.3](#63-channels)) |
 | `self` | the first parameter of a method |
 | `_` | discards a value in tuple unpacking; a wildcard in a value `match` |
 | `str` and the other builtin names | as function calls ([chapter 8](#8-builtin-function-reference)) |
@@ -240,7 +241,7 @@ Details: [spec 34](specs/34-fstrings.md)
 +  -  *  /  %  &  |  ^  ~  <<  >>
 == !=  <  <=  >  >=
 =  +=  -=  *=  /=  %=  &=  |=  ^=
-(  )  [  ]  {  }  ,  :  .  ->
+(  )  [  ]  {  }  ,  :  .  ->  ?
 ```
 
 There is no `**`, `//`, `<<=`, `>>=`, `++`, `--`, or `!`.
@@ -254,6 +255,7 @@ There is no `**`, `//`, `<<=`, `>>=`, `++`, `--`, or `!`.
 | Type | Example | Semantics |
 |---|---|---|
 | `int` | `42` | 64-bit signed integer; value |
+| `i8` … `i32`, `u8` … `u64` | `x: u8 = 255` | sized integers ([3.2](#32-int-float-bool)); value |
 | `float` | `3.14` | double-precision float; value |
 | `bool` | `true` | value |
 | `string` | `"hi"` | immutable byte string; value |
@@ -269,6 +271,7 @@ There is no `**`, `//`, `<<=`, `>>=`, `++`, `--`, or `!`.
 | `Mutex` | `mutex_new()` | lock; reference |
 | `RWLock` | `rwlock_new()` | reader-writer lock; reference |
 | `CondVar` | `cond_new()` | condition variable; reference |
+| `ptr[T]` | `cstr("hi")` | opaque C pointer ([4.16](#416-calling-c-extern-c)); value |
 | record | `Point(1, 2)` | a type declared with `class`; reference |
 | enum | `Color.Red` | a type declared with `enum`; value |
 | `void` | — | no value. Only as a return type, a `Callable` return type, and in `Future[void]` |
@@ -276,12 +279,14 @@ There is no `**`, `//`, `<<=`, `>>=`, `++`, `--`, or `!`.
 `void` cannot be the type of a variable, parameter, field, list element, or
 the payload of `Option` and the like.
 
-There are no implicit conversions. Arithmetic cannot mix `int` and `float`
-either; convert explicitly, as in `float(n)`.
+There are no implicit conversions. Arithmetic cannot mix `int` and `float`,
+or two different integer types, either; convert explicitly, as in `float(n)`
+or `int(b)`.
 
 ### 3.2 int, float, bool
 
-- `int` `+`, `-`, and `*` wrap around in two's complement on overflow.
+- `int` `+`, `-`, and `*` wrap around in two's complement on overflow. To
+  detect or clamp an overflow, see [5.11](#511-overflow-aware-arithmetic).
 - `int` `/` truncates toward zero, and `%` takes the sign of the dividend
   (`-7 / 2 == -3`, `-7 % 2 == -1`; unlike Python). Division by zero is a
   run-time error ([9.2](#92-run-time-checks)).
@@ -289,6 +294,33 @@ either; convert explicitly, as in `float(n)`.
   `1.0 / 0.0` is `inf`.
 - `bool` is only `true` / `false` and does not convert to or from integers
   implicitly (`int(true)` is 1).
+
+**Sized integers.** `i8`, `i16`, `i32`, `u8`, `u16`, `u32`, and `u64` are
+integers of a fixed width; `i64` and `isize` are other names for `int`, and
+`usize` for `u64`. They work wherever `int` does as a value (fields, lists,
+options, channels, `spawn`, value `match`, ...), but indices, `len`, `range`,
+and builtins that take an `int` stay `int`.
+
+- An integer literal takes the integer type the context expects
+  ([3.14](#314-typing-from-the-expected-type)), including the other operand
+  of an operator: in `x + 1` with `x: u8`, `1` is a `u8`. A literal that does
+  not fit is a compile-time error.
+- Arithmetic wraps at the type's width. Unsigned types divide, shift (`>>`
+  is logical), and compare as unsigned. Unary `-` is an error on an unsigned
+  type.
+- Convert with the type's name: `u8(x)`, `int(x)`, `u64(x)`. Between integer
+  types this truncates or extends and keeps the bits (`u8(-1) == 255`,
+  `i8(200) == -56`).
+
+```rw
+def checksum(data: List[u8]) -> u8:
+    s: u8 = 0
+    for x in data:
+        s += x          # wraps modulo 256
+    return s
+```
+
+Details: [spec 80](specs/80-sized-integers.md)
 
 ### 3.3 string and Bytes
 
@@ -399,8 +431,8 @@ Details: [spec 37](specs/37-tuples.md)
 
 `Option[T]` is `Some(x)` or `None`; `Result[T, E]` is `Ok(x)` or `Err(e)`. `T`
 and `E` are any non-void types and may nest. The payload is taken out with
-`match` ([4.10](#410-match)). There is no `==`, no `print`, and no method such
-as `unwrap`.
+`match` ([4.10](#410-match)) or forwarded with `?` (below). There is no `==`,
+no `print`, and no method such as `unwrap`.
 
 `None`, `Some(...)`, `Ok(...)`, and `Err(...)` take the expected type when
 there is one. Without one, `Some(x)` is `Option[type of x]`, `None` is
@@ -425,8 +457,23 @@ def main() -> int:
     return 0
 ```
 
+**Propagating with `?`.** `x?` takes the payload of `Some` / `Ok`. When `x`
+is `None` or `Err(e)`, the enclosing function (the innermost `def` or
+`lambda`) returns `None` / `Err(e)` instead, running pending `defer`s and
+`with` cleanups as `return` does. On an `Option`, the function must return
+an `Option`; on a `Result[T, E]`, it must return a `Result[_, E]` with the
+same `E`. `?` binds like a call or a field access (`f(x)?.name`); write
+`(await fut)?` to unwrap an awaited value. It cannot appear in a `defer`.
+
+```rw
+def add(a: string, b: string) -> Result[int, string]:
+    x = parse(a)?        # returns Err(...) if a is not a number
+    y = parse(b)?
+    return Ok(x + y)
+```
+
 Details: [spec 10](specs/10-option-type.md), [spec 11](specs/11-result-type.md),
-[spec 30](specs/30-generic-option-result.md)
+[spec 30](specs/30-generic-option-result.md), [spec 79](specs/79-error-handling.md)
 
 ### 3.8 Callable (function values)
 
@@ -514,7 +561,7 @@ references are not allowed; a later alias may refer to an earlier one.
 
 | Types that behave as values | Types that behave as references |
 |---|---|
-| `int`, `float`, `bool`, `string`, `Bytes`, `List[T]`, `tuple[...]`, `Option[T]`, `Result[T, E]`, enums | records, `Dict[K, V]`, `Channel[T]`, `Mutex` |
+| integers, `float`, `bool`, `string`, `Bytes`, `List[T]`, `tuple[...]`, `Option[T]`, `Result[T, E]`, enums | records, `Dict[K, V]`, `Channel[T]`, `Mutex` |
 
 Value types are immutable, so assignment and argument passing behave as
 copies, and nothing the receiver does affects the original variable. Records
@@ -533,10 +580,10 @@ Details: [spec 67](specs/67-garbage-collection.md)
 | Operation | Types |
 |---|---|
 | `==`, `!=` | `int`, `float`, `bool`, `string`, `Bytes`, enums (both sides the same type) |
-| `<`, `<=`, `>`, `>=` | `int`, `float`, `string` (both sides the same type; strings compare byte-wise lexicographically) |
-| `print(x)` | `int`, `float`, `bool`, `string` |
-| `str(x)` | `int`, `float`, `bool`, `string` |
-| `assert_eq(a, b)` | `int`, `float`, `bool`, `string` |
+| `<`, `<=`, `>`, `>=` | integers, `float`, `string` (both sides the same type; strings compare byte-wise lexicographically) |
+| `print(x)` | integers, `float`, `bool`, `string` |
+| `str(x)` | integers, `float`, `bool`, `string` |
+| `assert_eq(a, b)` | integers, `float`, `bool`, `string` |
 
 Lists, dicts, tuples, Option, Result, records, and function values can be
 neither compared nor printed. Write a function when you need to.
@@ -560,11 +607,14 @@ type the context expects.
 | `chan_new(n)` | error |
 | `None`, `Some(x)`, `Ok(x)`, `Err(e)` | the defaults in [3.7](#37-optiont-and-resultt-e) |
 | `lambda ...` | error |
+| an integer literal | `int` |
 
 The contexts that supply an expected type are: an annotated declaration, an
 assignment to an existing variable, `return`, arguments of functions, methods,
 and constructors, elements of list, tuple, and dict literals, the first
 argument of `list_push`, and both branches of a conditional expression.
+For an integer literal, the other operand of an arithmetic, bitwise, or
+comparison operator and the target of a value `match` are also contexts.
 
 ### 3.15 Enums
 
@@ -989,6 +1039,39 @@ def main() -> int:
 
 Details: [spec 71](specs/71-closures.md)
 
+### 4.16 Calling C (extern "c")
+
+```rw
+extern "c" def strlen(s: ptr[u8]) -> usize
+extern "c" def getenv(name: ptr[u8]) -> ptr[u8]
+extern "c" def c_write(fd: i32, buf: ptr[u8], n: usize) -> isize as "write"
+
+def main() -> int:
+    print(strlen(cstr("hello")))                     # 5
+    home = getenv(cstr("HOME"))
+    if not ptr_is_null(home):
+        print(str_from_cstr(home))
+    msg = bytes_from_str("to stderr\n")
+    c_write(2, bytes_ptr(msg), usize(len(msg)))
+    return 0
+```
+
+- `extern "c" def name(params) -> R` at module level declares a C function;
+  there is no body. `as "symbol"` gives the C symbol when the rw name differs
+  (needed when the C name is an rw builtin such as `write`).
+- Parameters and the result may be integers ([3.2](#32-int-float-bool)),
+  `float` (`double`), `bool`, and `ptr[T]`. Strings and bytes go through
+  `cstr(s)` (a NUL-terminated copy) and `bytes_ptr(b)`.
+- `ptr[T]` is opaque. Use `ptr_null()`, `ptr_is_null(p)`, `==`,
+  `str_from_cstr(p)` (copy a C string; `""` for NULL), and
+  `bytes_from_ptr(p, n)` (copy n bytes). There is no dereference.
+- libc is always linked. Name other libraries with `-l` / `-L`:
+  `rwc run app.rw -l z`.
+- A C call blocks its worker thread and runs on the fiber's 64 KiB stack.
+  Variadic functions (`printf`) cannot be declared.
+
+Details: [spec 81](specs/81-extern-c.md)
+
 ---
 
 ## 5. Expressions and operators
@@ -1012,7 +1095,7 @@ Lower rows bind tighter.
 | 11 | `+` `-` | left |
 | 12 | `*` `/` `%` | left |
 | 13 | unary `-` `~`, `await`, `spawn` | prefix |
-| 14 | call `f(...)`, index `x[i]`, slice `x[a:b]`, field `x.f` | left |
+| 14 | call `f(...)`, index `x[i]`, slice `x[a:b]`, field `x.f`, `x?` | left |
 
 Bitwise operators bind tighter than comparisons (as in Python, unlike C):
 `x & 1 == 1` is `(x & 1) == 1`. Chained comparisons such as `a < b < c` are a
@@ -1022,9 +1105,9 @@ syntax error; write `a < b and b < c`.
 
 | Operator | Operands | Result |
 |---|---|---|
-| `+` `-` `*` `/` `%` | two `int`s or two `float`s | the operand type |
+| `+` `-` `*` `/` `%` | two integers of the same type, or two `float`s | the operand type |
 | `+` | two `string`s | the concatenated `string` |
-| unary `-` | `int` or `float` | the same type |
+| unary `-` | a signed integer or `float` | the same type |
 
 For the details of integer arithmetic, see [3.2](#32-int-float-bool).
 
@@ -1037,9 +1120,10 @@ The result is a `bool`. The allowed types are in the table in
 
 ### 5.4 Bitwise operators
 
-`&`, `|`, `^`, `<<`, `>>`, and unary `~` work on `int` only. `>>` is an
-arithmetic shift (it keeps the sign). The result of a shift by a count outside
-0–63 is unspecified.
+`&`, `|`, `^`, `<<`, `>>`, and unary `~` work on integers; both sides have
+the same type. `>>` is an arithmetic shift (it keeps the sign) on signed types
+and a logical shift on unsigned ones. The result of a shift by a count outside
+0 to bits−1 (0–63 for `int`) is unspecified.
 
 ### 5.5 Logical operators
 
@@ -1091,14 +1175,37 @@ See [2.6](#26-literals).
 
 | Call | Accepts | Result |
 |---|---|---|
-| `int(x)` | `int`, `float`, `bool` | a `float` truncates toward zero; a `bool` gives 0 / 1. The result for NaN or an out-of-range `float` is unspecified |
-| `float(x)` | `int`, `float` | `float` |
-| `str(x)` | `int`, `float`, `bool`, `string` | decimal, the shortest round-trip text ([3.13](#313-equality-ordering-print)), `"true"` / `"false"`, the string itself |
+| `int(x)`, `u8(x)`, … `u64(x)` | integers, `float`, `bool` | another integer is truncated or extended, keeping the bits; a `float` truncates toward zero; a `bool` gives 0 / 1. The result for NaN or an out-of-range `float` is unspecified |
+| `float(x)` | integers, `float` | `float` |
+| `str(x)` | integers, `float`, `bool`, `string` | decimal, the shortest round-trip text ([3.13](#313-equality-ordering-print)), `"true"` / `"false"`, the string itself |
 
 Converting from a string can fail, so use the functions that return an
 `Option`: `str_to_int(s)` and `str_to_float(s)`.
 
-Details: [spec 26](specs/26-conversions.md)
+Details: [spec 26](specs/26-conversions.md), [spec 80](specs/80-sized-integers.md)
+
+### 5.11 Overflow-aware arithmetic
+
+`+`, `-`, and `*` always wrap, in every build. Two families of builtins treat
+overflow differently. Both arguments have the same integer type `T`, and
+literals are typed as for an operator.
+
+| Call | Result |
+|---|---|
+| `checked_add(a, b)`, `checked_sub(a, b)`, `checked_mul(a, b)` | `Option[T]`: `Some` of the exact result, or `None` if it does not fit in `T` |
+| `saturating_add(a, b)`, `saturating_sub(a, b)`, `saturating_mul(a, b)` | `T`: the exact result, or the minimum or maximum of `T`, whichever is nearer |
+
+```rw
+def total(prices: List[int]) -> Option[int]:
+    sum = 0
+    for p in prices:
+        sum = checked_add(sum, p)?
+    return Some(sum)
+
+level: u8 = saturating_add(250, 10)     # 255
+```
+
+Details: [spec 83](specs/83-overflow-arithmetic.md)
 
 ---
 
@@ -1200,9 +1307,40 @@ def main() -> int:
 - `for v in ch:` receives until the channel is closed and empty. `len(ch)` is
   the number of buffered values.
 - A blocked fiber parks, and its worker runs others. The main thread can send
-  and receive too. There is no `select` and no send / receive with a timeout.
+  and receive too. There is no send / receive with a timeout.
 
-Details: [spec 44](specs/44-channels.md)
+`select` waits on several channels at once and runs the arm of the first one
+that can deliver:
+
+```rw
+def worker(jobs: Channel[int], quit: Channel[int]) -> int:
+    done = 0
+    while true:
+        select:
+            case chan_recv(jobs) as job:
+                match job:
+                    case Some(n):
+                        done += n
+                    case None:
+                        return done
+            case chan_recv(quit):
+                return done
+    return done
+```
+
+- Each arm is `case chan_recv(ch) as name:`, where `name` is an
+  `Option[T]` exactly as `chan_recv(ch)` would return (`None` once the
+  channel is closed and drained). `as name` may be left out.
+- An optional last `case _:` runs when no channel is ready; with it the
+  select never waits.
+- When several channels are ready, one is chosen at random. The channels may
+  have different element types.
+- A closed channel is always ready, so a loop that keeps selecting on it
+  sees `None` again each time.
+- `select` is not a keyword; only a line that is exactly `select:` starts the
+  statement. There are no send cases.
+
+Details: [spec 44](specs/44-channels.md), [spec 78](specs/78-select.md)
 
 ### 6.4 Mutex, RWLock, and CondVar
 
@@ -1286,6 +1424,39 @@ pool (`RW_AIO_THREADS`). The value of `last_error()` is kept per fiber.
 Details: [spec 12](specs/12-netpoller-tcp.md), [spec 16](specs/16-async-file-io.md),
 [spec 25](specs/25-blocking-fd-offload.md), [spec 51](specs/51-io-errors.md),
 [spec 53](specs/53-io-timeouts.md)
+
+### 6.8 Cancellation and timeouts
+
+```rw
+def worker() -> int:
+    n = 0
+    while not cancelled():
+        sleep(10)
+        n += 1
+    return n                    # what the worker returns when asked to stop
+
+def main() -> int:
+    f = spawn worker()
+    match await_timeout(f, 100):
+        case Some(n):
+            print(n)
+        case None:
+            cancel(f)           # ask it to stop ...
+            print(await f)      # ... and collect its result
+    return 0
+```
+
+- `cancel(f)` asks the fiber to stop and returns at once. Cancellation is
+  cooperative: the fiber checks `cancelled()` and returns normally, so its
+  `defer`s run and `await f` gives whatever it returned. A fiber blocked in
+  `sleep` or I/O notices only when it next checks.
+- `await_timeout(f, ms) -> Option[T]` is `Some(await f)` if `f` finishes
+  within `ms` milliseconds, else `None`, leaving `f` to be awaited, waited
+  for again, or cancelled. Not for `Future[void]`.
+- `is_done(f) -> bool` tells whether `f` has finished, without waiting.
+- `cancelled()` is `false` on the main thread.
+
+Details: [spec 82](specs/82-cancel-timeout.md)
 
 ---
 
@@ -1455,6 +1626,13 @@ Details: [spec 18](specs/18-string-search.md), [spec 28](specs/28-string-builtin
 
 Convert an `int` argument with `float(n)`.
 
+For any integer type `T` ([5.11](#511-overflow-aware-arithmetic)):
+
+| Function | Description |
+|---|---|
+| `checked_add` / `checked_sub` / `checked_mul` `(a: T, b: T) -> Option[T]` | the exact result, or `None` if it does not fit |
+| `saturating_add` / `saturating_sub` / `saturating_mul` `(a: T, b: T) -> T` | the exact result clamped to the range of `T` |
+
 ### 8.8 Time
 
 | Function | Description |
@@ -1617,7 +1795,10 @@ Details: [spec 67](specs/67-garbage-collection.md)
 
 rw has no exceptions. Operations that can fail return their outcome as an
 `Option` / `Result` or a sentinel such as -1, and unrecoverable mistakes end
-the process (a panic). A panic cannot be caught.
+the process (a panic). A panic cannot be caught. `x?` forwards a `None` /
+`Err` to the caller ([3.7](#37-optiont-and-resultt-e)). The reasoning, and
+which mechanism an API should use, are in
+[spec 79](specs/79-error-handling.md).
 
 ### 9.1 Compile-time errors
 
@@ -1632,7 +1813,7 @@ first error.
 | `assert` fails | `rw: assertion failed: <message>` | exit status 1 |
 | `assert_eq` fails | `rw: assert_eq failed in <function> (line N)` and both values | exit status 1 |
 | integer division by zero (`/`, `%`) | `rw: assertion failed: division by zero in <function> (line N)` | exit status 1 |
-| `INT64_MIN / -1` | `rw: assertion failed: integer overflow in division in <function> (line N)` | exit status 1 |
+| `INT64_MIN / -1` (the minimum of any signed type divided by -1) | `rw: assertion failed: integer overflow in division in <function> (line N)` | exit status 1 |
 | list index out of range (`xs[i]`, `list_at`) | `rw: list_at: index out of bounds` | abort (SIGABRT) |
 | string index out of range | `rw: string index out of range` | abort |
 | missing dict key (`d[k]`) | `rw: dict key not found: <key>` | abort |
@@ -1646,7 +1827,8 @@ first error.
 
 - `--unchecked` omits the integer division checks. Division by zero is then
   undefined behaviour. `INT64_MIN % -1` is 0 with or without the checks.
-- Overflow in `+`, `-`, and `*` is not checked; it wraps.
+- Overflow in `+`, `-`, and `*` is not checked; it wraps
+  ([5.11](#511-overflow-aware-arithmetic) has the checked alternatives).
 - Float division follows IEEE 754 (`inf`, `nan`).
 - `rwc run` returns the child's exit status. An abort ends the child with a
   signal.
@@ -1720,12 +1902,13 @@ inference, no `for`, and so on).
 | Fibers and scheduler | [05](specs/05-fibers.md), [06](specs/06-scheduler-mn.md), [19](specs/19-fiber-lifecycle.md), [23](specs/23-preemption.md), [24](specs/24-park-after-save.md) |
 | Strings and Bytes | [07](specs/07-string-builtins.md), [08](specs/08-bytes-type.md), [18](specs/18-string-search.md), [28](specs/28-string-builtins.md), [55](specs/55-string-extras.md) |
 | Collections | [09](specs/09-list-type.md), [22](specs/22-generic-list.md), [29](specs/29-list-syntax.md), [31](specs/31-dict.md), [36](specs/36-dict-literals.md), [37](specs/37-tuples.md) |
-| Option / Result / match | [10](specs/10-option-type.md), [11](specs/11-result-type.md), [30](specs/30-generic-option-result.md), [38](specs/38-value-match.md), [74](specs/74-tuple-patterns.md), [75](specs/75-match-exhaustiveness.md), [77](specs/77-enums.md) |
+| Option / Result / match | [10](specs/10-option-type.md), [11](specs/11-result-type.md), [30](specs/30-generic-option-result.md), [38](specs/38-value-match.md), [74](specs/74-tuple-patterns.md), [75](specs/75-match-exhaustiveness.md), [77](specs/77-enums.md), [79](specs/79-error-handling.md) |
 | Syntax | [13](specs/13-for-range-loop.md), [14](specs/14-ternary-expr.md), [27](specs/27-compound-assignment.md), [32](specs/32-local-inference.md), [34](specs/34-fstrings.md), [35](specs/35-constants.md), [41](specs/41-default-keyword-args.md), [47](specs/47-with-defer.md) |
 | Records, function values, closures | [20](specs/20-records.md), [21](specs/21-function-values.md), [33](specs/33-methods.md), [71](specs/71-closures.md) |
-| Conversions and arithmetic | [26](specs/26-conversions.md), [42](specs/42-checked-division.md) |
+| Conversions and arithmetic | [26](specs/26-conversions.md), [42](specs/42-checked-division.md), [80](specs/80-sized-integers.md), [83](specs/83-overflow-arithmetic.md) |
+| C interop | [81](specs/81-extern-c.md) |
 | Modules | [17](specs/17-namespaced-imports.md), [54](specs/54-stdlib-bufio.md) |
-| Concurrency | [39](specs/39-sleep-and-clocks.md), [44](specs/44-channels.md), [45](specs/45-await-all-any.md), [46](specs/46-mutex.md), [76](specs/76-rwlock-condvar.md) |
+| Concurrency | [39](specs/39-sleep-and-clocks.md), [44](specs/44-channels.md), [45](specs/45-await-all-any.md), [46](specs/46-mutex.md), [76](specs/76-rwlock-condvar.md), [78](specs/78-select.md), [82](specs/82-cancel-timeout.md) |
 | I/O and networking | [12](specs/12-netpoller-tcp.md), [15](specs/15-file-io.md), [16](specs/16-async-file-io.md), [25](specs/25-blocking-fd-offload.md), [50](specs/50-dial-listen-open.md), [51](specs/51-io-errors.md), [52](specs/52-write-all.md), [53](specs/53-io-timeouts.md), [56](specs/56-socket-options.md), [69](specs/69-udp.md) |
 | OS, processes, file system | [40](specs/40-os-api.md), [43](specs/43-random.md), [57](specs/57-signals-graceful-shutdown.md), [59](specs/59-fs-path.md), [61](specs/61-process.md) |
 | Standard library and web | [58](specs/58-json.md), [60](specs/60-log.md), [62](specs/62-url-web-requests.md), [63](specs/63-web-static-middleware.md), [64](specs/64-web-keepalive.md), [65](specs/65-web-chunked-requests.md), [66](specs/66-template.md) |

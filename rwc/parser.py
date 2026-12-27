@@ -142,6 +142,8 @@ class Parser:
                 mod.imports.append(self.parse_import())
             elif self.cur.kind == TokenKind.KW_DEF:
                 mod.functions.append(self.parse_func_def())
+            elif self.cur.kind == TokenKind.KW_EXTERN:
+                mod.functions.append(self.parse_extern_def())
             elif self.cur.kind == TokenKind.KW_TYPE:
                 mod.type_aliases.append(self.parse_type_alias())
             elif self.cur.kind == TokenKind.KW_CLASS:
@@ -154,7 +156,7 @@ class Parser:
                 mod.constants.append(self.parse_const_def())
             else:
                 raise ParserError(
-                    "expected 'import', 'def', 'type', 'class', 'enum', or a constant at module level",
+                    "expected 'import', 'def', 'extern', 'type', 'class', 'enum', or a constant at module level",
                     self.cur.line,
                     self.cur.col,
                     max(1, len(self.cur.value)),
@@ -319,6 +321,42 @@ class Parser:
         body = self.parse_block()
         return A.FuncDef(name_tok.value, params, ret_ty, body, kw.line, kw.col)
 
+    def parse_extern_def(self) -> A.FuncDef:
+        """`extern "c" def name(p: T, ...) -> R [as "symbol"]` (spec 81): a C
+        function declaration, with no body."""
+        kw = self.eat(TokenKind.KW_EXTERN, "'extern'")
+        abi = self.eat(TokenKind.STRING, "'\"c\"' after extern")
+        if abi.value != "c":
+            raise ParserError(f'unsupported ABI "{abi.value}"; only extern "c" is supported',
+                              abi.line, abi.col, len(abi.value) + 2)
+        if self.cur.kind != TokenKind.KW_DEF:
+            raise ParserError('expected \'def\' after extern "c"', self.cur.line, self.cur.col,
+                              max(1, len(self.cur.value)))
+        name_tok = self.peek(1)
+        self.i += 1  # `def`
+        self.eat(TokenKind.IDENT, "function name")
+        self.eat(TokenKind.LPAREN, "'('")
+        params: List[A.Param] = []
+        if self.cur.kind != TokenKind.RPAREN:
+            params.append(self.parse_param())
+            while self.match(TokenKind.COMMA):
+                params.append(self.parse_param())
+        self.eat(TokenKind.RPAREN, "')'")
+        for prm in params:
+            if prm.default is not None:
+                raise ParserError("an extern function cannot have default values",
+                                  prm.line, prm.col, len(prm.name))
+        self.eat(TokenKind.ARROW, "'->' after parameter list")
+        ret_ty = self.parse_type()
+        symbol = name_tok.value
+        if self.match(TokenKind.KW_AS):
+            symbol = self.eat(TokenKind.STRING, "C symbol name (a string) after 'as'").value
+        if self.cur.kind == TokenKind.COLON:
+            raise ParserError("an extern function has no body; remove the ':'",
+                              self.cur.line, self.cur.col, 1)
+        self.eat(TokenKind.NEWLINE)
+        return A.FuncDef(name_tok.value, params, ret_ty, [], kw.line, kw.col, extern_symbol=symbol)
+
     @staticmethod
     def _check_default_order(params: List[A.Param]) -> None:
         seen_default = False
@@ -412,6 +450,12 @@ class Parser:
             if len(elems) < 2:
                 raise ParserError("a tuple type needs at least two elements", t.line, t.col, len(t.value))
             return A.TypeTuple(elems, t.line, t.col)
+        # `ptr[T]` (spec 81): an opaque C pointer; special only in type position.
+        if t.kind == TokenKind.IDENT and t.value == "ptr" and self.peek(1).kind == TokenKind.LBRACK:
+            self.i += 2
+            elem = self.parse_type()
+            self.eat(TokenKind.RBRACK, "']' to close ptr[...]")
+            return A.TypePtr(elem, t.line, t.col)
         # `Dict[K, V]` (spec 31); like Callable, special only in type position.
         if t.kind == TokenKind.IDENT and t.value == "Dict" and self.peek(1).kind == TokenKind.LBRACK:
             self.i += 2  # `Dict` `[`
@@ -491,6 +535,9 @@ class Parser:
             return self.parse_for()
         if t.kind == TokenKind.KW_MATCH:
             return self.parse_match()
+        if (t.kind == TokenKind.IDENT and t.value == "select"
+                and self.peek(1).kind == TokenKind.COLON and self.peek(2).kind == TokenKind.NEWLINE):
+            return self.parse_select()
         if t.kind == TokenKind.KW_ASSERT:
             return self.parse_assert()
         if t.kind == TokenKind.KW_DEFER:
@@ -797,6 +844,45 @@ class Parser:
             ok_var, ok_block, err_var, err_block,
             kw.line, kw.col,
         )
+
+    def parse_select(self) -> A.SelectStmt:
+        """`select:` with `case chan_recv(e) [as name]:` arms and an optional
+        final `case _:` (spec 78)."""
+        kw = self.eat(TokenKind.IDENT)
+        self.eat(TokenKind.COLON)
+        self.eat(TokenKind.NEWLINE)
+        self.eat(TokenKind.INDENT, "indented select body")
+        arms: List[A.SelectArm] = []
+        while self.cur.kind != TokenKind.DEDENT:
+            if self.cur.kind == TokenKind.NEWLINE:
+                self.i += 1
+                continue
+            case_tok = self.eat(TokenKind.KW_CASE, "`case` arm in select body")
+            if arms and arms[-1].chan is None:
+                raise ParserError("`case _:` must be the last arm of a select",
+                                  case_tok.line, case_tok.col, 4)
+            t = self.cur
+            chan: Optional[A.Expr] = None
+            bind: Optional[str] = None
+            if t.kind == TokenKind.IDENT and t.value == "_":
+                self.i += 1
+            elif t.kind == TokenKind.IDENT and t.value == "chan_recv" and self.peek(1).kind == TokenKind.LPAREN:
+                self.i += 2
+                chan = self.parse_expr()
+                self.eat(TokenKind.RPAREN, "')' after the channel")
+                if self.match(TokenKind.KW_AS):
+                    bind = self.eat(TokenKind.IDENT, "name after 'as'").value
+            else:
+                raise ParserError("a select case must be `chan_recv(ch) as name` or `_`",
+                                  t.line, t.col, max(1, len(t.value)))
+            self.eat(TokenKind.COLON, "':' after select case")
+            self.eat(TokenKind.NEWLINE)
+            body = self.parse_block()
+            arms.append(A.SelectArm(chan, bind, body, case_tok.line, case_tok.col))
+        self.eat(TokenKind.DEDENT)
+        if not any(a.chan is not None for a in arms):
+            raise ParserError("a select needs at least one `chan_recv` case", kw.line, kw.col, 6)
+        return A.SelectStmt(arms, kw.line, kw.col)
 
     # Compound assignment operator token -> the binary operator (spec 27).
     _COMPOUND_OPS = {
@@ -1164,7 +1250,14 @@ class Parser:
             self.i += 1  # consume '('
             args = self._parse_arglist()
             atom = A.Call(atom.name, args, atom.line, atom.col)
-        while self.cur.kind in (TokenKind.DOT, TokenKind.LPAREN, TokenKind.LBRACK):
+        while self.cur.kind in (TokenKind.DOT, TokenKind.LPAREN, TokenKind.LBRACK,
+                                TokenKind.QUESTION):
+            if self.cur.kind == TokenKind.QUESTION:
+                # `expr?` propagates None / Err to the caller (spec 79).
+                q = self.cur
+                self.i += 1
+                atom = A.TryExpr(atom, q.line, q.col)
+                continue
             if self.cur.kind == TokenKind.LBRACK:
                 atom = self._parse_subscript(atom)
                 continue
