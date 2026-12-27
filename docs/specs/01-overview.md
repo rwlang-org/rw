@@ -59,4 +59,4 @@ spawn_string) should be **green on both macOS arm64 and Linux x86_64**.
 - String concatenation / slicing
 - Direct Python calls (to be supported later via `extern "c"` + process isolation)
 - Exceptions / Result type (Result was added later; rw has no exceptions — see 79-error-handling.md)
-- Multi-error recovery (the MVP stops at the first error)
+- Multi-error recovery (the MVP stopped at the first error; added by spec 84)

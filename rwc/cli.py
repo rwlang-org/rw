@@ -23,15 +23,20 @@ def _read_source(path: Path) -> str:
 
 
 def _report(err: CompileError, source: str, src_path: Path) -> None:
-    diag = err.diagnostic
-    # A diagnostic from an imported module names that module's file; render
-    # the snippet from it rather than from the entry source.
-    if diag.file != str(src_path):
-        try:
-            source = Path(diag.file).read_text(encoding="utf-8")
-        except OSError:
-            pass
-    print(diag.render(source), file=sys.stderr)
+    for diag in err.diagnostics:
+        # A diagnostic from an imported module names that module's file; render
+        # the snippet from it rather than from the entry source.
+        text = source
+        if diag.file != str(src_path):
+            try:
+                text = Path(diag.file).read_text(encoding="utf-8")
+            except OSError:
+                pass
+        print(diag.render(text), file=sys.stderr)
+    if err.truncated:
+        print(f"too many errors; stopped after {len(err.diagnostics)}", file=sys.stderr)
+    elif len(err.diagnostics) > 1:
+        print(f"{len(err.diagnostics)} errors", file=sys.stderr)
 
 
 def _render_warning(diag: Diagnostic) -> None:

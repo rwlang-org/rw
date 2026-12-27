@@ -88,8 +88,9 @@ def main() -> int:
   `run`、`check`、`watch` が受け付けます。
 
 警告（`warning[RULE]: ...`）ではビルドは止まりません。
-コンパイラは最初のエラーで止まり、ファイル名・行・桁・キャレット付きの
-診断を表示します。名前の綴り間違いには `help: did you mean ...?`、型の
+エラーは、ファイル名・行・桁・キャレット付きの診断として表示されます。
+型検査は見つけたエラーを最大 20 件までまとめて報告します。構文エラーでは
+その場で止まります。名前の綴り間違いには `help: did you mean ...?`、型の
 不一致には `float(...)` などの変換方法が添えられます。
 
 C ランタイム `runtime/librw.a` がなければ、初回のビルド時に `make -C runtime`
@@ -97,7 +98,7 @@ C ランタイム `runtime/librw.a` がなければ、初回のビルド時に `
 
 詳細: [spec 48](../specs/48-rwc-check.md)、[spec 49](../specs/49-did-you-mean.md)、
 [spec 68](../specs/68-rwc-test.md)、[spec 70](../specs/70-optimization-levels.md)、
-[spec 73](../specs/73-warnings.md)
+[spec 73](../specs/73-warnings.md)、[spec 84](../specs/84-multiple-errors.md)
 
 ### 1.3 環境変数
 
@@ -1764,7 +1765,8 @@ rw に例外はありません。失敗しうる操作は `Option` / `Result` �
 ### 9.1 コンパイル時のエラー
 
 型の不一致、未定義の名前、引数の数の誤り、`return` の欠落などは
-コンパイル時に検出されます。コンパイラは最初のエラーで止まります。
+コンパイル時に検出されます。型のエラーは最大 20 件までまとめて報告されます
+（[spec 84](../specs/84-multiple-errors.md)）。
 
 ### 9.2 実行時チェック
 
@@ -1870,4 +1872,4 @@ def test_add() -> void:
 | I/O とネットワーク | [12](../specs/12-netpoller-tcp.md), [15](../specs/15-file-io.md), [16](../specs/16-async-file-io.md), [25](../specs/25-blocking-fd-offload.md), [50](../specs/50-dial-listen-open.md), [51](../specs/51-io-errors.md), [52](../specs/52-write-all.md), [53](../specs/53-io-timeouts.md), [56](../specs/56-socket-options.md), [69](../specs/69-udp.md) |
 | OS・プロセス・ファイルシステム | [40](../specs/40-os-api.md), [43](../specs/43-random.md), [57](../specs/57-signals-graceful-shutdown.md), [59](../specs/59-fs-path.md), [61](../specs/61-process.md) |
 | 標準ライブラリ・Web | [58](../specs/58-json.md), [60](../specs/60-log.md), [62](../specs/62-url-web-requests.md), [63](../specs/63-web-static-middleware.md), [64](../specs/64-web-keepalive.md), [65](../specs/65-web-chunked-requests.md), [66](../specs/66-template.md) |
-| ツールとランタイム | [48](../specs/48-rwc-check.md), [49](../specs/49-did-you-mean.md), [67](../specs/67-garbage-collection.md), [68](../specs/68-rwc-test.md), [70](../specs/70-optimization-levels.md) |
+| ツールとランタイム | [48](../specs/48-rwc-check.md), [49](../specs/49-did-you-mean.md), [67](../specs/67-garbage-collection.md), [68](../specs/68-rwc-test.md), [70](../specs/70-optimization-levels.md), [84](../specs/84-multiple-errors.md) |

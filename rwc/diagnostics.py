@@ -128,9 +128,16 @@ class WarningPolicy:
             self.report(w)
 
 
-class CompileError(Exception):
-    """Compilation aborted because of a diagnostic."""
+# The type checker gives up after this many errors (spec 84).
+MAX_ERRORS = 20
 
-    def __init__(self, diagnostic: Diagnostic) -> None:
+
+class CompileError(Exception):
+    """Compilation aborted because of one or more diagnostics (spec 84).
+    `truncated` means checking stopped at MAX_ERRORS and there are more."""
+
+    def __init__(self, diagnostic: Diagnostic, *more: Diagnostic, truncated: bool = False) -> None:
         super().__init__(diagnostic.message)
         self.diagnostic = diagnostic
+        self.diagnostics = [diagnostic, *more]
+        self.truncated = truncated

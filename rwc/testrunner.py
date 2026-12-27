@@ -140,7 +140,8 @@ def run(paths: Sequence[str], pattern: Optional[str] = None, timeout: float = 60
                 if report_error:
                     report_error(e, source, path)
                 else:
-                    print(e.diagnostic.render(source), file=sys.stderr)
+                    for diag in e.diagnostics:
+                        print(diag.render(source), file=sys.stderr)
                 print(f"{path}: build failed")
                 errors += 1
                 continue

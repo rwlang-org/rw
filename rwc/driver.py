@@ -188,7 +188,7 @@ def emit_ir(source: str, filename: str, checked: bool = True) -> str:
 
 def check_source(source: str, filename: str, warnings: Optional[WarningPolicy] = None) -> None:
     """Parse and type-check without generating code (`rwc check`, spec 48).
-    Raises CompileError on the first error."""
+    Raises CompileError with every error found (spec 84)."""
     try:
         program = load_program(source, filename)
         sema = analyze_program(program, filename=filename)

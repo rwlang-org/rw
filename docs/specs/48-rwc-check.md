@@ -30,6 +30,6 @@ rwc check [-q] FILE...
 
 ## Limits
 
-- Only the first error per file is reported (the type checker stops at the
-  first error, as in `rwc build`).
+- A syntax error stops the check of that file. Type errors are reported
+  together (spec 84).
 - Machine-readable output (e.g. JSON for an LSP) is future work.
