@@ -34,6 +34,8 @@ STRING = _Primitive("string")
 VOID = _Primitive("void")
 BYTES = _Primitive("Bytes")
 MUTEX = _Primitive("Mutex")  # a reference to a runtime lock (spec 46)
+RWLOCK = _Primitive("RWLock")  # a reference to a runtime reader-writer lock (spec 76)
+CONDVAR = _Primitive("CondVar")  # a reference to a runtime condition variable (spec 76)
 
 
 @dataclass(eq=False)
@@ -72,6 +74,23 @@ class ClassType(Type):
             if fname == name:
                 return i
         return None
+
+
+class EnumType(Type):
+    """A user-declared enum (spec 77): a value is the index of one of
+    `variants`. Compared by identity, like ClassType."""
+
+    def __init__(self, name: str, module: Optional[str], variants: List[str]) -> None:
+        self.name = name if module is None else f"{module}.{name}"
+        self.short_name = name
+        self.module = module
+        self.variants = variants
+
+    def __eq__(self, other: object) -> bool:
+        return self is other
+
+    def __hash__(self) -> int:
+        return id(self)
 
 
 class FunctionType(Type):

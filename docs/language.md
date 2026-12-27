@@ -45,7 +45,7 @@ def main() -> int:
     return 0
 ```
 
-Only five kinds of items may appear at the top level of a module. `import`s
+Only six kinds of items may appear at the top level of a module. `import`s
 come before everything else.
 
 | Item | Example |
@@ -54,6 +54,7 @@ come before everything else.
 | constant | `MAX: int = 10` |
 | type alias | `type Score = Dict[string, int]` |
 | record | `class Point:` |
+| enum | `enum Color:` |
 | function | `def add(a: int, b: int) -> int:` |
 
 Statements (assignments, expressions) cannot appear at the top level. There
@@ -66,10 +67,11 @@ are no mutable global variables.
 
 | Command | Description |
 |---|---|
-| `rwc build FILE [-o OUT] [-O N] [--unchecked]` | Build an executable. Without `-o`, the output is `FILE` with its extension removed |
-| `rwc run FILE [-O N] [--unchecked]` | Build in a temporary directory, run it, and return its exit status. No arguments can be passed to the program |
-| `rwc check [-q] FILE...` | Type-check only; no IR generation or linking. Prints `FILE: ok` for each file that passes (`-q` suppresses it). Exit status 1 if any file fails |
+| `rwc build FILE [-o OUT] [-O N] [--unchecked] [-W no-RULE] [--warn-as-error]` | Build an executable. Without `-o`, the output is `FILE` with its extension removed |
+| `rwc run FILE [-O N] [--unchecked] [-W no-RULE] [--warn-as-error]` | Build in a temporary directory, run it, and return its exit status. No arguments can be passed to the program |
+| `rwc check [-q] [-W no-RULE] [--warn-as-error] FILE...` | Type-check only; no IR generation or linking. Prints `FILE: ok` for each file that passes (`-q` suppresses it). Exit status 1 if any file fails |
 | `rwc test [PATH...] [-k SUBSTR] [--timeout SEC] [-v]` | Run the `test_*` functions in `test_*.rw` / `*_test.rw` files ([9.4](#94-tests-rwc-test-and-assert_eq)) |
+| `rwc watch [--interval SEC] [-O N] [--unchecked] [-W no-RULE] [--warn-as-error] FILE [-- ARGS...]` | Build and run `FILE`, then stop, rebuild, and rerun it whenever a `.rw` file in its directory changes. Build errors are printed and it waits for the next change. Ctrl-C exits ([spec 72](specs/72-rwc-watch.md)) |
 | `rwc emit-ir FILE [--unchecked]` | Write the generated LLVM IR to stdout |
 | `rwc emit-ast FILE` | Print the AST of the entry module |
 | `rwc --version` | Print the version |
@@ -82,7 +84,15 @@ Options:
   and `run` accept it.
 - `--unchecked`: omit the run-time checks for integer division
   ([9.2](#92-run-time-checks)). `build`, `run`, and `emit-ir` accept it.
+- `-W no-RULE` / `-W RULE`: turn a warning rule off or back on. The rules
+  are `unused-variable` (a local that is never read; a name starting with
+  `_` is exempt) and `non-exhaustive-match` (a value `match` that some
+  value matches no arm of, [4.10](#410-match)). `build`, `run`, `check`,
+  and `watch` accept it.
+- `--warn-as-error`: report warnings as errors and fail. `build`, `run`,
+  `check`, and `watch` accept it.
 
+Warnings (`warning[RULE]: ...`) do not stop the build.
 The compiler stops at the first error and prints a diagnostic with the file
 name, line, column, and a caret. A misspelled name gets a
 `help: did you mean ...?` line, and a type mismatch gets the conversion that
@@ -92,7 +102,8 @@ If the C runtime `runtime/librw.a` is missing, the first build creates it with
 `make -C runtime`. Linking needs `clang` (or `cc`) and the Boehm GC.
 
 Details: [spec 48](specs/48-rwc-check.md), [spec 49](specs/49-did-you-mean.md),
-[spec 68](specs/68-rwc-test.md), [spec 70](specs/70-optimization-levels.md)
+[spec 68](specs/68-rwc-test.md), [spec 70](specs/70-optimization-levels.md),
+[spec 73](specs/73-warnings.md)
 
 ### 1.3 Environment variables
 
@@ -141,12 +152,12 @@ case-sensitive. Keywords cannot be used as identifiers.
 
 ### 2.4 Keywords
 
-The lexer reserves these 43 keywords:
+The lexer reserves these 44 keywords:
 
 ```
 def return if elif else while for in break continue match case
 assert with defer lambda and or not true false
-spawn await class type import from as extern
+spawn await class enum type import from as extern
 void int float bool string Bytes List Option Result Future
 Some None Ok Err
 ```
@@ -162,6 +173,7 @@ These names are not keywords, but have a special meaning in certain positions.
 | `Dict`, `Callable`, `Channel`, `tuple` / `Tuple` | in type position, followed by `[` |
 | `Mutex` | as a type name |
 | `range` | only in a `for x in range(...)` header |
+| `select` | as a statement, on a line that is exactly `select:` ([6.3](#63-channels)) |
 | `self` | the first parameter of a method |
 | `_` | discards a value in tuple unpacking; a wildcard in a value `match` |
 | `str` and the other builtin names | as function calls ([chapter 8](#8-builtin-function-reference)) |
@@ -256,7 +268,10 @@ There is no `**`, `//`, `<<=`, `>>=`, `++`, `--`, or `!`.
 | `Future[T]` | `spawn f()` | result of a running fiber |
 | `Channel[T]` | `chan_new(8)` | channel between fibers; reference |
 | `Mutex` | `mutex_new()` | lock; reference |
+| `RWLock` | `rwlock_new()` | reader-writer lock; reference |
+| `CondVar` | `cond_new()` | condition variable; reference |
 | record | `Point(1, 2)` | a type declared with `class`; reference |
+| enum | `Color.Red` | a type declared with `enum`; value |
 | `void` | — | no value. Only as a return type, a `Callable` return type, and in `Future[void]` |
 
 `void` cannot be the type of a variable, parameter, field, list element, or
@@ -427,7 +442,7 @@ def add(a: string, b: string) -> Result[int, string]:
 ```
 
 Details: [spec 10](specs/10-option-type.md), [spec 11](specs/11-result-type.md),
-[spec 30](specs/30-generic-option-result.md), [spec 72](specs/72-error-handling.md)
+[spec 30](specs/30-generic-option-result.md), [spec 79](specs/79-error-handling.md)
 
 ### 3.8 Callable (function values)
 
@@ -515,7 +530,7 @@ references are not allowed; a later alias may refer to an earlier one.
 
 | Types that behave as values | Types that behave as references |
 |---|---|
-| `int`, `float`, `bool`, `string`, `Bytes`, `List[T]`, `tuple[...]`, `Option[T]`, `Result[T, E]` | records, `Dict[K, V]`, `Channel[T]`, `Mutex` |
+| `int`, `float`, `bool`, `string`, `Bytes`, `List[T]`, `tuple[...]`, `Option[T]`, `Result[T, E]`, enums | records, `Dict[K, V]`, `Channel[T]`, `Mutex` |
 
 Value types are immutable, so assignment and argument passing behave as
 copies, and nothing the receiver does affects the original variable. Records
@@ -533,7 +548,7 @@ Details: [spec 67](specs/67-garbage-collection.md)
 
 | Operation | Types |
 |---|---|
-| `==`, `!=` | `int`, `float`, `bool`, `string`, `Bytes` (both sides the same type) |
+| `==`, `!=` | `int`, `float`, `bool`, `string`, `Bytes`, enums (both sides the same type) |
 | `<`, `<=`, `>`, `>=` | `int`, `float`, `string` (both sides the same type; strings compare byte-wise lexicographically) |
 | `print(x)` | `int`, `float`, `bool`, `string` |
 | `str(x)` | `int`, `float`, `bool`, `string` |
@@ -566,6 +581,40 @@ The contexts that supply an expected type are: an annotated declaration, an
 assignment to an existing variable, `return`, arguments of functions, methods,
 and constructors, elements of list, tuple, and dict literals, the first
 argument of `list_push`, and both branches of a conditional expression.
+
+### 3.15 Enums
+
+`enum` declares a type with a fixed set of named values. A value is written
+`Name.Variant`.
+
+```rw
+enum Light:
+    Red
+    Yellow
+    Green
+
+def next(l: Light) -> Light:
+    match l:
+        case Light.Red:
+            return Light.Green
+        case Light.Green:
+            return Light.Yellow
+        case Light.Yellow:
+            return Light.Red
+```
+
+- Variants are written one per line. An enum needs at least one variant,
+  and a variant name may appear only once.
+- An enum is used as a type like a record: in annotations, fields,
+  `List[Light]`, `Option[Light]`, tuples, and so on. It is imported the same
+  way (`from m import Light`, `m.Light`, `m.Light.Red`).
+- Enum values are compared with `==` / `!=` and matched with
+  `case Light.Red:` ([4.10](#410-match)). A match that names every variant
+  needs no `case _:`.
+- Variants carry no data. Enums have no ordering, arithmetic, `print`, or
+  `str()`, cannot be converted to or from `int`, and cannot be `Dict` keys.
+
+Details: [spec 77](specs/77-enums.md)
 
 ---
 
@@ -803,19 +852,41 @@ def main() -> int:
     return 0
 ```
 
-- The target is an `int`, `string`, or `bool`.
-- A pattern is a literal (negative integers included), several literals
-  joined by `|`, `_` (matches anything), or a name (matches anything and binds
-  the value).
+- The target is an `int`, `string`, `bool`, an enum, or a tuple (see below).
+- A pattern is a literal (negative integers included), an enum variant
+  (`Light.Red`), several of these joined by `|`, `_` (matches anything), or
+  a name (matches anything and binds the value).
 - Arms are tried top to bottom, and only the first matching arm runs. If none
-  matches, nothing runs.
+  matches, nothing runs, and the compiler warns (`non-exhaustive-match`,
+  [spec 75](specs/75-match-exhaustiveness.md)) when that can happen.
 - A pattern of the wrong type, a duplicate literal, or an arm after a
   catch-all arm is an error.
-- The whole `match` counts as returning only if it has a catch-all arm (or,
-  for a `bool`, covers both `true` and `false`) and every arm returns.
+- The whole `match` counts as returning only if its arms cover every value
+  (a catch-all arm, `true` and `false` for a `bool`, every variant of an
+  enum, or every combination for a tuple) and every arm returns.
+
+**Tuple patterns**
+
+```rw
+def quadrant(pt: tuple[int, int]) -> string:
+    match pt:
+        case (0, 0):
+            return "origin"
+        case (0, _) | (_, 0):
+            return "axis"
+        case (x, y):
+            return "first" if x > 0 and y > 0 else "other"
+```
+
+- The target may also be a tuple. Each element of a tuple pattern is a
+  literal, an enum variant, `_`, a name (binds the element), or a nested tuple pattern, and
+  the pattern must have as many elements as the tuple.
+- Tuple patterns may be joined by `|`, but then they cannot bind names.
+- A tuple pattern made only of `_` and names is a catch-all.
 
 Details: [spec 10](specs/10-option-type.md), [spec 11](specs/11-result-type.md),
-[spec 38](specs/38-value-match.md)
+[spec 38](specs/38-value-match.md), [spec 74](specs/74-tuple-patterns.md),
+[spec 75](specs/75-match-exhaustiveness.md), [spec 77](specs/77-enums.md)
 
 ### 4.11 assert
 
@@ -1145,11 +1216,42 @@ def main() -> int:
 - `for v in ch:` receives until the channel is closed and empty. `len(ch)` is
   the number of buffered values.
 - A blocked fiber parks, and its worker runs others. The main thread can send
-  and receive too. There is no `select` and no send / receive with a timeout.
+  and receive too. There is no send / receive with a timeout.
 
-Details: [spec 44](specs/44-channels.md)
+`select` waits on several channels at once and runs the arm of the first one
+that can deliver:
 
-### 6.4 Mutex
+```rw
+def worker(jobs: Channel[int], quit: Channel[int]) -> int:
+    done = 0
+    while true:
+        select:
+            case chan_recv(jobs) as job:
+                match job:
+                    case Some(n):
+                        done += n
+                    case None:
+                        return done
+            case chan_recv(quit):
+                return done
+    return done
+```
+
+- Each arm is `case chan_recv(ch) as name:`, where `name` is an
+  `Option[T]` exactly as `chan_recv(ch)` would return (`None` once the
+  channel is closed and drained). `as name` may be left out.
+- An optional last `case _:` runs when no channel is ready; with it the
+  select never waits.
+- When several channels are ready, one is chosen at random. The channels may
+  have different element types.
+- A closed channel is always ready, so a loop that keeps selecting on it
+  sees `None` again each time.
+- `select` is not a keyword; only a line that is exactly `select:` starts the
+  statement. There are no send cases.
+
+Details: [spec 44](specs/44-channels.md), [spec 78](specs/78-select.md)
+
+### 6.4 Mutex, RWLock, and CondVar
 
 ```rw
 class Counter:
@@ -1175,7 +1277,32 @@ def main() -> int:
 - A waiting fiber parks, and the lock is handed over in FIFO order. Unlocking
   a `Mutex` that is not locked is a run-time error. Locks are not recursive.
 
-Details: [spec 46](specs/46-mutex.md)
+```rw
+class State:
+    ready: bool
+    mu: Mutex
+    changed: CondVar
+
+def wait_until_ready(st: State) -> void:
+    mutex_lock(st.mu)
+    while not st.ready:
+        cond_wait(st.changed, st.mu)    # releases st.mu while waiting
+    mutex_unlock(st.mu)
+```
+
+- `RWLock`: `rwlock_new()`, `rwlock_lock_read(l)` / `rwlock_unlock_read(l)`,
+  `rwlock_lock_write(l)` / `rwlock_unlock_write(l)`. Any number of readers,
+  or one writer, hold it at a time. Waiters are served in FIFO order, so a
+  waiting writer blocks later readers and is not starved.
+- `CondVar`: `cond_new()`, `cond_wait(c, m)`, `cond_signal(c)`,
+  `cond_broadcast(c)`. `cond_wait` unlocks the `Mutex` `m`, waits for a
+  signal, and locks `m` again before returning. Check the condition in a
+  `while` loop. `cond_signal` wakes the longest-waiting fiber, and
+  `cond_broadcast` wakes all of them; with no waiter they do nothing.
+- Unlocking an `RWLock` in a mode it is not held in, and `cond_wait` with an
+  unlocked `m`, are run-time errors. `with` does not take an `RWLock`.
+
+Details: [spec 46](specs/46-mutex.md), [spec 76](specs/76-rwlock-condvar.md)
 
 ### 6.5 sleep and clocks
 
@@ -1223,12 +1350,12 @@ from geo import Vec, area as circle_area, PI
   `m.Class`, the constant `m.NAME`, and the function value `m.f` available.
 - `import m as a` uses `a` as the qualifier. Using the same qualifier twice is
   an error.
-- `from m import x [as y], ...` brings functions, classes, and constants in
+- `from m import x [as y], ...` brings functions, classes, enums, and constants in
   under unqualified names. Type aliases cannot be imported. An imported name
   that clashes with a function or class of the module, a builtin, or another
   imported name is an error.
-- `import`s go at the top of the module, before any `def`, `type`, `class`, or
-  constant.
+- `import`s go at the top of the module, before any `def`, `type`, `class`,
+  `enum`, or constant.
 - Each module has its own namespace, so functions with the same name in
   different modules do not clash.
 - An error inside an imported module is reported with that module's file name
@@ -1408,6 +1535,15 @@ Details: [spec 43](specs/43-random.md)
 | `mutex_lock(m: Mutex) -> void` | wait until acquired (FIFO) |
 | `mutex_unlock(m: Mutex) -> void` | a run-time error if not locked |
 | `mutex_try_lock(m: Mutex) -> bool` | try to acquire without waiting |
+| `rwlock_new() -> RWLock` | |
+| `rwlock_lock_read(l: RWLock) -> void` | wait until no writer holds or waits ahead (FIFO) |
+| `rwlock_unlock_read(l: RWLock) -> void` | a run-time error if not read-locked |
+| `rwlock_lock_write(l: RWLock) -> void` | wait until no one holds it (FIFO) |
+| `rwlock_unlock_write(l: RWLock) -> void` | a run-time error if not write-locked |
+| `cond_new() -> CondVar` | |
+| `cond_wait(c: CondVar, m: Mutex) -> void` | unlock `m`, wait for a signal, lock `m` again |
+| `cond_signal(c: CondVar) -> void` | wake the longest-waiting fiber, if any |
+| `cond_broadcast(c: CondVar) -> void` | wake every waiting fiber |
 
 ### 8.11 OS
 
@@ -1531,7 +1667,7 @@ rw has no exceptions. Operations that can fail return their outcome as an
 the process (a panic). A panic cannot be caught. `x?` forwards a `None` /
 `Err` to the caller ([3.7](#37-optiont-and-resultt-e)). The reasoning, and
 which mechanism an API should use, are in
-[spec 72](specs/72-error-handling.md).
+[spec 79](specs/79-error-handling.md).
 
 ### 9.1 Compile-time errors
 
@@ -1552,6 +1688,8 @@ first error.
 | missing dict key (`d[k]`) | `rw: dict key not found: <key>` | abort |
 | send on a closed channel | `rw: send on a closed channel` | abort |
 | unlocking a `Mutex` that is not locked | `rw: unlock of a mutex that is not locked` | abort |
+| `rwlock_unlock_read` without a read lock | `rw: read unlock of an RWLock that is not read-locked` | abort |
+| `rwlock_unlock_write` without the write lock | `rw: write unlock of an RWLock that is not write-locked` | abort |
 | `rand_int(lo, hi)` with `lo > hi` | `rw: rand_int: lo is greater than hi` | abort |
 | `await_any` of an empty list | `rw: await_any of an empty list` | abort |
 | negative `chan_new` capacity | `rw: chan_new: negative capacity` | abort |
@@ -1632,12 +1770,12 @@ inference, no `for`, and so on).
 | Fibers and scheduler | [05](specs/05-fibers.md), [06](specs/06-scheduler-mn.md), [19](specs/19-fiber-lifecycle.md), [23](specs/23-preemption.md), [24](specs/24-park-after-save.md) |
 | Strings and Bytes | [07](specs/07-string-builtins.md), [08](specs/08-bytes-type.md), [18](specs/18-string-search.md), [28](specs/28-string-builtins.md), [55](specs/55-string-extras.md) |
 | Collections | [09](specs/09-list-type.md), [22](specs/22-generic-list.md), [29](specs/29-list-syntax.md), [31](specs/31-dict.md), [36](specs/36-dict-literals.md), [37](specs/37-tuples.md) |
-| Option / Result / match | [10](specs/10-option-type.md), [11](specs/11-result-type.md), [30](specs/30-generic-option-result.md), [38](specs/38-value-match.md), [72](specs/72-error-handling.md) |
+| Option / Result / match | [10](specs/10-option-type.md), [11](specs/11-result-type.md), [30](specs/30-generic-option-result.md), [38](specs/38-value-match.md), [74](specs/74-tuple-patterns.md), [75](specs/75-match-exhaustiveness.md), [77](specs/77-enums.md), [79](specs/79-error-handling.md) |
 | Syntax | [13](specs/13-for-range-loop.md), [14](specs/14-ternary-expr.md), [27](specs/27-compound-assignment.md), [32](specs/32-local-inference.md), [34](specs/34-fstrings.md), [35](specs/35-constants.md), [41](specs/41-default-keyword-args.md), [47](specs/47-with-defer.md) |
 | Records, function values, closures | [20](specs/20-records.md), [21](specs/21-function-values.md), [33](specs/33-methods.md), [71](specs/71-closures.md) |
 | Conversions and arithmetic | [26](specs/26-conversions.md), [42](specs/42-checked-division.md) |
 | Modules | [17](specs/17-namespaced-imports.md), [54](specs/54-stdlib-bufio.md) |
-| Concurrency | [39](specs/39-sleep-and-clocks.md), [44](specs/44-channels.md), [45](specs/45-await-all-any.md), [46](specs/46-mutex.md) |
+| Concurrency | [39](specs/39-sleep-and-clocks.md), [44](specs/44-channels.md), [45](specs/45-await-all-any.md), [46](specs/46-mutex.md), [76](specs/76-rwlock-condvar.md), [78](specs/78-select.md) |
 | I/O and networking | [12](specs/12-netpoller-tcp.md), [15](specs/15-file-io.md), [16](specs/16-async-file-io.md), [25](specs/25-blocking-fd-offload.md), [50](specs/50-dial-listen-open.md), [51](specs/51-io-errors.md), [52](specs/52-write-all.md), [53](specs/53-io-timeouts.md), [56](specs/56-socket-options.md), [69](specs/69-udp.md) |
 | OS, processes, file system | [40](specs/40-os-api.md), [43](specs/43-random.md), [57](specs/57-signals-graceful-shutdown.md), [59](specs/59-fs-path.md), [61](specs/61-process.md) |
 | Standard library and web | [58](specs/58-json.md), [60](specs/60-log.md), [62](specs/62-url-web-requests.md), [63](specs/63-web-static-middleware.md), [64](specs/64-web-keepalive.md), [65](specs/65-web-chunked-requests.md), [66](specs/66-template.md) |

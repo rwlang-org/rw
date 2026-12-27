@@ -1,4 +1,4 @@
-# `?` propagates None / Err to the caller (spec 72).
+# `?` propagates None / Err to the caller (spec 79).
 
 class Point:
     x: int

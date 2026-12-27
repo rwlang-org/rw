@@ -43,7 +43,7 @@ def main() -> int:
     return 0
 ```
 
-モジュールのトップレベルに書けるのは次の 5 種類だけです。`import` は他の
+モジュールのトップレベルに書けるのは次の 6 種類だけです。`import` は他の
 すべてより前に置きます。
 
 | 要素 | 例 |
@@ -52,6 +52,7 @@ def main() -> int:
 | 定数 | `MAX: int = 10` |
 | 型エイリアス | `type Score = Dict[string, int]` |
 | レコード | `class Point:` |
+| 列挙型 | `enum Color:` |
 | 関数 | `def add(a: int, b: int) -> int:` |
 
 トップレベルに文（代入や式）は書けません。可変のグローバル変数はありません。
@@ -63,10 +64,11 @@ def main() -> int:
 
 | コマンド | 説明 |
 |---|---|
-| `rwc build FILE [-o OUT] [-O N] [--unchecked]` | 実行ファイルを作る。`-o` を省略すると `FILE` から拡張子を除いたパス |
-| `rwc run FILE [-O N] [--unchecked]` | 一時ディレクトリでビルドして実行し、その終了ステータスを返す。プログラムへ引数は渡せない |
-| `rwc check [-q] FILE...` | 型検査だけを行う。IR 生成もリンクもしない。成功したファイルごとに `FILE: ok` を表示（`-q` で抑止）。1 つでも失敗すれば終了ステータス 1 |
+| `rwc build FILE [-o OUT] [-O N] [--unchecked] [-W no-RULE] [--warn-as-error]` | 実行ファイルを作る。`-o` を省略すると `FILE` から拡張子を除いたパス |
+| `rwc run FILE [-O N] [--unchecked] [-W no-RULE] [--warn-as-error]` | 一時ディレクトリでビルドして実行し、その終了ステータスを返す。プログラムへ引数は渡せない |
+| `rwc check [-q] [-W no-RULE] [--warn-as-error] FILE...` | 型検査だけを行う。IR 生成もリンクもしない。成功したファイルごとに `FILE: ok` を表示（`-q` で抑止）。1 つでも失敗すれば終了ステータス 1 |
 | `rwc test [PATH...] [-k SUBSTR] [--timeout SEC] [-v]` | `test_*.rw` / `*_test.rw` 内の `test_*` 関数を実行する（[9.4](#94-テストrwc-test-と-assert_eq)） |
+| `rwc watch [--interval SEC] [-O N] [--unchecked] [-W no-RULE] [--warn-as-error] FILE [-- ARGS...]` | `FILE` をビルドして実行し、同じディレクトリの `.rw` ファイルが変わるたびに停止・再ビルド・再実行する。ビルドエラーは表示して次の変更を待つ。Ctrl-C で終了（[spec 72](../specs/72-rwc-watch.md)） |
 | `rwc emit-ir FILE [--unchecked]` | 生成した LLVM IR を標準出力に書く |
 | `rwc emit-ast FILE` | エントリモジュールの AST を表示する |
 | `rwc --version` | バージョンを表示する |
@@ -78,7 +80,14 @@ def main() -> int:
   `build` と `run` だけが受け付けます。
 - `--unchecked`: 整数除算の実行時チェック（[9.2](#92-実行時チェック)）を
   省きます。`build`、`run`、`emit-ir` が受け付けます。
+- `-W no-RULE` / `-W RULE`: 警告ルールを無効化、または再び有効化します。
+  ルールは `unused-variable`（一度も読まれないローカル変数。`_` で始まる
+  名前は対象外）と `non-exhaustive-match`（どの腕にも一致しない値がある
+  値 `match`）の 2 つです。`build`、`run`、`check`、`watch` が受け付けます。
+- `--warn-as-error`: 警告をエラーとして報告し、失敗させます。`build`、
+  `run`、`check`、`watch` が受け付けます。
 
+警告（`warning[RULE]: ...`）ではビルドは止まりません。
 コンパイラは最初のエラーで止まり、ファイル名・行・桁・キャレット付きの
 診断を表示します。名前の綴り間違いには `help: did you mean ...?`、型の
 不一致には `float(...)` などの変換方法が添えられます。
@@ -87,7 +96,8 @@ C ランタイム `runtime/librw.a` がなければ、初回のビルド時に `
 で作ります。リンクには `clang`（なければ `cc`）と Boehm GC が必要です。
 
 詳細: [spec 48](../specs/48-rwc-check.md)、[spec 49](../specs/49-did-you-mean.md)、
-[spec 68](../specs/68-rwc-test.md)、[spec 70](../specs/70-optimization-levels.md)
+[spec 68](../specs/68-rwc-test.md)、[spec 70](../specs/70-optimization-levels.md)、
+[spec 73](../specs/73-warnings.md)
 
 ### 1.3 環境変数
 
@@ -132,12 +142,12 @@ C ランタイム `runtime/librw.a` がなければ、初回のビルド時に `
 
 ### 2.4 キーワード
 
-字句解析器が予約しているキーワードは次の 43 個です。
+字句解析器が予約しているキーワードは次の 44 個です。
 
 ```
 def return if elif else while for in break continue match case
 assert with defer lambda and or not true false
-spawn await class type import from as extern
+spawn await class enum type import from as extern
 void int float bool string Bytes List Option Result Future
 Some None Ok Err
 ```
@@ -153,6 +163,7 @@ Some None Ok Err
 | `Dict`, `Callable`, `Channel`, `tuple` / `Tuple` | 型の位置で `[` が続くとき |
 | `Mutex` | 型名として |
 | `range` | `for x in range(...)` のヘッダ内だけ |
+| `select` | `select:` だけの行で文として（[6.3](#63-チャネル)） |
 | `self` | メソッドの第 1 引数 |
 | `_` | タプル分解で値を捨てる、値の `match` でワイルドカード |
 | `str` など組み込み関数名 | 関数呼び出しとして（[8 章](#8-組み込み関数リファレンス)） |
@@ -247,7 +258,10 @@ Some None Ok Err
 | `Future[T]` | `spawn f()` | 実行中のファイバーの結果 |
 | `Channel[T]` | `chan_new(8)` | ファイバー間のチャネル。参照 |
 | `Mutex` | `mutex_new()` | ロック。参照 |
+| `RWLock` | `rwlock_new()` | 読み書きロック。参照 |
+| `CondVar` | `cond_new()` | 条件変数。参照 |
 | レコード | `Point(1, 2)` | `class` で宣言した型。参照 |
+| 列挙型 | `Color.Red` | `enum` で宣言した型。値 |
 | `void` | — | 戻り値がないことを表す。戻り値の型と `Callable` の戻り値、`Future[void]` にだけ書ける |
 
 `void` は変数、引数、フィールド、リスト要素、`Option` などの中身には
@@ -416,7 +430,7 @@ def add(a: string, b: string) -> Result[int, string]:
 ```
 
 詳細: [spec 10](../specs/10-option-type.md)、[spec 11](../specs/11-result-type.md)、
-[spec 30](../specs/30-generic-option-result.md)、[spec 72](../specs/72-error-handling.md)
+[spec 30](../specs/30-generic-option-result.md)、[spec 79](../specs/79-error-handling.md)
 
 ### 3.8 Callable（関数値）
 
@@ -502,7 +516,7 @@ type Score = Dict[string, int]
 
 | 値として振る舞う型 | 参照として振る舞う型 |
 |---|---|
-| `int`, `float`, `bool`, `string`, `Bytes`, `List[T]`, `tuple[...]`, `Option[T]`, `Result[T, E]` | レコード、`Dict[K, V]`, `Channel[T]`, `Mutex` |
+| `int`, `float`, `bool`, `string`, `Bytes`, `List[T]`, `tuple[...]`, `Option[T]`, `Result[T, E]`, 列挙型 | レコード、`Dict[K, V]`, `Channel[T]`, `Mutex` |
 
 値の型は不変なので、代入や引数渡しでコピーされたように振る舞い、受け取った
 側の操作が元の変数に影響することはありません。ただし、値の型の中に入れた
@@ -519,7 +533,7 @@ type Score = Dict[string, int]
 
 | 操作 | 使える型 |
 |---|---|
-| `==`, `!=` | `int`, `float`, `bool`, `string`, `Bytes`（両辺が同じ型） |
+| `==`, `!=` | `int`, `float`, `bool`, `string`, `Bytes`, 列挙型（両辺が同じ型） |
 | `<`, `<=`, `>`, `>=` | `int`, `float`, `string`（両辺が同じ型。文字列はバイトの辞書順） |
 | `print(x)` | `int`, `float`, `bool`, `string` |
 | `str(x)` | `int`, `float`, `bool`, `string` |
@@ -550,6 +564,40 @@ type Score = Dict[string, int]
 期待型を与える文脈は、型注釈付きの宣言、既存変数への代入、`return`、関数・
 メソッド・コンストラクタの引数、リストやタプルや辞書リテラルの要素、
 `list_push` の第 1 引数、条件式の両方の枝です。
+
+### 3.15 列挙型
+
+`enum` は、決まった名前付きの値の集合からなる型を宣言します。値は
+`Name.Variant` と書きます。
+
+```rw
+enum Light:
+    Red
+    Yellow
+    Green
+
+def next(l: Light) -> Light:
+    match l:
+        case Light.Red:
+            return Light.Green
+        case Light.Green:
+            return Light.Yellow
+        case Light.Yellow:
+            return Light.Red
+```
+
+- バリアントは 1 行に 1 つ書きます。バリアントは 1 つ以上必要で、同じ名前は
+  2 度書けません。
+- 列挙型はレコードと同じように型として使えます（型注釈、フィールド、
+  `List[Light]`、`Option[Light]`、タプルなど）。取り込み方もレコードと同じ
+  です（`from m import Light`、`m.Light`、`m.Light.Red`）。
+- 値は `==` / `!=` で比較し、`case Light.Red:` で照合します
+  （[4.10](#410-match)）。全バリアントを書いた `match` には `case _:` が
+  要りません。
+- バリアントはデータを持ちません。順序比較、算術、`print`、`str()` はなく、
+  `int` との相互変換もできず、`Dict` のキーにもできません。
+
+詳細: [spec 77](../specs/77-enums.md)
 
 ---
 
@@ -776,18 +824,43 @@ def main() -> int:
     return 0
 ```
 
-- 対象は `int`、`string`、`bool` です。
-- パターンはリテラル（負の整数を含む）、`|` でつないだ複数のリテラル、
-  `_`（何にでも一致）、名前（何にでも一致し、その値を束縛）です。
+- 対象は `int`、`string`、`bool`、列挙型、またはタプル（後述）です。
+- パターンはリテラル（負の整数を含む）、列挙型のバリアント（`Light.Red`）、
+  それらを `|` でつないだもの、`_`（何にでも一致）、名前（何にでも一致し、
+  その値を束縛）です。
 - 腕は上から順に試され、最初に一致した腕だけが実行されます。どれにも一致
-  しなければ何も実行しません。
+  しなければ何も実行しません。そうなりうる `match` にはコンパイラが警告
+  （`non-exhaustive-match`、[spec 75](../specs/75-match-exhaustiveness.md)）
+  を出します。
 - 型の合わないパターン、重複したリテラル、何にでも一致する腕の後の腕は
   エラーです。
-- 何にでも一致する腕がある（または `bool` で `true` と `false` を両方書いた）
-  うえで全腕が return する場合だけ、`match` 全体が return するとみなされます。
+- 腕がすべての値を覆い（何にでも一致する腕がある、`bool` で `true` と
+  `false` を両方書いた、列挙型で全バリアントを書いた、タプルで全組み合わせを
+  書いた、のいずれか）、全腕が
+  return する場合だけ、`match` 全体が return するとみなされます。
+
+**タプルパターン**
+
+```rw
+def quadrant(pt: tuple[int, int]) -> string:
+    match pt:
+        case (0, 0):
+            return "origin"
+        case (0, _) | (_, 0):
+            return "axis"
+        case (x, y):
+            return "first" if x > 0 and y > 0 else "other"
+```
+
+- 対象はタプルでもかまいません。タプルパターンの各要素はリテラル、列挙型のバリアント、`_`、
+  名前（その要素を束縛）、入れ子のタプルパターンのいずれかで、要素数は
+  タプルと一致させます。
+- タプルパターンは `|` でつなげますが、その場合は名前を束縛できません。
+- `_` と名前だけでできたタプルパターンは何にでも一致する腕になります。
 
 詳細: [spec 10](../specs/10-option-type.md)、[spec 11](../specs/11-result-type.md)、
-[spec 38](../specs/38-value-match.md)
+[spec 38](../specs/38-value-match.md)、[spec 74](../specs/74-tuple-patterns.md)、
+[spec 75](../specs/75-match-exhaustiveness.md)、[spec 77](../specs/77-enums.md)
 
 ### 4.11 assert
 
@@ -1108,12 +1181,42 @@ def main() -> int:
 - `for v in ch:` は閉じられて空になるまで受信します。`len(ch)` はバッファ
   中の値の数です。
 - ブロックするとファイバーは待機状態になり、ワーカーは他を実行します。
-  メインスレッドからも送受信できます。`select` やタイムアウト付きの送受信は
-  ありません。
+  メインスレッドからも送受信できます。タイムアウト付きの送受信はありません。
 
-詳細: [spec 44](../specs/44-channels.md)
+`select` は複数のチャネルを同時に待ち、最初に受信できたチャネルの腕を
+実行します。
 
-### 6.4 Mutex
+```rw
+def worker(jobs: Channel[int], quit: Channel[int]) -> int:
+    done = 0
+    while true:
+        select:
+            case chan_recv(jobs) as job:
+                match job:
+                    case Some(n):
+                        done += n
+                    case None:
+                        return done
+            case chan_recv(quit):
+                return done
+    return done
+```
+
+- 各腕は `case chan_recv(ch) as name:` と書きます。`name` は
+  `chan_recv(ch)` が返すのと同じ `Option[T]` で、チャネルが閉じて空になると
+  `None` です。`as name` は省略できます。
+- 最後に `case _:` を置くと、受信できるチャネルがないときにその腕を実行
+  します。この場合 `select` は待ちません。
+- 複数のチャネルが受信できるときは、ランダムに 1 つ選びます。要素の型が
+  異なるチャネルを混ぜてもかまいません。
+- 閉じたチャネルは常に受信できる状態なので、ループで選び続けると毎回
+  `None` が返ります。
+- `select` はキーワードではなく、`select:` だけの行が文の始まりになります。
+  送信の腕はありません。
+
+詳細: [spec 44](../specs/44-channels.md)、[spec 78](../specs/78-select.md)
+
+### 6.4 Mutex、RWLock、CondVar
 
 ```rw
 class Counter:
@@ -1139,7 +1242,32 @@ def main() -> int:
 - 待つファイバーは待機し、ロックは FIFO 順に渡されます。ロックされていない
   `Mutex` のアンロックは実行時エラーです。再帰ロックはできません。
 
-詳細: [spec 46](../specs/46-mutex.md)
+```rw
+class State:
+    ready: bool
+    mu: Mutex
+    changed: CondVar
+
+def wait_until_ready(st: State) -> void:
+    mutex_lock(st.mu)
+    while not st.ready:
+        cond_wait(st.changed, st.mu)    # 待つ間は st.mu を手放す
+    mutex_unlock(st.mu)
+```
+
+- `RWLock`: `rwlock_new()`、`rwlock_lock_read(l)` / `rwlock_unlock_read(l)`、
+  `rwlock_lock_write(l)` / `rwlock_unlock_write(l)`。同時に持てるのは任意
+  個の読み手か、1 つの書き手です。待ちは FIFO 順に処理されるので、待って
+  いる書き手より後に来た読み手は待たされ、書き手が飢えることはありません。
+- `CondVar`: `cond_new()`、`cond_wait(c, m)`、`cond_signal(c)`、
+  `cond_broadcast(c)`。`cond_wait` は `Mutex` の `m` をアンロックして通知を
+  待ち、戻る前に `m` を再びロックします。条件は `while` ループで確認して
+  ください。`cond_signal` は最も長く待っているファイバーを、
+  `cond_broadcast` は全員を起こします。待っているものがなければ何もしません。
+- 持っていないモードでの `RWLock` のアンロックと、ロックしていない `m` での
+  `cond_wait` は実行時エラーです。`with` は `RWLock` を受け付けません。
+
+詳細: [spec 46](../specs/46-mutex.md)、[spec 76](../specs/76-rwlock-condvar.md)
 
 ### 6.5 sleep と時計
 
@@ -1187,10 +1315,10 @@ from geo import Vec, area as circle_area, PI
 - `import m` はモジュール `m` を読み込み、`m.f(...)`、`m.Class(...)`、
   型 `m.Class`、定数 `m.NAME`、関数値 `m.f` を使えるようにします。
 - `import m as a` は修飾子を `a` にします。同じ修飾子を 2 回使うとエラーです。
-- `from m import x [as y], ...` は関数、クラス、定数を修飾なしの名前で取り
+- `from m import x [as y], ...` は関数、クラス、列挙型、定数を修飾なしの名前で取り
   込みます。型エイリアスは取り込めません。取り込んだ名前が同じモジュールの
   関数・クラス・組み込み関数・他の取り込み名と衝突するとエラーです。
-- `import` はモジュールの先頭、`def` / `type` / `class` / 定数より前に書きます。
+- `import` はモジュールの先頭、`def` / `type` / `class` / `enum` / 定数より前に書きます。
 - 名前空間はモジュールごとに分かれ、別のモジュールに同じ名前の関数が
   あっても衝突しません。
 - 取り込んだモジュールで起きたエラーは、そのモジュールのファイル名と行で
@@ -1369,6 +1497,15 @@ I/O 系の関数が返す「ハンドル」は `int` です。現在は OS の f
 | `mutex_lock(m: Mutex) -> void` | 取得できるまで待つ（FIFO） |
 | `mutex_unlock(m: Mutex) -> void` | ロックされていなければ実行時エラー |
 | `mutex_try_lock(m: Mutex) -> bool` | 待たずに取得を試みる |
+| `rwlock_new() -> RWLock` | |
+| `rwlock_lock_read(l: RWLock) -> void` | 書き手が持っておらず、先に待ってもいなくなるまで待つ（FIFO） |
+| `rwlock_unlock_read(l: RWLock) -> void` | 読み取りロックされていなければ実行時エラー |
+| `rwlock_lock_write(l: RWLock) -> void` | 誰も持っていなくなるまで待つ（FIFO） |
+| `rwlock_unlock_write(l: RWLock) -> void` | 書き込みロックされていなければ実行時エラー |
+| `cond_new() -> CondVar` | |
+| `cond_wait(c: CondVar, m: Mutex) -> void` | `m` をアンロックして通知を待ち、`m` を再びロックする |
+| `cond_signal(c: CondVar) -> void` | 最も長く待っているファイバーを起こす（いれば） |
+| `cond_broadcast(c: CondVar) -> void` | 待っているファイバーを全員起こす |
 
 ### 8.11 OS
 
@@ -1490,7 +1627,7 @@ rw に例外はありません。失敗しうる操作は `Option` / `Result` �
 番兵値で結果を返し、回復できない誤りはプロセスを終了させます（パニック）。
 パニックを捕まえる手段はありません。`x?` で `None` / `Err` を呼び出し元へ
 伝播できます（[3.7](#37-optiont-と-resultt-e)）。この設計の理由と、API ごとに
-どの仕組みを使うべきかは [spec 72](../specs/72-error-handling.md) にあります。
+どの仕組みを使うべきかは [spec 79](../specs/79-error-handling.md) にあります。
 
 ### 9.1 コンパイル時のエラー
 
@@ -1510,6 +1647,8 @@ rw に例外はありません。失敗しうる操作は `Option` / `Result` �
 | 辞書にキーがない（`d[k]`） | `rw: dict key not found: <キー>` | abort |
 | 閉じたチャネルへの送信 | `rw: send on a closed channel` | abort |
 | ロックされていない `Mutex` のアンロック | `rw: unlock of a mutex that is not locked` | abort |
+| 読み取りロックなしの `rwlock_unlock_read` | `rw: read unlock of an RWLock that is not read-locked` | abort |
+| 書き込みロックなしの `rwlock_unlock_write` | `rw: write unlock of an RWLock that is not write-locked` | abort |
 | `rand_int(lo, hi)` で `lo > hi` | `rw: rand_int: lo is greater than hi` | abort |
 | 空のリストへの `await_any` | `rw: await_any of an empty list` | abort |
 | `chan_new` の容量が負 | `rw: chan_new: negative capacity` | abort |
@@ -1588,12 +1727,12 @@ def test_add() -> void:
 | ファイバーとスケジューラ | [05](../specs/05-fibers.md), [06](../specs/06-scheduler-mn.md), [19](../specs/19-fiber-lifecycle.md), [23](../specs/23-preemption.md), [24](../specs/24-park-after-save.md) |
 | 文字列と Bytes | [07](../specs/07-string-builtins.md), [08](../specs/08-bytes-type.md), [18](../specs/18-string-search.md), [28](../specs/28-string-builtins.md), [55](../specs/55-string-extras.md) |
 | コレクション | [09](../specs/09-list-type.md), [22](../specs/22-generic-list.md), [29](../specs/29-list-syntax.md), [31](../specs/31-dict.md), [36](../specs/36-dict-literals.md), [37](../specs/37-tuples.md) |
-| Option / Result / match | [10](../specs/10-option-type.md), [11](../specs/11-result-type.md), [30](../specs/30-generic-option-result.md), [38](../specs/38-value-match.md), [72](../specs/72-error-handling.md) |
+| Option / Result / match | [10](../specs/10-option-type.md), [11](../specs/11-result-type.md), [30](../specs/30-generic-option-result.md), [38](../specs/38-value-match.md), [74](../specs/74-tuple-patterns.md), [75](../specs/75-match-exhaustiveness.md), [77](../specs/77-enums.md), [79](../specs/79-error-handling.md) |
 | 構文 | [13](../specs/13-for-range-loop.md), [14](../specs/14-ternary-expr.md), [27](../specs/27-compound-assignment.md), [32](../specs/32-local-inference.md), [34](../specs/34-fstrings.md), [35](../specs/35-constants.md), [41](../specs/41-default-keyword-args.md), [47](../specs/47-with-defer.md) |
 | レコード・関数値・クロージャ | [20](../specs/20-records.md), [21](../specs/21-function-values.md), [33](../specs/33-methods.md), [71](../specs/71-closures.md) |
 | 変換と演算 | [26](../specs/26-conversions.md), [42](../specs/42-checked-division.md) |
 | モジュール | [17](../specs/17-namespaced-imports.md), [54](../specs/54-stdlib-bufio.md) |
-| 並行処理 | [39](../specs/39-sleep-and-clocks.md), [44](../specs/44-channels.md), [45](../specs/45-await-all-any.md), [46](../specs/46-mutex.md) |
+| 並行処理 | [39](../specs/39-sleep-and-clocks.md), [44](../specs/44-channels.md), [45](../specs/45-await-all-any.md), [46](../specs/46-mutex.md), [76](../specs/76-rwlock-condvar.md), [78](../specs/78-select.md) |
 | I/O とネットワーク | [12](../specs/12-netpoller-tcp.md), [15](../specs/15-file-io.md), [16](../specs/16-async-file-io.md), [25](../specs/25-blocking-fd-offload.md), [50](../specs/50-dial-listen-open.md), [51](../specs/51-io-errors.md), [52](../specs/52-write-all.md), [53](../specs/53-io-timeouts.md), [56](../specs/56-socket-options.md), [69](../specs/69-udp.md) |
 | OS・プロセス・ファイルシステム | [40](../specs/40-os-api.md), [43](../specs/43-random.md), [57](../specs/57-signals-graceful-shutdown.md), [59](../specs/59-fs-path.md), [61](../specs/61-process.md) |
 | 標準ライブラリ・Web | [58](../specs/58-json.md), [60](../specs/60-log.md), [62](../specs/62-url-web-requests.md), [63](../specs/63-web-static-middleware.md), [64](../specs/64-web-keepalive.md), [65](../specs/65-web-chunked-requests.md), [66](../specs/66-template.md) |

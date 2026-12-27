@@ -11,17 +11,78 @@ A single diagnostic is raised via CompileError on the first error.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from pathlib import Path
+from typing import Callable, Dict, List, Optional, Tuple, Union
 
 from . import ast_nodes as A
 from . import types as T
 from .diagnostics import CompileError, Diagnostic, conversion_hint, did_you_mean
-from .loader import LoadedProgram
+from .loader import LoadedProgram, stdlib_dir
 
 
 # A function is identified by (module, name). The entry (root) module uses
 # module=None; imported modules use their import name. See spec 17.
 FuncKey = Tuple[Optional[str], str]
+
+
+# ---------- match exhaustiveness (spec 75) ----------
+# A pattern is ("any",), ("lit", value), or ("tuple", [patterns]).
+_Pat = tuple
+
+
+def _pattern_of(p: object, key: Callable[[A.Expr], object]) -> _Pat:
+    """An element of a value / tuple pattern as a _Pat; `key` gives a
+    literal pattern's value."""
+    if isinstance(p, A.TuplePattern):
+        return ("tuple", [_pattern_of(e, key) for e in p.elems])
+    if isinstance(p, A.Name):
+        return ("any",)   # `_` or a binding
+    return ("lit", key(p))  # type: ignore[arg-type]
+
+
+def _show(ty: T.Type, value: object = None) -> str:
+    if value is None:
+        return "_"
+    if ty is T.BOOL:
+        return "true" if value else "false"
+    if isinstance(ty, T.EnumType):
+        return f"{ty.name}.{ty.variants[value]}"  # type: ignore[index]
+    return repr(value)
+
+
+def _missing_case(rows: List[List[_Pat]], tys: List[T.Type]) -> Optional[List[str]]:
+    """A value, one shown pattern per column of `tys`, that no row of the
+    pattern matrix matches, or None when the rows cover every value.
+    bool, enums, and tuples are finite here; int and string have values no
+    list of literals covers, so only `_` / a binding covers them."""
+    if not tys:
+        return None if rows else []
+    ty, rest = tys[0], tys[1:]
+    if isinstance(ty, T.TupleType):
+        n = len(ty.elems)
+        expanded = [
+            (r[0][1] if r[0][0] == "tuple" else [("any",)] * n) + r[1:]
+            for r in rows
+        ]
+        w = _missing_case(expanded, list(ty.elems) + rest)
+        if w is None:
+            return None
+        return ["(" + ", ".join(w[:n]) + ")"] + w[n:]
+    if ty is T.BOOL or isinstance(ty, T.EnumType):
+        cases: List[object] = [True, False] if ty is T.BOOL else list(range(len(ty.variants)))  # type: ignore[union-attr]
+        for c in cases:
+            spec = [r[1:] for r in rows if r[0][0] == "any" or (r[0][0] == "lit" and r[0][1] == c)]
+            w = _missing_case(spec, rest)
+            if w is not None:
+                return [_show(ty, c)] + w
+        return None
+    default = [r[1:] for r in rows if r[0][0] == "any"]
+    w = _missing_case(default, rest)
+    return None if w is None else [_show(ty)] + w
+
+
+# A user-declared named type: a record (spec 20) or an enum (spec 77).
+_UserType = Union[T.ClassType, T.EnumType]
 
 
 @dataclass
@@ -52,9 +113,20 @@ class _ClosureCtx:
 
 
 @dataclass
+class _Frame:
+    """A function or closure body being checked: the locals it declares
+    (name, line, col) and the names read in it, for the unused-variable
+    warning (spec 73)."""
+    decls: List[Tuple[str, int, int]] = field(default_factory=list)
+    used: set = field(default_factory=set)
+
+
+@dataclass
 class SemaResult:
     filename: str
     functions: Dict[FuncKey, FuncSig]
+    # Warnings (spec 73), in source order per function. Each has a `code`.
+    warnings: List[Diagnostic] = field(default_factory=list)
     # id(expr_node) -> Type. We use object identity to avoid dataclass hash issues.
     expr_types: Dict[int, T.Type] = field(default_factory=dict)
     # (module, func_name, var_name) -> declared Type
@@ -114,6 +186,8 @@ _BUILTIN_FUNCS: frozenset[str] = frozenset({
     "chan_new", "chan_send", "chan_recv", "chan_close",
     "await_all", "await_any",
     "mutex_new", "mutex_lock", "mutex_unlock", "mutex_try_lock",
+    "rwlock_new", "rwlock_lock_read", "rwlock_unlock_read", "rwlock_lock_write", "rwlock_unlock_write",
+    "cond_new", "cond_wait", "cond_signal", "cond_broadcast",
     "os_args", "os_getenv", "os_setenv", "os_exit", "os_getcwd", "os_chdir",
     "dial", "listen", "accept", "open", "local_addr", "peer_addr",
     "last_error", "error_name", "error_message", "set_last_error",
@@ -175,6 +249,16 @@ _SIMPLE_BUILTIN_SIGS: Dict[str, Tuple[Tuple[T.Type, ...], T.Type]] = {
     "mutex_lock": ((T.MUTEX,), T.VOID),
     "mutex_unlock": ((T.MUTEX,), T.VOID),
     "mutex_try_lock": ((T.MUTEX,), T.BOOL),
+    # spec 76
+    "rwlock_new": ((), T.RWLOCK),
+    "rwlock_lock_read": ((T.RWLOCK,), T.VOID),
+    "rwlock_unlock_read": ((T.RWLOCK,), T.VOID),
+    "rwlock_lock_write": ((T.RWLOCK,), T.VOID),
+    "rwlock_unlock_write": ((T.RWLOCK,), T.VOID),
+    "cond_new": ((), T.CONDVAR),
+    "cond_wait": ((T.CONDVAR, T.MUTEX), T.VOID),
+    "cond_signal": ((T.CONDVAR,), T.VOID),
+    "cond_broadcast": ((T.CONDVAR,), T.VOID),
     # spec 40
     "os_args": ((), T.list_of(T.STRING)),
     "os_getenv": ((T.STRING,), T.option_of(T.STRING)),
@@ -240,6 +324,8 @@ _BUILTIN_TYPES: Dict[str, T.Type] = {
     "string": T.STRING,
     "Bytes": T.BYTES,
     "Mutex": T.MUTEX,
+    "RWLock": T.RWLOCK,
+    "CondVar": T.CONDVAR,
     "List[int]": T.LIST_INT,
     "Option[int]": T.OPTION_INT,
     "Result[int, int]": T.RESULT_INT_INT,
@@ -261,14 +347,17 @@ class Sema:
         # Closures being checked, innermost last (spec 71).
         self._closure_stack: List[_ClosureCtx] = []
         self._closure_counter = 0
+        # Function / closure bodies being checked, innermost last (spec 73).
+        self._frames: List[_Frame] = []
         # User-declared type aliases (name -> resolved concrete Type), one map
         # per module. Aliases are module-local: type-alias import is a Non-Goal,
         # so `type_alias_map` always points at the current module's map.
         self._aliases_by_module: Dict[Optional[str], Dict[str, T.Type]] = {}
         self.type_alias_map: Dict[str, T.Type] = {}
         # Record types per module (spec 20); `class_map` is the current one.
-        self._classes_by_module: Dict[Optional[str], Dict[str, T.ClassType]] = {}
-        self.class_map: Dict[str, T.ClassType] = {}
+        # Enums (spec 77) share these tables: a type name is a class or an enum.
+        self._classes_by_module: Dict[Optional[str], Dict[str, _UserType]] = {}
+        self.class_map: Dict[str, _UserType] = {}
         # Constants per module (local name -> (definition, type)), spec 35.
         self._consts_by_module: Dict[Optional[str], Dict[str, Tuple[A.ConstDef, T.Type]]] = {}
         self.const_map: Dict[str, Tuple[A.ConstDef, T.Type]] = {}
@@ -400,6 +489,23 @@ class Sema:
                         f"class name `{cdef.name}` collides with a builtin",
                     ))
                 self.class_map[cdef.name] = T.ClassType(cdef.name, mod_name)
+            for edef in mod.enums:
+                if edef.name in self.class_map:
+                    raise CompileError(Diagnostic(
+                        self.filename, edef.line, edef.col, len(edef.name),
+                        f"duplicate type: {edef.name}",
+                    ))
+                if edef.name in _BUILTIN_FUNCS:
+                    raise CompileError(Diagnostic(
+                        self.filename, edef.line, edef.col, len(edef.name),
+                        f"enum name `{edef.name}` collides with a builtin",
+                    ))
+                if not edef.variants:
+                    raise CompileError(Diagnostic(
+                        self.filename, edef.line, edef.col, len(edef.name),
+                        f"enum {edef.name} has no variants",
+                    ))
+                self.class_map[edef.name] = T.EnumType(edef.name, mod_name, edef.variants)
 
         # Import qualifiers, and classes brought in by `from x import C`.
         for mod_name, mod in self._all_modules:
@@ -428,6 +534,7 @@ class Sema:
             self._enter_module(mod_name)
             for cdef in mod.classes:
                 cls = self.class_map[cdef.name]
+                assert isinstance(cls, T.ClassType)
                 for fdecl in cdef.fields:
                     if cls.field_index(fdecl.name) is not None:
                         raise CompileError(Diagnostic(
@@ -468,7 +575,8 @@ class Sema:
                 if fn.name in self.class_map:
                     raise CompileError(Diagnostic(
                         self.filename, fn.line, fn.col, len(fn.name),
-                        f"`{fn.name}` is already a class",
+                        f"`{fn.name}` is already "
+                        + ("an enum" if isinstance(self.class_map[fn.name], T.EnumType) else "a class"),
                     ))
                 if key in self.result.functions:
                     raise CompileError(Diagnostic(
@@ -575,7 +683,7 @@ class Sema:
                         ))
                     self.const_map[local] = src[src_name]
 
-    def _qualified_class(self, qualifier: str, name: str, line: int, col: int) -> T.ClassType:
+    def _qualified_class(self, qualifier: str, name: str, line: int, col: int) -> _UserType:
         """Resolve `qualifier.Name` to a class of an imported module."""
         if qualifier not in self._import_env:
             raise CompileError(Diagnostic(
@@ -678,7 +786,7 @@ class Sema:
                 inner = getattr(s, attr, None)
                 if isinstance(inner, list):
                     self._reject_nested_defer(inner, False)
-            if isinstance(s, A.ValueMatch):
+            if isinstance(s, (A.ValueMatch, A.SelectStmt)):
                 for arm in s.arms:
                     self._reject_nested_defer(arm.body, False)
 
@@ -686,8 +794,33 @@ class Sema:
     def _note_use(self, name: str) -> None:
         """A read of local `name`: inside a closure, a name from the
         enclosing function becomes a capture."""
+        for fr in self._frames:
+            fr.used.add(name)
         if self._closure_stack and name in self._closure_stack[-1].candidates:
             self._closure_stack[-1].used.add(name)
+
+    # ---------- warnings (spec 73) ----------
+    def _in_stdlib(self) -> bool:
+        """The stdlib's warnings are not the user's to fix."""
+        return Path(self.filename).resolve().parent == stdlib_dir().resolve()
+
+    def _note_decl(self, name: str, line: int, col: int) -> None:
+        """A local declared by `x: T = e`, `x = e`, or tuple unpacking."""
+        if self._frames and not name.startswith("_"):
+            self._frames[-1].decls.append((name, line, col))
+
+    def _pop_frame(self) -> None:
+        fr = self._frames.pop()
+        if self._in_stdlib():
+            return
+        for name, line, col in fr.decls:
+            if name not in fr.used:
+                self.result.warnings.append(Diagnostic(
+                    self.filename, line, col, len(name),
+                    f"unused variable `{name}`", severity="warning",
+                    help=f"remove it, or name it `_{name}` if it is unused on purpose",
+                    code="unused-variable",
+                ))
 
     def _reject_captured_assign(self, stmt: A.Stmt) -> None:
         if not self._closure_stack:
@@ -709,7 +842,7 @@ class Sema:
                 ))
 
     def _check_try(self, fn: A.FuncDef, expr: A.TryExpr, locals_: Dict[str, T.Type]) -> T.Type:
-        """`x?` (spec 72): the payload of `Some` / `Ok`; `None` / `Err(e)`
+        """`x?` (spec 79): the payload of `Some` / `Ok`; `None` / `Err(e)`
         returns from the enclosing function, which must return an Option, or
         a Result with the same error type."""
         tgt = self._check_expr(fn, expr.target, locals_)
@@ -768,6 +901,7 @@ class Sema:
             self.result.local_types[(self.current_module, qual, pn)] = pt
         ctx = _ClosureCtx(set(candidates), set())
         self._closure_stack.append(ctx)
+        self._frames.append(_Frame())
         saved_loops, saved_defer = self._loop_depth, self._in_defer
         self._loop_depth = 0   # break / continue do not cross into a closure
         self._in_defer = 0
@@ -777,6 +911,7 @@ class Sema:
         finally:
             self._closure_stack.pop()
             self._loop_depth, self._in_defer = saved_loops, saved_defer
+        self._pop_frame()
         if ret is not T.VOID and not ended:
             raise CompileError(Diagnostic(self.filename, line, col, max(1, len(label)),
                                           f"function `{label}` does not return on all paths"))
@@ -799,7 +934,9 @@ class Sema:
         for pname, pty in sig.params:
             locals_[pname] = pty
             self.result.local_types[(self.current_module, fn.name, pname)] = pty
+        self._frames.append(_Frame())
         ended = self._check_block(fn, fn.body, locals_, sig.return_type)
+        self._pop_frame()
         if sig.return_type is not T.VOID and not ended:
             raise CompileError(Diagnostic(
                 self.filename, fn.line, fn.col, len(fn.name),
@@ -875,6 +1012,8 @@ class Sema:
             locals_[stmt.name] = declared
             self.result.local_types[(self.current_module, fn.name, stmt.name)] = declared
             self.result.decl_types[id(stmt)] = declared
+            if not stmt.implicit:
+                self._note_decl(stmt.name, stmt.line, stmt.col)
             return False
 
         if isinstance(stmt, A.Assign):
@@ -902,6 +1041,9 @@ class Sema:
 
         if isinstance(stmt, A.ValueMatch):
             return self._check_value_match(fn, stmt, locals_, ret_ty)
+
+        if isinstance(stmt, A.SelectStmt):
+            return self._check_select(fn, stmt, locals_, ret_ty)
 
         if isinstance(stmt, A.Defer):
             self._in_defer += 1
@@ -1320,7 +1462,7 @@ class Sema:
                         self.filename, expr.line, expr.col, len(op),
                         f"`{op}` requires same type, found `{lt}` and `{rt}`",
                     ))
-                if lt not in (T.INT, T.FLOAT, T.BOOL, T.STRING, T.BYTES):
+                if lt not in (T.INT, T.FLOAT, T.BOOL, T.STRING, T.BYTES) and not isinstance(lt, T.EnumType):
                     raise CompileError(Diagnostic(
                         self.filename, expr.line, expr.col, len(op),
                         f"cannot compare `{lt}` with `{op}`",
@@ -1347,6 +1489,10 @@ class Sema:
             ))
         if isinstance(expr, A.Call):
             return self._check_call(fn, expr, locals_)
+        if isinstance(expr, A.FieldAccess):
+            enum_ty = self._enum_of(expr.obj, locals_)
+            if enum_ty is not None:
+                return self._enum_variant(enum_ty, expr)
         if (
             isinstance(expr, A.FieldAccess)
             and isinstance(expr.obj, A.Name)
@@ -2006,10 +2152,16 @@ class Sema:
         return self._check_user_call(fn, call, locals_)
 
     def _check_constructor(
-        self, fn: A.FuncDef, call: A.Call, locals_: Dict[str, T.Type], cls: T.ClassType
+        self, fn: A.FuncDef, call: A.Call, locals_: Dict[str, T.Type], cls: _UserType
     ) -> T.Type:
         """`ClassName(args...)`: one positional argument per field (spec 20);
         fields may also be passed by keyword (spec 41)."""
+        if isinstance(cls, T.EnumType):
+            raise CompileError(Diagnostic(
+                self.filename, call.line, call.col, len(call.callee),
+                f"enum `{cls.name}` cannot be called; use one of its variants, "
+                f"like `{call.callee}.{cls.variants[0]}`",
+            ))
         field_params = [A.Param(fname, A.TypeName("int", 0, 0), call.line, call.col)
                         for fname, _ in cls.fields]
         call.args = self._bind_args(call.args, field_params, str(cls), call.line, call.col)
@@ -2041,6 +2193,40 @@ class Sema:
     def _members(cls: T.ClassType) -> List[str]:
         return [*(f for f, _ in cls.fields), *cls.methods]
 
+    def _enum_of(self, obj: A.Expr, locals_: Dict[str, T.Type]) -> Optional[T.EnumType]:
+        """The enum `obj` names (`Enum` or `mod.Enum`) when it is one, for a
+        variant access `obj.Variant` (spec 77)."""
+        found: Optional[_UserType] = None
+        if isinstance(obj, A.Name) and obj.name not in locals_:
+            found = self.class_map.get(obj.name)
+        elif (isinstance(obj, A.FieldAccess) and isinstance(obj.obj, A.Name)
+              and obj.obj.name not in locals_ and obj.obj.name in self._import_env):
+            found = self._classes_by_module.get(self._import_env[obj.obj.name], {}).get(obj.field)
+        return found if isinstance(found, T.EnumType) else None
+
+    def _enum_variant(self, ty: T.EnumType, expr: A.FieldAccess) -> T.Type:
+        """`Enum.Variant`: a constant of type `ty` whose value is the
+        variant's index (spec 77)."""
+        if expr.field not in ty.variants:
+            raise CompileError(Diagnostic(
+                self.filename, expr.line, expr.col, len(expr.field),
+                f"enum {ty.name} has no variant `{expr.field}`",
+                help=did_you_mean(expr.field, ty.variants),
+            ))
+        idx = ty.variants.index(expr.field)
+        self.result.const_refs[id(expr)] = A.ConstDef(
+            f"{ty.name}.{expr.field}", A.TypeName("int", expr.line, expr.col),
+            A.IntLit(idx, expr.line, expr.col), expr.line, expr.col,
+        )
+        return ty
+
+    def _pattern_key(self, p: A.Expr) -> object:
+        """The value a literal or enum-variant pattern matches."""
+        cdef = self.result.const_refs.get(id(p))
+        if cdef is not None:
+            return cdef.value.value  # type: ignore[union-attr]
+        return p.value  # type: ignore[union-attr]
+
     def _field_of(self, obj_ty: T.Type, field: str, line: int, col: int) -> Tuple[T.ClassType, T.Type]:
         """Look up `field` on a record type, or raise a diagnostic."""
         if not isinstance(obj_ty, T.ClassType):
@@ -2062,10 +2248,10 @@ class Sema:
         """match on an int / string / bool with literal, `_`, and binding
         patterns (spec 38). Returns whether every path returns."""
         tt = self._check_expr(fn, stmt.target, locals_)
-        if tt not in (T.INT, T.STRING, T.BOOL):
+        if tt not in (T.INT, T.STRING, T.BOOL) and not isinstance(tt, (T.TupleType, T.EnumType)):
             raise CompileError(Diagnostic(
                 self.filename, stmt.line, stmt.col, 5,
-                f"value patterns can only match int, string, or bool, found `{tt}`",
+                f"value patterns can only match int, string, bool, an enum, or a tuple, found `{tt}`",
             ))
         seen: set = set()
         catch_all = False
@@ -2074,6 +2260,23 @@ class Sema:
             if catch_all:
                 raise CompileError(Diagnostic(self.filename, arm.line, arm.col, 4,
                                               "unreachable case after a catch-all pattern"))
+            if arm.tuple_pats:
+                binds: Dict[str, T.Type] = {}
+                for tp in arm.tuple_pats:
+                    alt_binds: Dict[str, T.Type] = {}
+                    if self._check_tuple_pattern(fn, tp, tt, alt_binds, locals_):
+                        catch_all = True
+                    if alt_binds and len(arm.tuple_pats) > 1:
+                        raise CompileError(Diagnostic(
+                            self.filename, arm.line, arm.col, 4,
+                            "patterns joined by `|` cannot bind names",
+                            help="use `_` in place of the name, or give each pattern its own `case`",
+                        ))
+                    binds.update(alt_binds)
+                arm_locals = dict(locals_)
+                arm_locals.update(binds)
+                all_return = self._check_block(fn, arm.body, arm_locals, ret_ty) and all_return
+                continue
             for p in arm.patterns:
                 pt = self._check_expr(fn, p, locals_)
                 if pt != tt:
@@ -2081,10 +2284,10 @@ class Sema:
                         self.filename, arm.line, arm.col, 4,
                         f"pattern of type `{pt}` cannot match a `{tt}`",
                     ))
-                key = p.value  # type: ignore[attr-defined]
+                key = self._pattern_key(p)
                 if key in seen:
                     raise CompileError(Diagnostic(self.filename, arm.line, arm.col, 4,
-                                                  f"duplicate pattern {key!r}"))
+                                                  f"duplicate pattern {_show(tt, key)}"))
                 seen.add(key)
             arm_locals = dict(locals_)
             if not arm.patterns:
@@ -2097,8 +2300,80 @@ class Sema:
                         ))
                     arm_locals[arm.bind] = tt
             all_return = self._check_block(fn, arm.body, arm_locals, ret_ty) and all_return
-        exhaustive = catch_all or (tt is T.BOOL and seen == {True, False})
-        return exhaustive and all_return
+        rows: List[_Pat] = []
+        for arm in stmt.arms:
+            if arm.tuple_pats:
+                rows.extend(_pattern_of(tp, self._pattern_key) for tp in arm.tuple_pats)
+            elif arm.patterns:
+                rows.extend(("lit", self._pattern_key(p)) for p in arm.patterns)
+            else:
+                rows.append(("any",))
+        missing = _missing_case([[r] for r in rows], [tt])
+        if missing is not None and not self._in_stdlib():
+            self.result.warnings.append(Diagnostic(
+                self.filename, stmt.line, stmt.col, 5,
+                f"match does not cover every `{tt}` value" if set(missing[0]) <= set("_(), ")
+                else f"match does not cover every value: `{missing[0]}` is not matched",
+                severity="warning",
+                help="add a `case _:` arm, or a `case` for the missing values",
+                code="non-exhaustive-match",
+            ))
+        return missing is None and all_return
+
+    def _check_select(self, fn: A.FuncDef, stmt: A.SelectStmt,
+                      locals_: Dict[str, T.Type], ret_ty: T.Type) -> bool:
+        """select over channel receives (spec 78). Exactly one arm runs, so
+        it returns when every arm does."""
+        all_return = True
+        for arm in stmt.arms:
+            arm_locals = dict(locals_)
+            if arm.chan is not None:
+                ct = self._check_expr(fn, arm.chan, locals_)
+                if not isinstance(ct, T.ChannelType):
+                    raise CompileError(Diagnostic(
+                        self.filename, arm.line, arm.col, 4,
+                        f"chan_recv in a select needs a Channel, found `{ct}`",
+                    ))
+                if arm.bind is not None:
+                    if arm.bind in locals_:
+                        raise CompileError(Diagnostic(
+                            self.filename, arm.line, arm.col, 4,
+                            f"variable `{arm.bind}` already declared",
+                        ))
+                    arm_locals[arm.bind] = T.option_of(ct.elem)
+            all_return = self._check_block(fn, arm.body, arm_locals, ret_ty) and all_return
+        return all_return
+
+    def _check_tuple_pattern(self, fn: A.FuncDef, pat: A.TuplePattern, ty: T.Type,
+                             binds: Dict[str, T.Type], locals_: Dict[str, T.Type]) -> bool:
+        """Check `pat` against a value of type `ty` and collect its bindings
+        into `binds` (spec 74). Returns whether it matches every value."""
+        if not isinstance(ty, T.TupleType):
+            raise CompileError(Diagnostic(self.filename, pat.line, pat.col, 1,
+                                          f"a tuple pattern cannot match a `{ty}`"))
+        if len(pat.elems) != len(ty.elems):
+            raise CompileError(Diagnostic(
+                self.filename, pat.line, pat.col, 1,
+                f"tuple pattern has {len(pat.elems)} elements, but the value is `{ty}`",
+            ))
+        irrefutable = True
+        for p, et in zip(pat.elems, ty.elems, strict=True):
+            if isinstance(p, A.TuplePattern):
+                irrefutable = self._check_tuple_pattern(fn, p, et, binds, locals_) and irrefutable
+            elif isinstance(p, A.Name):
+                if p.name == "_":
+                    continue
+                if p.name in binds or p.name in locals_:
+                    raise CompileError(Diagnostic(self.filename, p.line, p.col, len(p.name),
+                                                  f"variable `{p.name}` already declared"))
+                binds[p.name] = et
+            else:
+                pt = self._check_expr(fn, p, locals_)
+                if pt != et:
+                    raise CompileError(Diagnostic(self.filename, p.line, p.col, 1,
+                                                  f"pattern of type `{pt}` cannot match a `{et}`"))
+                irrefutable = False
+        return irrefutable
 
     def _declare_by_assignment(self, fn: A.FuncDef, stmt: A.Assign,
                                locals_: Dict[str, T.Type]) -> bool:
@@ -2133,6 +2408,7 @@ class Sema:
         locals_[stmt.name] = ty
         self.result.local_types[(self.current_module, fn.name, stmt.name)] = ty
         self.result.decl_types[id(stmt)] = ty
+        self._note_decl(stmt.name, stmt.line, stmt.col)
         return False
 
     def _check_dict_builtin(self, fn: A.FuncDef, call: A.Call, locals_: Dict[str, T.Type]) -> T.Type:

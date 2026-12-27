@@ -1,4 +1,4 @@
-# 72. Error handling RFC: `Result` over exceptions, and `?`
+# 79. Error handling RFC: `Result` over exceptions, and `?`
 
 Issues: #14, #68
 

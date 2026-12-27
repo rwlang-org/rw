@@ -71,7 +71,7 @@ from json import Value, parse  # parse(...), Value
 
 ## Conventions shared across modules
 
-These follow the error-handling guidelines in [spec 72](specs/72-error-handling.md). Inside a function that itself returns an `Option` or a `Result[_, string]`, `?` forwards a failure: `v = json.parse(text)?`.
+These follow the error-handling guidelines in [spec 79](specs/79-error-handling.md). Inside a function that itself returns an `Option` or a `Result[_, string]`, `?` forwards a failure: `v = json.parse(text)?`.
 
 ### "Maybe" is `Option`
 

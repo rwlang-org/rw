@@ -71,7 +71,7 @@ from json import Value, parse  # parse(...), Value
 
 ## モジュール共通の約束事
 
-これらは [spec 72](../specs/72-error-handling.md) のエラー処理ガイドラインに従っています。`Option` や `Result[_, string]` を返す関数の中では、`?` で失敗を伝播できます（`v = json.parse(text)?`）。
+これらは [spec 79](../specs/79-error-handling.md) のエラー処理ガイドラインに従っています。`Option` や `Result[_, string]` を返す関数の中では、`?` で失敗を伝播できます（`v = json.parse(text)?`）。
 
 ### 「無いかもしれない」は `Option`
 

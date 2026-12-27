@@ -33,7 +33,7 @@ Grammar (informal):
 
 from __future__ import annotations
 
-from typing import List, Optional
+from typing import List, Optional, Union
 
 from . import ast_nodes as A
 from .lexer import LexerError, Token, TokenKind, tokenize
@@ -132,9 +132,9 @@ class Parser:
         self.skip_newlines()
         while self.cur.kind != TokenKind.EOF:
             if self.cur.kind in (TokenKind.KW_IMPORT, TokenKind.KW_FROM):
-                if mod.functions or mod.type_aliases or mod.classes or mod.constants:
+                if mod.functions or mod.type_aliases or mod.classes or mod.constants or mod.enums:
                     raise ParserError(
-                        "import must appear before any 'def', 'type', 'class', or constant",
+                        "import must appear before any 'def', 'type', 'class', 'enum', or constant",
                         self.cur.line,
                         self.cur.col,
                         max(1, len(self.cur.value)),
@@ -148,11 +148,13 @@ class Parser:
                 cdef = self.parse_class_def()
                 mod.classes.append(cdef)
                 mod.functions.extend(cdef.method_defs)
+            elif self.cur.kind == TokenKind.KW_ENUM:
+                mod.enums.append(self.parse_enum_def())
             elif self.cur.kind == TokenKind.IDENT and self.peek(1).kind == TokenKind.COLON:
                 mod.constants.append(self.parse_const_def())
             else:
                 raise ParserError(
-                    "expected 'import', 'def', 'type', 'class', or a constant at module level",
+                    "expected 'import', 'def', 'type', 'class', 'enum', or a constant at module level",
                     self.cur.line,
                     self.cur.col,
                     max(1, len(self.cur.value)),
@@ -246,6 +248,29 @@ class Parser:
         self.eat(TokenKind.DEDENT)
         return A.ClassDef(name_tok.value, fields, kw.line, kw.col,
                           methods=methods, method_defs=method_defs)
+
+    # ------- enums (spec 77) -------
+    def parse_enum_def(self) -> A.EnumDef:
+        kw = self.eat(TokenKind.KW_ENUM, "'enum'")
+        name_tok = self.eat(TokenKind.IDENT, "enum name")
+        self.eat(TokenKind.COLON, "':' to start enum body")
+        self.eat(TokenKind.NEWLINE)
+        self.eat(TokenKind.INDENT, "indented block of variants")
+        variants: List[str] = []
+        pos: List[tuple] = []
+        while self.cur.kind != TokenKind.DEDENT:
+            if self.cur.kind == TokenKind.NEWLINE:
+                self.i += 1
+                continue
+            v_tok = self.eat(TokenKind.IDENT, "variant name")
+            if v_tok.value in variants:
+                raise ParserError(f"duplicate variant `{v_tok.value}` in enum {name_tok.value}",
+                                  v_tok.line, v_tok.col, len(v_tok.value))
+            variants.append(v_tok.value)
+            pos.append((v_tok.line, v_tok.col))
+            self.eat(TokenKind.NEWLINE)
+        self.eat(TokenKind.DEDENT)
+        return A.EnumDef(name_tok.value, variants, kw.line, kw.col, pos)
 
     def _parse_method(self, class_name: str) -> A.FuncDef:
         """`def m(self, params) -> R:` in a class body, lowered to a function
@@ -466,6 +491,9 @@ class Parser:
             return self.parse_for()
         if t.kind == TokenKind.KW_MATCH:
             return self.parse_match()
+        if (t.kind == TokenKind.IDENT and t.value == "select"
+                and self.peek(1).kind == TokenKind.COLON and self.peek(2).kind == TokenKind.NEWLINE):
+            return self.parse_select()
         if t.kind == TokenKind.KW_ASSERT:
             return self.parse_assert()
         if t.kind == TokenKind.KW_DEFER:
@@ -773,6 +801,45 @@ class Parser:
             kw.line, kw.col,
         )
 
+    def parse_select(self) -> A.SelectStmt:
+        """`select:` with `case chan_recv(e) [as name]:` arms and an optional
+        final `case _:` (spec 78)."""
+        kw = self.eat(TokenKind.IDENT)
+        self.eat(TokenKind.COLON)
+        self.eat(TokenKind.NEWLINE)
+        self.eat(TokenKind.INDENT, "indented select body")
+        arms: List[A.SelectArm] = []
+        while self.cur.kind != TokenKind.DEDENT:
+            if self.cur.kind == TokenKind.NEWLINE:
+                self.i += 1
+                continue
+            case_tok = self.eat(TokenKind.KW_CASE, "`case` arm in select body")
+            if arms and arms[-1].chan is None:
+                raise ParserError("`case _:` must be the last arm of a select",
+                                  case_tok.line, case_tok.col, 4)
+            t = self.cur
+            chan: Optional[A.Expr] = None
+            bind: Optional[str] = None
+            if t.kind == TokenKind.IDENT and t.value == "_":
+                self.i += 1
+            elif t.kind == TokenKind.IDENT and t.value == "chan_recv" and self.peek(1).kind == TokenKind.LPAREN:
+                self.i += 2
+                chan = self.parse_expr()
+                self.eat(TokenKind.RPAREN, "')' after the channel")
+                if self.match(TokenKind.KW_AS):
+                    bind = self.eat(TokenKind.IDENT, "name after 'as'").value
+            else:
+                raise ParserError("a select case must be `chan_recv(ch) as name` or `_`",
+                                  t.line, t.col, max(1, len(t.value)))
+            self.eat(TokenKind.COLON, "':' after select case")
+            self.eat(TokenKind.NEWLINE)
+            body = self.parse_block()
+            arms.append(A.SelectArm(chan, bind, body, case_tok.line, case_tok.col))
+        self.eat(TokenKind.DEDENT)
+        if not any(a.chan is not None for a in arms):
+            raise ParserError("a select needs at least one `chan_recv` case", kw.line, kw.col, 6)
+        return A.SelectStmt(arms, kw.line, kw.col)
+
     # Compound assignment operator token -> the binary operator (spec 27).
     _COMPOUND_OPS = {
         TokenKind.PLUS_ASSIGN: "+",
@@ -797,9 +864,14 @@ class Parser:
             patterns: List[A.Expr] = []
             bind: Optional[str] = None
             t = self.cur
-            if t.kind == TokenKind.IDENT:
+            tuple_pats: List[A.TuplePattern] = []
+            if t.kind == TokenKind.IDENT and self.peek(1).kind != TokenKind.DOT:
                 self.i += 1
                 bind = None if t.value == "_" else t.value
+            elif t.kind == TokenKind.LPAREN:
+                tuple_pats.append(self._parse_tuple_pattern())
+                while self.match(TokenKind.PIPE):
+                    tuple_pats.append(self._parse_tuple_pattern())
             else:
                 patterns.append(self._parse_literal_pattern())
                 while self.match(TokenKind.PIPE):
@@ -807,9 +879,29 @@ class Parser:
             self.eat(TokenKind.COLON, "':' after case pattern")
             self.eat(TokenKind.NEWLINE)
             body = self.parse_block()
-            arms.append(A.MatchArm(patterns, bind, body, case_tok.line, case_tok.col))
+            arms.append(A.MatchArm(patterns, bind, body, case_tok.line, case_tok.col, tuple_pats))
         self.eat(TokenKind.DEDENT)
         return A.ValueMatch(target, arms, kw.line, kw.col)
+
+    def _parse_tuple_pattern(self) -> A.TuplePattern:
+        """`(p1, ..., pn)` with n >= 2 (spec 74)."""
+        lp = self.eat(TokenKind.LPAREN)
+        elems: List[Union[A.Expr, A.TuplePattern]] = []
+        while True:
+            t = self.cur
+            if t.kind == TokenKind.LPAREN:
+                elems.append(self._parse_tuple_pattern())
+            elif t.kind == TokenKind.IDENT and self.peek(1).kind != TokenKind.DOT:
+                self.i += 1
+                elems.append(A.Name(t.value, t.line, t.col))
+            else:
+                elems.append(self._parse_literal_pattern())
+            if not self.match(TokenKind.COMMA) or self.cur.kind == TokenKind.RPAREN:
+                break
+        self.eat(TokenKind.RPAREN, "')' after tuple pattern")
+        if len(elems) < 2:
+            raise ParserError("a tuple pattern needs at least two elements", lp.line, lp.col, 1)
+        return A.TuplePattern(elems, lp.line, lp.col)
 
     def _parse_literal_pattern(self) -> A.Expr:
         t = self.cur
@@ -825,8 +917,16 @@ class Parser:
         if t.kind in (TokenKind.KW_TRUE, TokenKind.KW_FALSE):
             self.i += 1
             return A.BoolLit(t.kind == TokenKind.KW_TRUE, t.line, t.col)
+        if t.kind == TokenKind.IDENT and self.peek(1).kind == TokenKind.DOT:
+            # An enum variant: `Enum.Variant` or `mod.Enum.Variant` (spec 77).
+            self.i += 1
+            pat: A.Expr = A.Name(t.value, t.line, t.col)
+            while self.match(TokenKind.DOT):
+                f = self.eat(TokenKind.IDENT, "variant name after '.'")
+                pat = A.FieldAccess(pat, f.value, f.line, f.col)
+            return pat
         raise ParserError(
-            "case pattern must be an int, string, or bool literal, `_`, or a name",
+            "case pattern must be an int, string, or bool literal, an enum variant, `_`, or a name",
             t.line, t.col, max(1, len(t.value)),
         )
 
@@ -1109,7 +1209,7 @@ class Parser:
         while self.cur.kind in (TokenKind.DOT, TokenKind.LPAREN, TokenKind.LBRACK,
                                 TokenKind.QUESTION):
             if self.cur.kind == TokenKind.QUESTION:
-                # `expr?` propagates None / Err to the caller (spec 72).
+                # `expr?` propagates None / Err to the caller (spec 79).
                 q = self.cur
                 self.i += 1
                 atom = A.TryExpr(atom, q.line, q.col)

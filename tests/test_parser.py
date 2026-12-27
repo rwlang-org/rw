@@ -725,7 +725,7 @@ def test_parse_defer_requires_call():
     assert "defer must be followed by a call" in str(ei.value)
 
 
-# ----- ? error propagation (spec 72) -----
+# ----- ? error propagation (spec 79) -----
 
 def test_parse_try_postfix():
     mod = parse_src("def main() -> int:\n    x = f(1)?.n\n    y = xs[0]??\n    return 0\n")
