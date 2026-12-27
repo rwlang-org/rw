@@ -82,3 +82,32 @@ def main() -> int:
 """)
     assert r.returncode == 0, r.stderr
     assert r.stdout.splitlines() == ["timed out, then -1", "zero timeout", "-1"]
+
+
+def test_await_timeout_with_sized_integers():
+    # The payload keeps its width: u8 arithmetic wraps, i16 stays negative.
+    r = _run("""
+def slow() -> u8:
+    sleep(20)
+    return 250
+
+def neg() -> i16:
+    return -7
+
+def main() -> int:
+    f = spawn slow()
+    match await_timeout(f, 5000):
+        case Some(v):
+            print(v + 10)
+        case None:
+            print("none")
+    g = spawn neg()
+    match await_timeout(g, 5000):
+        case Some(v):
+            print(v)
+        case None:
+            print("none")
+    return 0
+""")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.splitlines() == ["4", "-7"]
