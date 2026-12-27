@@ -1,5 +1,19 @@
 # Changelog
 
+## [v0.0.15](https://github.com/rwlang-org/rw/compare/v0.0.14...v0.0.15) - 2026-12-27
+
+- ci: bump Songmu/tagpr from 1.21.2 to 1.22.0 by @dependabot[bot] in https://github.com/rwlang-org/rw/pull/246
+- ci: bump astral-sh/setup-uv from 10.2.0 to 10.4.2 by @dependabot[bot] in https://github.com/rwlang-org/rw/pull/256
+- feat: enums without payloads by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/254
+- feat: select over channel receives by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/255
+- feat: error-handling RFC (Result over exceptions) and the ? operator by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/236
+- feat: sized integer types (i8..i64, u8..u64, usize, isize) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/237
+- feat: extern "c" declarations and ptr[T] by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/238
+- feat: cooperative Future cancellation and await_timeout by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/239
+- feat: checked / saturating な整数演算とオーバーフロー方針の明文化 (#21) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/258
+- feat: 型エラーをまとめて報告する (#58) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/259
+- ci: build release binaries and the wheel, attach them to the release by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/240
+
 ## [v0.0.14](https://github.com/rwlang-org/rw/compare/v0.0.13...v0.0.14) - 2026-11-29
 
 - feat: closures (nested def and lambda, capture by value) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/231
