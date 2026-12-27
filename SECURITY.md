@@ -13,7 +13,7 @@ Only the latest minor release receives security fixes.
 If you find a security issue, **please do not report it as a public issue**. Instead, report it through one of the following channels.
 
 1. (Recommended) GitHub Security Advisory:
-   https://github.com/ryuichi1208/rw/security/advisories/new
+   https://github.com/rwlang-org/rw/security/advisories/new
 
 2. By email: `r_watanabe@ivry.jp`
 

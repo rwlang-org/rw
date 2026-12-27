@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/assets/logo.png" alt="rw logo" width="320">
 
-  [Specs](docs/specs/) | [Examples](examples/) | [Issues](https://github.com/ryuichi1208/rw/issues) | [Changelog](CHANGELOG.md)
+  [Specs](docs/specs/) | [Examples](examples/) | [Issues](https://github.com/rwlang-org/rw/issues) | [Roadmap](docs/roadmap.md) | [Changelog](CHANGELOG.md)
 </div>
 
 This is the main source code repository for **rw** — a statically typed,
@@ -11,13 +11,37 @@ contains the compiler, the C runtime, and the language specs.
 ## Why rw?
 
 - **Async first:** `spawn` / `await` and `Future[T]` are first-class. The
-  fiber runtime handles 100k+ tasks on a single thread.
+  runtime schedules 100k+ fibers over a pool of worker threads.
 - **Familiar syntax:** Indentation, `def`, `elif`, `and` / `or` / `not`,
   `true` / `false`.
-- **Static types:** All parameters, returns, and locals are annotated.
-- **LLVM backend:** Native binaries on macOS arm64 and Linux x86_64.
+- **Static types:** Parameters and returns are annotated; the types of locals
+  are inferred.
+- **LLVM backend:** Native binaries on macOS arm64 and Linux x86_64 / arm64.
+
+rw is a 0.x language: a minor release may change the syntax or the standard
+library. See the [roadmap](docs/roadmap.md) for what 0.1 covers and what is
+next.
 
 ## Quick Start
+
+With a [release build](https://github.com/rwlang-org/rw/releases) (needs clang
+and the Boehm GC, but not Python):
+
+```sh
+VERSION=0.1.0 PLATFORM=macos-arm64   # or linux-x86_64, linux-arm64
+curl -LO https://github.com/rwlang-org/rw/releases/download/v$VERSION/rw-$VERSION-$PLATFORM.tar.gz
+tar xzf rw-$VERSION-$PLATFORM.tar.gz
+export PATH="$PWD/rw-$VERSION-$PLATFORM:$PATH"
+
+cat > hello.rw <<'RW'
+def main() -> int:
+    print("hello, rw")
+    return 0
+RW
+rwc run hello.rw
+```
+
+From a source checkout:
 
 ```sh
 uv sync --extra dev
@@ -66,11 +90,10 @@ See [docs/web-framework.md](docs/web-framework.md) for the API.
 
 ## Getting Help
 
-See [Issues](https://github.com/ryuichi1208/rw/issues) and the language specs
+See [Issues](https://github.com/rwlang-org/rw/issues) and the language specs
 under [`docs/specs/`](docs/specs/).
 
 ## Contributing
 
-Contribution guidelines are tracked in
-[#71](https://github.com/ryuichi1208/rw/issues/71). For now, pick any open
-issue and send a pull request.
+See [CONTRIBUTING.md](CONTRIBUTING.md), pick any open issue, and send a pull
+request.
