@@ -130,9 +130,10 @@ of 4 or more is an error.
 - Source is UTF-8 text.
 - A comment runs from `#` to the end of the line. There are no block
   comments.
-- One statement per line. An expression cannot continue onto the next line,
-  even inside brackets, and there is no `\` line continuation. Long lists and
-  argument lists are written on one line.
+- One statement per line. Inside `()`, `[]`, and `{}`, newlines, comments, and
+  indentation are ignored, so a long expression, list, or parameter list can
+  span lines. There is no `\` line continuation; use parentheses.
+- A trailing comma is allowed in any bracketed list: `[1, 2,]`, `f(a, b,)`.
 - Blank lines and comment-only lines are ignored for indentation.
 
 ### 2.2 Indentation
@@ -1904,7 +1905,7 @@ inference, no `for`, and so on).
 | Strings and Bytes | [07](specs/07-string-builtins.md), [08](specs/08-bytes-type.md), [18](specs/18-string-search.md), [28](specs/28-string-builtins.md), [55](specs/55-string-extras.md) |
 | Collections | [09](specs/09-list-type.md), [22](specs/22-generic-list.md), [29](specs/29-list-syntax.md), [31](specs/31-dict.md), [36](specs/36-dict-literals.md), [37](specs/37-tuples.md) |
 | Option / Result / match | [10](specs/10-option-type.md), [11](specs/11-result-type.md), [30](specs/30-generic-option-result.md), [38](specs/38-value-match.md), [74](specs/74-tuple-patterns.md), [75](specs/75-match-exhaustiveness.md), [77](specs/77-enums.md), [79](specs/79-error-handling.md) |
-| Syntax | [13](specs/13-for-range-loop.md), [14](specs/14-ternary-expr.md), [27](specs/27-compound-assignment.md), [32](specs/32-local-inference.md), [34](specs/34-fstrings.md), [35](specs/35-constants.md), [41](specs/41-default-keyword-args.md), [47](specs/47-with-defer.md) |
+| Syntax | [13](specs/13-for-range-loop.md), [14](specs/14-ternary-expr.md), [27](specs/27-compound-assignment.md), [32](specs/32-local-inference.md), [34](specs/34-fstrings.md), [35](specs/35-constants.md), [41](specs/41-default-keyword-args.md), [47](specs/47-with-defer.md), [85](specs/85-multi-line-brackets.md) |
 | Records, function values, closures | [20](specs/20-records.md), [21](specs/21-function-values.md), [33](specs/33-methods.md), [71](specs/71-closures.md) |
 | Conversions and arithmetic | [26](specs/26-conversions.md), [42](specs/42-checked-division.md), [80](specs/80-sized-integers.md), [83](specs/83-overflow-arithmetic.md) |
 | C interop | [81](specs/81-extern-c.md) |

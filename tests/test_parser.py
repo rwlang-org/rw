@@ -761,3 +761,40 @@ def test_extern_parse_errors(src, msg):
     with pytest.raises(ParserError) as ei:
         parse_src(src)
     assert msg in ei.value.message
+
+
+# ----- trailing commas (spec 85) -----
+
+@pytest.mark.parametrize("line", [
+    "x = [1, 2{c}]",
+    "x = {{1: 2{c}}}",
+    "x = (1, 2{c})",
+    "x = f(1, b=2{c})",
+    "x: tuple[int, int{c}] = y",
+    "x: Dict[int, int{c}] = y",
+    "x: Result[string, int{c}] = y",
+    "x: Callable[[int{c}], int{c}] = y",
+])
+def test_trailing_comma_is_ignored(line):
+    def body(comma: str):
+        return parse_src("def f(a: int, b: int" + comma + ") -> void:\n    " + line.format(c=comma) + "\n")
+
+    def shape(node):
+        if isinstance(node, list):
+            return [shape(n) for n in node]
+        if hasattr(node, "__dataclass_fields__"):
+            return (type(node).__name__, {k: shape(v) for k, v in vars(node).items() if k not in ("line", "col")})
+        return node
+
+    assert shape(body(",")) == shape(body(""))
+
+
+@pytest.mark.parametrize("expr, msg", [
+    ("(1,)", "a tuple needs at least two elements"),
+    ("[,]", "unexpected token in expression: COMMA"),
+    ("f(,)", "unexpected token in expression: COMMA"),
+    ("[1,,]", "unexpected token in expression: COMMA"),
+])
+def test_bad_commas(expr, msg):
+    with pytest.raises(ParserError, match=msg):
+        parse_src(f"def f() -> void:\n    x = {expr}\n")
