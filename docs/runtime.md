@@ -236,7 +236,7 @@ A function value is the two words `{i8* code, i8* env}` (Details: spec 21, 71).
 | `rw_*` | C functions and variables exported by the runtime (`rw_str_concat`, `rw_preempt_flag`, ...) |
 | `rw_user_<name>` | user function in the entry module |
 | `rw_user_<module>.<name>` | function in an imported module. `.` cannot appear in an rw identifier, so it never collides |
-| `rw_trampoline_<callee>` | spawn trampoline, one per callee |
+| `rw_trampoline_<callee>` | spawn trampoline, one per callee (`rw_trampoline_fnval` for function values, one per type) |
 | `rw_closure_<name>` | closure code |
 | `rw_fnval_<name>` | thunk that turns a top-level function into a value (internal) |
 | `.str.N` | string literal (private constant) |
@@ -270,7 +270,7 @@ caller:                                        rw_trampoline_f(i8* args):
                                                  return r
 ```
 
-`rw_spawn_<T>` and `rw_await_<T>` come in five flavors by return type: `i64` / `f64` / `bool` / `str` / `void`. `Bytes` uses `str`. A function returning any other type (record, list, ...) cannot be spawned; irgen raises `RuntimeError`. A `spawn` used as an expression statement (its Future discarded) is immediately followed by `rw_detach(fut)` (Details: spec 19).
+`rw_spawn_<T>` and `rw_await_<T>` come in five flavors by return type: `i64` / `f64` / `bool` / `str` / `void`. `Bytes` uses `str`. A result of any other type (record, list, ...) is copied to a GC box whose address travels as the pointer of a `str` (Details: spec 86). A `spawn` used as an expression statement (its Future discarded) is immediately followed by `rw_detach(fut)` (Details: spec 19).
 
 ---
 

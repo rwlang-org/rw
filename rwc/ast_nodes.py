@@ -188,7 +188,7 @@ class Call:
 
 @dataclass
 class SpawnExpr:
-    call: Call         # spawn target must be a call
+    call: "Union[Call, CallValue]"  # spawn target must be a call
     line: int
     col: int
 

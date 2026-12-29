@@ -71,6 +71,6 @@ def test_nested_def_defaults_and_redefinition():
     assert "already defined" in err("    f = 1\n    def f() -> void:\n        print(1)\n")
 
 
-def test_spawning_a_closure_is_rejected():
-    msg = err("    def f() -> int:\n        return 1\n    fut = spawn f()\n")
-    assert "cannot spawn a function value" in msg
+def test_spawning_a_closure_is_checked_like_a_call():
+    msg = err("    def f(x: int) -> int:\n        return x\n    fut = spawn f()\n")
+    assert "`f` expects 1 argument(s), got 0" in msg

@@ -1212,7 +1212,7 @@ class Parser:
             self.i += 1
             # spawn must be followed by a call expression
             atom = self.parse_atom_postfix()
-            if not isinstance(atom, A.Call):
+            if not isinstance(atom, (A.Call, A.CallValue)):
                 raise ParserError(
                     "'spawn' must be followed by a function call",
                     t.line,

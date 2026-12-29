@@ -1975,38 +1975,20 @@ class Sema:
             _, fty = self._field_of(obj_ty, expr.field, expr.line, expr.col)
             return fty
         if isinstance(expr, A.SpawnExpr):
-            # spawn requires a user-defined function call.
+            # The target is a call of a user function, a method, or a function
+            # value (spec 86); not of a builtin or a constructor.
             call = expr.call
-            if (call.module is not None and call.module in locals_) or (
-                call.module is None and isinstance(locals_.get(call.callee), T.FunctionType)
+            if isinstance(call, A.Call) and not (
+                call.module in locals_ if call.module is not None
+                else isinstance(locals_.get(call.callee), T.FunctionType)
             ):
-                raise CompileError(Diagnostic(
-                    self.filename, expr.line, expr.col, 5,
-                    "cannot spawn a function value",
-                ))
-            if call.module is None and call.callee in _BUILTIN_FUNCS:
-                raise CompileError(Diagnostic(
-                    self.filename, expr.line, expr.col, 5,
-                    f"cannot spawn the builtin `{call.callee}`",
-                ))
-            # Resolve to a user function (raises on undefined / unimported).
-            key = self._resolve_user_func(call)
-            # Type-check the call as a normal call (we want arg types to flow through).
-            self._check_call(fn, call, locals_)
-            ret_ty = self.result.functions[key].return_type
-            if isinstance(ret_ty, T.ClassType):
-                raise CompileError(Diagnostic(
-                    self.filename, expr.line, expr.col, 5,
-                    "cannot spawn a function returning a record",
-                ))
-            # The fiber runtime returns results through rw_spawn_<T> for
-            # these types only.
-            if not T.is_integer(ret_ty) and ret_ty not in (T.FLOAT, T.BOOL, T.STRING, T.BYTES, T.VOID):
-                raise CompileError(Diagnostic(
-                    self.filename, expr.line, expr.col, 5,
-                    f"cannot spawn a function returning `{ret_ty}`",
-                ))
-            return T.FutureType(ret_ty)
+                if call.module is None and call.callee in _BUILTIN_FUNCS:
+                    raise CompileError(Diagnostic(
+                        self.filename, expr.line, expr.col, 5,
+                        f"cannot spawn the builtin `{call.callee}`",
+                    ))
+                self._resolve_user_func(call)  # raises on undefined / unimported
+            return T.FutureType(self._check_expr(fn, call, locals_))
         if isinstance(expr, A.AwaitExpr):
             tgt = self._check_expr(fn, expr.target, locals_)
             if not isinstance(tgt, T.FutureType):
