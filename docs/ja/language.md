@@ -627,10 +627,34 @@ def next(l: Light) -> Light:
 - 値は `==` / `!=` で比較し、`case Light.Red:` で照合します
   （[4.10](#410-match)）。全バリアントを書いた `match` には `case _:` が
   要りません。
-- バリアントはデータを持ちません。順序比較、算術、`print`、`str()` はなく、
-  `int` との相互変換もできず、`Dict` のキーにもできません。
+- 順序比較、算術、`print`、`str()` はなく、`int` との相互変換もできず、
+  `Dict` のキーにもできません。
 
-詳細: [spec 77](../specs/77-enums.md)
+**値を持つバリアント**: バリアントには、型を並べて値を持たせられます。
+列挙型が自分自身を含むこともできます。
+
+```rw
+enum Expr:
+    Num(int)
+    Add(Expr, Expr)
+    Unknown
+
+def eval(e: Expr) -> Option[int]:
+    match e:
+        case Expr.Num(n):
+            return Some(n)
+        case Expr.Add(a, b):
+            return Some(eval(a)? + eval(b)?)
+        case Expr.Unknown:
+            return None
+```
+
+- `Expr.Num(1)` のように、型ごとに位置引数を 1 つ渡して値を作ります。値を
+  持たないバリアントは括弧を付けずに書きます。
+- 値は `match` で取り出します（[4.10](#410-match)）。
+- 値を持つバリアントがある列挙型では `==` を使えません。
+
+詳細: [spec 77](../specs/77-enums.md)、[spec 87](../specs/87-enum-payloads.md)
 
 ---
 
@@ -838,7 +862,8 @@ def main() -> int:
   `case Err(name):` の組を両方書きます（順序は自由）。片方の欠落、重複、
   Option と Result の腕の混在はエラーです。
 - 束縛した名前はその腕の中だけで有効で、中身の型を持ちます。
-- `Some(_)` のような入れ子のパターンはありません。
+- `case Some(0):` や `case _:` など、ほかの形の腕が 1 つでもあれば、`match`
+  全体が次の「値の match」の規則に従います。
 
 **値の match**
 
@@ -857,7 +882,7 @@ def main() -> int:
     return 0
 ```
 
-- 対象は `int`、`string`、`bool`、列挙型、またはタプル（後述）です。
+- 対象は整数、`string`、`bool`、列挙型、タプル、`Option`、`Result` です。
 - パターンはリテラル（負の整数を含む）、列挙型のバリアント（`Light.Red`）、
   それらを `|` でつないだもの、`_`（何にでも一致）、名前（何にでも一致し、
   その値を束縛）です。
@@ -891,9 +916,30 @@ def quadrant(pt: tuple[int, int]) -> string:
 - タプルパターンは `|` でつなげますが、その場合は名前を束縛できません。
 - `_` と名前だけでできたタプルパターンは何にでも一致する腕になります。
 
+**入れ子のパターン**
+
+```rw
+def describe(r: Result[int, Option[string]]) -> string:
+    match r:
+        case Ok(0):
+            return "zero"
+        case Ok(n):
+            return str(n)
+        case Err(Some(msg)):
+            return msg
+        case Err(None):
+            return "unknown error"
+```
+
+- `Some(p)`、`Ok(p)`、`Err(p)`、`Enum.Variant(p1, ..., pn)` の中にはパターン
+  を書けます。リテラル、`_`、名前、タプルパターンのほか、さらに入れ子にも
+  できます。
+- `|` でつなげますが、その場合は名前を束縛できません。
+
 詳細: [spec 10](../specs/10-option-type.md)、[spec 11](../specs/11-result-type.md)、
 [spec 38](../specs/38-value-match.md)、[spec 74](../specs/74-tuple-patterns.md)、
-[spec 75](../specs/75-match-exhaustiveness.md)、[spec 77](../specs/77-enums.md)
+[spec 75](../specs/75-match-exhaustiveness.md)、[spec 77](../specs/77-enums.md)、
+[spec 87](../specs/87-enum-payloads.md)
 
 ### 4.11 assert
 
@@ -1863,7 +1909,7 @@ def test_add() -> void:
 | ファイバーとスケジューラ | [05](../specs/05-fibers.md), [06](../specs/06-scheduler-mn.md), [19](../specs/19-fiber-lifecycle.md), [23](../specs/23-preemption.md), [24](../specs/24-park-after-save.md) |
 | 文字列と Bytes | [07](../specs/07-string-builtins.md), [08](../specs/08-bytes-type.md), [18](../specs/18-string-search.md), [28](../specs/28-string-builtins.md), [55](../specs/55-string-extras.md) |
 | コレクション | [09](../specs/09-list-type.md), [22](../specs/22-generic-list.md), [29](../specs/29-list-syntax.md), [31](../specs/31-dict.md), [36](../specs/36-dict-literals.md), [37](../specs/37-tuples.md) |
-| Option / Result / match | [10](../specs/10-option-type.md), [11](../specs/11-result-type.md), [30](../specs/30-generic-option-result.md), [38](../specs/38-value-match.md), [74](../specs/74-tuple-patterns.md), [75](../specs/75-match-exhaustiveness.md), [77](../specs/77-enums.md), [79](../specs/79-error-handling.md) |
+| Option / Result / match | [10](../specs/10-option-type.md), [11](../specs/11-result-type.md), [30](../specs/30-generic-option-result.md), [38](../specs/38-value-match.md), [74](../specs/74-tuple-patterns.md), [75](../specs/75-match-exhaustiveness.md), [77](../specs/77-enums.md), [79](../specs/79-error-handling.md), [87](../specs/87-enum-payloads.md) |
 | 構文 | [13](../specs/13-for-range-loop.md), [14](../specs/14-ternary-expr.md), [27](../specs/27-compound-assignment.md), [32](../specs/32-local-inference.md), [34](../specs/34-fstrings.md), [35](../specs/35-constants.md), [41](../specs/41-default-keyword-args.md), [47](../specs/47-with-defer.md) |
 | レコード・関数値・クロージャ | [20](../specs/20-records.md), [21](../specs/21-function-values.md), [33](../specs/33-methods.md), [71](../specs/71-closures.md) |
 | 変換と演算 | [26](../specs/26-conversions.md), [42](../specs/42-checked-division.md), [80](../specs/80-sized-integers.md), [83](../specs/83-overflow-arithmetic.md) |

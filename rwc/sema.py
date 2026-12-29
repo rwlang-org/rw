@@ -27,35 +27,40 @@ FuncKey = Tuple[Optional[str], str]
 
 
 # ---------- match exhaustiveness (spec 75) ----------
-# A pattern is ("any",), ("lit", value), or ("tuple", [patterns]).
+# A pattern is ("any",), ("lit", value), ("tuple", [patterns]), or
+# ("ctor", case index, [patterns]) for a type `_cases` splits.
 _Pat = tuple
 
 
-def _pattern_of(p: object, key: Callable[[A.Expr], object]) -> _Pat:
-    """An element of a value / tuple pattern as a _Pat; `key` gives a
-    literal pattern's value."""
-    if isinstance(p, A.TuplePattern):
-        return ("tuple", [_pattern_of(e, key) for e in p.elems])
-    if isinstance(p, A.Name):
-        return ("any",)   # `_` or a binding
-    return ("lit", key(p))  # type: ignore[arg-type]
+def _cases(ty: T.Type) -> Optional[List[Tuple[object, str, List[T.Type]]]]:
+    """The cases of a finite type, as (key, shown name, payload types), or
+    None for a type whose values cannot be listed."""
+    if ty is T.BOOL:
+        return [(True, "true", []), (False, "false", [])]
+    if isinstance(ty, T.EnumType):
+        return [(i, f"{ty.name}.{v}", ty.payloads[i]) for i, v in enumerate(ty.variants)]
+    if isinstance(ty, T.OptionType):
+        return [("Some", "Some", [ty.inner]), ("None", "None", [])]
+    if isinstance(ty, T.ResultType):
+        return [("Ok", "Ok", [ty.ok]), ("Err", "Err", [ty.err])]
+    return None
 
 
 def _show(ty: T.Type, value: object = None) -> str:
     if value is None:
         return "_"
-    if ty is T.BOOL:
-        return "true" if value else "false"
-    if isinstance(ty, T.EnumType):
-        return f"{ty.name}.{ty.variants[value]}"  # type: ignore[index]
+    for key, shown, _ in _cases(ty) or []:
+        if key == value:
+            return shown
     return repr(value)
 
 
 def _missing_case(rows: List[List[_Pat]], tys: List[T.Type]) -> Optional[List[str]]:
     """A value, one shown pattern per column of `tys`, that no row of the
     pattern matrix matches, or None when the rows cover every value.
-    bool, enums, and tuples are finite here; int and string have values no
-    list of literals covers, so only `_` / a binding covers them."""
+    bool, enums, Option, Result, and tuples are split into their cases here;
+    int and string have values no list of literals covers, so only `_` / a
+    binding covers them."""
     if not tys:
         return None if rows else []
     ty, rest = tys[0], tys[1:]
@@ -69,13 +74,22 @@ def _missing_case(rows: List[List[_Pat]], tys: List[T.Type]) -> Optional[List[st
         if w is None:
             return None
         return ["(" + ", ".join(w[:n]) + ")"] + w[n:]
-    if ty is T.BOOL or isinstance(ty, T.EnumType):
-        cases: List[object] = [True, False] if ty is T.BOOL else list(range(len(ty.variants)))  # type: ignore[union-attr]
-        for c in cases:
-            spec = [r[1:] for r in rows if r[0][0] == "any" or (r[0][0] == "lit" and r[0][1] == c)]
-            w = _missing_case(spec, rest)
+    cases = _cases(ty)
+    # A type with payloads may be recursive: split it only where a pattern
+    # looks inside, so that this ends.
+    if cases is not None and (all(not sub for _, _, sub in cases)
+                              or any(r[0][0] != "any" for r in rows)):
+        for key, shown, sub in cases:
+            n = len(sub)
+            spec: List[List[_Pat]] = []
+            for r in rows:
+                if r[0][0] == "any":
+                    spec.append([("any",)] * n + r[1:])
+                elif r[0][1] == key:
+                    spec.append((r[0][2] if r[0][0] == "ctor" else []) + r[1:])
+            w = _missing_case(spec, sub + rest)
             if w is not None:
-                return [_show(ty, c)] + w
+                return [shown + ("(" + ", ".join(w[:n]) + ")" if n else "")] + w[n:]
         return None
     default = [r[1:] for r in rows if r[0][0] == "any"]
     w = _missing_case(default, rest)
@@ -159,6 +173,11 @@ class SemaResult:
     # id(Name | FieldAccess) -> the constant it refers to (spec 35); irgen
     # emits the constant's literal in its place.
     const_refs: Dict[int, A.ConstDef] = field(default_factory=dict)
+    # Enums with payloads (spec 87): id(FieldAccess | Call | CallValue |
+    # CtorPattern) -> the enum and the variant's index, both where a value is
+    # built and in patterns. For Some / None / Ok / Err patterns, id -> the
+    # Option or Result type and 1 (Some, Ok) or 0.
+    variant_refs: Dict[int, Tuple[T.Type, int]] = field(default_factory=dict)
     # Tuples (spec 37): id(Index on a tuple) -> normalised element index, and
     # (id(TupleAssign), position) -> type for targets that are declared.
     tuple_index: Dict[int, int] = field(default_factory=dict)
@@ -663,6 +682,19 @@ class Sema:
                                 f"`{m}` is both a field and a method of {cdef.name}",
                             ))
                         cls.methods[m] = (mod_name, f"{cdef.name}.{m}")
+            for edef in mod.enums:
+                ety = self.class_map[edef.name]
+                assert isinstance(ety, T.EnumType)
+                for i, types in enumerate(edef.payloads):
+                    with self._recovering():
+                        for te in types:
+                            pt = self._resolve_type(te)
+                            if pt is T.VOID:
+                                raise CompileError(Diagnostic(
+                                    self.filename, *edef.variant_pos[i], len(edef.variants[i]),
+                                    f"variant `{edef.variants[i]}` cannot carry void",
+                                ))
+                            ety.payloads[i].append(pt)
         self._end_phase()
 
         # Module constants (spec 35): types are known now; imported constants
@@ -1800,7 +1832,8 @@ class Sema:
                         f"`{op}` requires same type, found `{lt}` and `{rt}`",
                     ))
                 if (not T.is_integer(lt) and lt not in (T.FLOAT, T.BOOL, T.STRING, T.BYTES)
-                        and not isinstance(lt, (T.EnumType, T.PtrType))):
+                        and not (isinstance(lt, T.EnumType) and not lt.has_data)
+                        and not isinstance(lt, T.PtrType)):
                     raise CompileError(Diagnostic(
                         self.filename, expr.line, expr.col, len(op),
                         f"cannot compare `{lt}` with `{op}`",
@@ -1952,6 +1985,11 @@ class Sema:
         if isinstance(expr, A.CallValue) and isinstance(expr.callee, A.FieldAccess):
             # `e.m(...)`: a method call if e's class has a method m (spec 33).
             recv = expr.callee
+            enum_ty = self._enum_of(recv.obj, locals_)
+            if enum_ty is not None:
+                # `mod.Enum.Variant(...)`
+                return self._check_variant_call(fn, id(expr), enum_ty, recv.field, expr.args,
+                                                expr.line, expr.col, locals_)
             recv_ty = self._check_expr(fn, recv.obj, locals_)
             if isinstance(recv_ty, T.ClassType) and recv.field in recv_ty.methods:
                 return self._check_method_call(fn, id(expr), recv_ty, recv.field, expr.args,
@@ -1978,6 +2016,15 @@ class Sema:
             # The target is a call of a user function, a method, or a function
             # value (spec 86); not of a builtin or a constructor.
             call = expr.call
+            owner: Optional[A.Expr] = None   # `X` in `X.name(...)`
+            if isinstance(call, A.Call) and call.module is not None:
+                owner = A.Name(call.module, call.line, call.col)
+            elif isinstance(call, A.CallValue) and isinstance(call.callee, A.FieldAccess):
+                owner = call.callee.obj
+            if owner is not None and self._enum_of(owner, locals_) is not None:
+                raise CompileError(Diagnostic(
+                    self.filename, expr.line, expr.col, 5, "cannot spawn a constructor",
+                ))
             if isinstance(call, A.Call) and not (
                 call.module in locals_ if call.module is not None
                 else isinstance(locals_.get(call.callee), T.FunctionType)
@@ -2128,6 +2175,10 @@ class Sema:
         # Qualified calls (`mod.func`) are always user functions; skip the
         # builtin dispatch entirely. See spec 17.
         if call.module is not None:
+            enum_ty = self._enum_of(A.Name(call.module, call.line, call.col), locals_)
+            if enum_ty is not None:
+                return self._check_variant_call(fn, id(call), enum_ty, call.callee, call.args,
+                                                call.line, call.col, locals_)
             real = self._import_env.get(call.module)
             qcls = self._classes_by_module.get(real, {}).get(call.callee) if real else None
             if qcls is not None:
@@ -2549,13 +2600,17 @@ class Sema:
     def _enum_variant(self, ty: T.EnumType, expr: A.FieldAccess) -> T.Type:
         """`Enum.Variant`: a constant of type `ty` whose value is the
         variant's index (spec 77)."""
-        if expr.field not in ty.variants:
+        idx = self._variant_index(ty, expr.field, expr.line, expr.col)
+        if ty.payloads[idx]:
+            args = ", ".join("..." for _ in ty.payloads[idx])
             raise CompileError(Diagnostic(
                 self.filename, expr.line, expr.col, len(expr.field),
-                f"enum {ty.name} has no variant `{expr.field}`",
-                help=did_you_mean(expr.field, ty.variants),
+                f"variant `{ty.name}.{expr.field}` carries {len(ty.payloads[idx])} value(s)",
+                help=f"write `{ty.name}.{expr.field}({args})`",
             ))
-        idx = ty.variants.index(expr.field)
+        if ty.has_data:
+            self.result.variant_refs[id(expr)] = (ty, idx)
+            return ty
         index = A.IntLit(idx, expr.line, expr.col)
         self.result.expr_types[id(index)] = T.INT
         self.result.const_refs[id(expr)] = A.ConstDef(
@@ -2563,6 +2618,58 @@ class Sema:
             index, expr.line, expr.col,
         )
         return ty
+
+    def _variant_index(self, ty: T.EnumType, name: str, line: int, col: int) -> int:
+        if name not in ty.variants:
+            raise CompileError(Diagnostic(
+                self.filename, line, col, len(name),
+                f"enum {ty.name} has no variant `{name}`",
+                help=did_you_mean(name, ty.variants),
+            ))
+        return ty.variants.index(name)
+
+    def _check_variant_call(self, fn: A.FuncDef, call_id: int, ty: T.EnumType, name: str,
+                            args: List[A.Expr], line: int, col: int,
+                            locals_: Dict[str, T.Type]) -> T.Type:
+        """`Enum.Variant(args)` builds a value (spec 87)."""
+        idx = self._variant_index(ty, name, line, col)
+        want = ty.payloads[idx]
+        shown = f"{ty.name}.{name}"
+        if not want:
+            raise CompileError(Diagnostic(
+                self.filename, line, col, len(name),
+                f"variant `{shown}` carries no value", help=f"write `{shown}` without parentheses",
+            ))
+        self._reject_keywords(args, shown)
+        if len(args) != len(want):
+            raise CompileError(Diagnostic(
+                self.filename, line, col, len(name),
+                f"`{shown}` takes {len(want)} argument(s), got {len(args)}",
+            ))
+        for i, (arg, wt) in enumerate(zip(args, want, strict=True), start=1):
+            at = self._check_expr_expect(fn, arg, locals_, wt)
+            if at != wt:
+                raise CompileError(Diagnostic(
+                    self.filename, line, col, len(name),
+                    f"argument {i} of `{shown}`: expected `{wt}`, found `{at}`",
+                    help=conversion_hint(wt, at),
+                ))
+        self.result.variant_refs[call_id] = (ty, idx)
+        return ty
+
+    def _pattern_of(self, p: object) -> _Pat:
+        """A checked pattern in the form `_missing_case` takes."""
+        if isinstance(p, A.TuplePattern):
+            return ("tuple", [self._pattern_of(e) for e in p.elems])
+        if isinstance(p, A.Name):
+            return ("any",)   # `_` or a binding
+        if isinstance(p, A.CtorPattern):
+            key = p.ctor if isinstance(p.ctor, str) else self.result.variant_refs[id(p)][1]
+            return ("ctor", key, [self._pattern_of(a) for a in p.args])
+        ref = self.result.variant_refs.get(id(p))
+        if ref is not None:
+            return ("ctor", ref[1], [])
+        return ("lit", self._pattern_key(p))  # type: ignore[arg-type]
 
     def _pattern_key(self, p: A.Expr) -> object:
         """The value a literal or enum-variant pattern matches."""
@@ -2593,10 +2700,11 @@ class Sema:
         patterns (spec 38). Returns whether every path returns."""
         tt = self._check_expr(fn, stmt.target, locals_)
         if (not T.is_integer(tt) and tt not in (T.STRING, T.BOOL)
-                and not isinstance(tt, (T.TupleType, T.EnumType))):
+                and not isinstance(tt, (T.TupleType, T.EnumType, T.OptionType, T.ResultType))):
             raise CompileError(Diagnostic(
                 self.filename, stmt.line, stmt.col, 5,
-                f"value patterns can only match an integer, string, bool, an enum, or a tuple, found `{tt}`",
+                f"cannot match on a `{tt}`",
+                help="match works on an integer, string, bool, enum, tuple, Option, or Result",
             ))
         seen: set = set()
         catch_all = False
@@ -2605,11 +2713,14 @@ class Sema:
             if catch_all:
                 raise CompileError(Diagnostic(self.filename, arm.line, arm.col, 4,
                                               "unreachable case after a catch-all pattern"))
+            if arm.patterns and isinstance(tt, T.EnumType) and tt.has_data:
+                # `Enum.Unit` is not a plain integer here: test its tag.
+                arm.tuple_pats, arm.patterns = [*arm.patterns], []
             if arm.tuple_pats:
                 binds: Dict[str, T.Type] = {}
                 for tp in arm.tuple_pats:
                     alt_binds: Dict[str, T.Type] = {}
-                    if self._check_tuple_pattern(fn, tp, tt, alt_binds, locals_):
+                    if self._check_pattern(fn, tp, tt, alt_binds, locals_):
                         catch_all = True
                     if alt_binds and len(arm.tuple_pats) > 1:
                         raise CompileError(Diagnostic(
@@ -2648,7 +2759,7 @@ class Sema:
         rows: List[_Pat] = []
         for arm in stmt.arms:
             if arm.tuple_pats:
-                rows.extend(_pattern_of(tp, self._pattern_key) for tp in arm.tuple_pats)
+                rows.extend(self._pattern_of(tp) for tp in arm.tuple_pats)
             elif arm.patterns:
                 rows.extend(("lit", self._pattern_key(p)) for p in arm.patterns)
             else:
@@ -2689,36 +2800,70 @@ class Sema:
             all_return = self._check_block(fn, arm.body, arm_locals, ret_ty) and all_return
         return all_return
 
-    def _check_tuple_pattern(self, fn: A.FuncDef, pat: A.TuplePattern, ty: T.Type,
-                             binds: Dict[str, T.Type], locals_: Dict[str, T.Type]) -> bool:
-        """Check `pat` against a value of type `ty` and collect its bindings
-        into `binds` (spec 74). Returns whether it matches every value."""
-        if not isinstance(ty, T.TupleType):
-            raise CompileError(Diagnostic(self.filename, pat.line, pat.col, 1,
-                                          f"a tuple pattern cannot match a `{ty}`"))
-        if len(pat.elems) != len(ty.elems):
+    def _check_pattern(self, fn: A.FuncDef, p: Union[A.Expr, A.TuplePattern, A.CtorPattern],
+                       ty: T.Type, binds: Dict[str, T.Type], locals_: Dict[str, T.Type]) -> bool:
+        """Check `p` against a value of type `ty` and collect its bindings
+        into `binds` (specs 74 and 87). Returns whether it matches every
+        value."""
+        if isinstance(p, A.Name):
+            if p.name == "_":
+                return True
+            if p.name in binds or p.name in locals_:
+                raise CompileError(Diagnostic(self.filename, p.line, p.col, len(p.name),
+                                              f"variable `{p.name}` already declared"))
+            binds[p.name] = ty
+            return True
+        if isinstance(p, A.TuplePattern):
+            if not isinstance(ty, T.TupleType):
+                raise CompileError(Diagnostic(self.filename, p.line, p.col, 1,
+                                              f"a tuple pattern cannot match a `{ty}`"))
+            if len(p.elems) != len(ty.elems):
+                raise CompileError(Diagnostic(
+                    self.filename, p.line, p.col, 1,
+                    f"tuple pattern has {len(p.elems)} elements, but the value is `{ty}`",
+                ))
+            # A list, not a generator: every element must be checked.
+            return all([self._check_pattern(fn, e, et, binds, locals_)
+                        for e, et in zip(p.elems, ty.elems, strict=True)])
+        if isinstance(p, A.CtorPattern):
+            for a, at in zip(p.args, self._ctor_payload(p, ty, locals_), strict=True):
+                self._check_pattern(fn, a, at, binds, locals_)
+            return False
+        pt = self._check_expr_expect(fn, p, locals_, ty)
+        if pt != ty:
+            raise CompileError(Diagnostic(self.filename, p.line, p.col, 1,
+                                          f"pattern of type `{pt}` cannot match a `{ty}`"))
+        return False
+
+    def _ctor_payload(self, p: A.CtorPattern, ty: T.Type, locals_: Dict[str, T.Type]) -> List[T.Type]:
+        """The types of what constructor pattern `p` takes apart in a `ty`,
+        after checking that it can match one."""
+        if isinstance(p.ctor, str):
+            parts = {"Some": [ty.inner], "None": []} if isinstance(ty, T.OptionType) else (
+                {"Ok": [ty.ok], "Err": [ty.err]} if isinstance(ty, T.ResultType) else {})
+            if p.ctor not in parts:
+                shown = "None" if p.ctor == "None" else f"{p.ctor}(...)"
+                raise CompileError(Diagnostic(self.filename, p.line, p.col, len(p.ctor),
+                                              f"pattern `{shown}` cannot match a `{ty}`"))
+            self.result.variant_refs[id(p)] = (ty, 1 if p.ctor in ("Some", "Ok") else 0)
+            return parts[p.ctor]
+        name = p.ctor.field
+        ety = self._enum_of(p.ctor.obj, locals_)
+        if ety is None:
+            raise CompileError(Diagnostic(self.filename, p.line, p.col, len(name),
+                                          f"`{name}(...)` in a pattern must be a variant of an enum"))
+        idx = self._variant_index(ety, name, p.line, p.col)
+        shown = f"{ety.name}.{name}"
+        if ety != ty:
+            raise CompileError(Diagnostic(self.filename, p.line, p.col, len(name),
+                                          f"pattern of type `{ety}` cannot match a `{ty}`"))
+        if len(p.args) != len(ety.payloads[idx]):
             raise CompileError(Diagnostic(
-                self.filename, pat.line, pat.col, 1,
-                f"tuple pattern has {len(pat.elems)} elements, but the value is `{ty}`",
+                self.filename, p.line, p.col, len(name),
+                f"`{shown}` carries {len(ety.payloads[idx])} value(s), but the pattern has {len(p.args)}",
             ))
-        irrefutable = True
-        for p, et in zip(pat.elems, ty.elems, strict=True):
-            if isinstance(p, A.TuplePattern):
-                irrefutable = self._check_tuple_pattern(fn, p, et, binds, locals_) and irrefutable
-            elif isinstance(p, A.Name):
-                if p.name == "_":
-                    continue
-                if p.name in binds or p.name in locals_:
-                    raise CompileError(Diagnostic(self.filename, p.line, p.col, len(p.name),
-                                                  f"variable `{p.name}` already declared"))
-                binds[p.name] = et
-            else:
-                pt = self._check_expr_expect(fn, p, locals_, et)
-                if pt != et:
-                    raise CompileError(Diagnostic(self.filename, p.line, p.col, 1,
-                                                  f"pattern of type `{pt}` cannot match a `{et}`"))
-                irrefutable = False
-        return irrefutable
+        self.result.variant_refs[id(p)] = (ety, idx)
+        return ety.payloads[idx]
 
     def _declare_by_assignment(self, fn: A.FuncDef, stmt: A.Assign,
                                locals_: Dict[str, T.Type]) -> bool:

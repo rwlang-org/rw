@@ -2195,7 +2195,7 @@ def test_value_match_ok_and_returns():
 @pytest.mark.parametrize(
     "body, msg",
     [
-        ("    match 1.5:\n        case _:\n            print(1)\n", "can only match an integer, string, bool, an enum, or a tuple"),
+        ("    match 1.5:\n        case _:\n            print(1)\n", "cannot match on a `float`"),
 
 
         ('    match 1:\n        case "a":\n            print(1)\n', "pattern of type `string` cannot match a `int`"),

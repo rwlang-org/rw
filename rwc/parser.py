@@ -259,6 +259,7 @@ class Parser:
         self.eat(TokenKind.NEWLINE)
         self.eat(TokenKind.INDENT, "indented block of variants")
         variants: List[str] = []
+        payloads: List[List[A.TypeExpr]] = []
         pos: List[tuple] = []
         while self.cur.kind != TokenKind.DEDENT:
             if self.cur.kind == TokenKind.NEWLINE:
@@ -270,9 +271,17 @@ class Parser:
                                   v_tok.line, v_tok.col, len(v_tok.value))
             variants.append(v_tok.value)
             pos.append((v_tok.line, v_tok.col))
+            payload: List[A.TypeExpr] = []
+            if self.match(TokenKind.LPAREN):
+                # `Variant(T1, ...)` carries values (spec 87).
+                payload.append(self.parse_type())
+                while self.match(TokenKind.COMMA) and self.cur.kind != TokenKind.RPAREN:
+                    payload.append(self.parse_type())
+                self.eat(TokenKind.RPAREN, "')' after the variant's types")
+            payloads.append(payload)
             self.eat(TokenKind.NEWLINE)
         self.eat(TokenKind.DEDENT)
-        return A.EnumDef(name_tok.value, variants, kw.line, kw.col, pos)
+        return A.EnumDef(name_tok.value, variants, kw.line, kw.col, pos, payloads)
 
     def _parse_method(self, class_name: str) -> A.FuncDef:
         """`def m(self, params) -> R:` in a class body, lowered to a function
@@ -713,137 +722,44 @@ class Parser:
         # block. We can't use parse_block here because parse_block calls
         # parse_stmt on each line and `case` is not a statement.
         self.eat(TokenKind.INDENT, "indented match body")
-        self.skip_newlines()
-        if self.cur.kind == TokenKind.KW_CASE and self.peek(1).kind not in (
-            TokenKind.KW_SOME, TokenKind.KW_NONE, TokenKind.KW_OK, TokenKind.KW_ERR,
-        ):
-            return self._parse_value_match(kw, target)
+        m = self._parse_value_match(kw, target)
+        return self._as_match_stmt(m) or m
 
-        style: Optional[str] = None  # "option" or "result"
-        some_var: Optional[str] = None
-        some_block: Optional[List[A.Stmt]] = None
-        none_block: Optional[List[A.Stmt]] = None
-        ok_var: Optional[str] = None
-        ok_block: Optional[List[A.Stmt]] = None
-        err_var: Optional[str] = None
-        err_block: Optional[List[A.Stmt]] = None
-
-        while self.cur.kind != TokenKind.DEDENT:
-            if self.cur.kind == TokenKind.NEWLINE:
-                self.i += 1
-                continue
-            if self.cur.kind != TokenKind.KW_CASE:
-                raise ParserError(
-                    "expected `case` arm in match body",
-                    self.cur.line, self.cur.col,
-                    max(1, len(self.cur.value)),
-                )
-            self.eat(TokenKind.KW_CASE)
-            arm_tok = self.cur
-
-            # Determine this arm's style.
-            if arm_tok.kind in (TokenKind.KW_SOME, TokenKind.KW_NONE):
-                this_style = "option"
-            elif arm_tok.kind in (TokenKind.KW_OK, TokenKind.KW_ERR):
-                this_style = "result"
-            else:
-                raise ParserError(
-                    "match case must be `Some(x)` / `None` or `Ok(x)` / `Err(e)`",
-                    arm_tok.line, arm_tok.col,
-                    max(1, len(arm_tok.value)),
-                )
-
-            # Lock in style on the first arm; reject mixed pairs.
-            if style is None:
-                style = this_style
-            elif style != this_style:
+    @staticmethod
+    def _as_match_stmt(m: A.ValueMatch) -> Optional[A.MatchStmt]:
+        """`m` as a MatchStmt when every arm is a plain `Some(x)` / `None` or
+        `Ok(x)` / `Err(e)`: that form requires both arms (specs 10 and 11).
+        None for any other match."""
+        found: dict[str, tuple[str, List[A.Stmt]]] = {}
+        style = ""
+        plain: List[tuple[A.MatchArm, A.CtorPattern]] = []
+        for arm in m.arms:
+            pat = arm.tuple_pats[0] if len(arm.tuple_pats) == 1 else None
+            if not (isinstance(pat, A.CtorPattern) and isinstance(pat.ctor, str)
+                    and all(isinstance(a, A.Name) for a in pat.args)):
+                return None
+            plain.append((arm, pat))
+        for arm, pat in plain:
+            assert isinstance(pat.ctor, str)
+            this_style = "option" if pat.ctor in ("Some", "None") else "result"
+            style = style or this_style
+            if style != this_style:
                 expected = "Some/None" if style == "option" else "Ok/Err"
-                raise ParserError(
-                    f"mixed match arms: expected `{expected}` pair, got `{arm_tok.value}`",
-                    arm_tok.line, arm_tok.col,
-                    max(1, len(arm_tok.value)),
-                )
-
-            if arm_tok.kind == TokenKind.KW_SOME:
-                if some_block is not None:
-                    raise ParserError(
-                        "duplicate `case Some(...)` arm in match",
-                        arm_tok.line, arm_tok.col, 4,
-                    )
-                self.eat(TokenKind.KW_SOME)
-                self.eat(TokenKind.LPAREN, "'(' after Some")
-                ident = self.eat(TokenKind.IDENT, "identifier in Some(...)")
-                self.eat(TokenKind.RPAREN, "')' to close Some(...)")
-                self.eat(TokenKind.COLON, "':' after case pattern")
-                self.eat(TokenKind.NEWLINE)
-                some_var = ident.value
-                some_block = self.parse_block()
-            elif arm_tok.kind == TokenKind.KW_NONE:
-                if none_block is not None:
-                    raise ParserError(
-                        "duplicate `case None` arm in match",
-                        arm_tok.line, arm_tok.col, 4,
-                    )
-                self.eat(TokenKind.KW_NONE)
-                self.eat(TokenKind.COLON, "':' after case pattern")
-                self.eat(TokenKind.NEWLINE)
-                none_block = self.parse_block()
-            elif arm_tok.kind == TokenKind.KW_OK:
-                if ok_block is not None:
-                    raise ParserError(
-                        "duplicate `case Ok(...)` arm in match",
-                        arm_tok.line, arm_tok.col, 2,
-                    )
-                self.eat(TokenKind.KW_OK)
-                self.eat(TokenKind.LPAREN, "'(' after Ok")
-                ident = self.eat(TokenKind.IDENT, "identifier in Ok(...)")
-                self.eat(TokenKind.RPAREN, "')' to close Ok(...)")
-                self.eat(TokenKind.COLON, "':' after case pattern")
-                self.eat(TokenKind.NEWLINE)
-                ok_var = ident.value
-                ok_block = self.parse_block()
-            elif arm_tok.kind == TokenKind.KW_ERR:
-                if err_block is not None:
-                    raise ParserError(
-                        "duplicate `case Err(...)` arm in match",
-                        arm_tok.line, arm_tok.col, 3,
-                    )
-                self.eat(TokenKind.KW_ERR)
-                self.eat(TokenKind.LPAREN, "'(' after Err")
-                ident = self.eat(TokenKind.IDENT, "identifier in Err(...)")
-                self.eat(TokenKind.RPAREN, "')' to close Err(...)")
-                self.eat(TokenKind.COLON, "':' after case pattern")
-                self.eat(TokenKind.NEWLINE)
-                err_var = ident.value
-                err_block = self.parse_block()
-
-        self.eat(TokenKind.DEDENT)
-
-        if style is None:
-            raise ParserError(
-                "match must have at least one case arm",
-                kw.line, kw.col, 5,
-            )
+                raise ParserError(f"mixed match arms: expected `{expected}` pair, got `{pat.ctor}`",
+                                  pat.line, pat.col, len(pat.ctor))
+            if pat.ctor in found:
+                shown = "None" if pat.ctor == "None" else f"{pat.ctor}(...)"
+                raise ParserError(f"duplicate `case {shown}` arm in match", pat.line, pat.col, len(pat.ctor))
+            name = pat.args[0].name if pat.args else ""  # type: ignore[union-attr]
+            found[pat.ctor] = (name, arm.body)
+        if len(found) != 2:
+            what = ("an Option must cover both Some and None" if style == "option"
+                    else "a Result must cover both Ok and Err")
+            raise ParserError(f"match on {what}", m.line, m.col, 5)
         if style == "option":
-            if some_block is None or none_block is None or some_var is None:
-                raise ParserError(
-                    "match on Option[int] must cover both Some and None",
-                    kw.line, kw.col, 5,
-                )
-        else:  # "result"
-            if (ok_block is None or err_block is None
-                    or ok_var is None or err_var is None):
-                raise ParserError(
-                    "match on Result[int, int] must cover both Ok and Err",
-                    kw.line, kw.col, 5,
-                )
-
-        return A.MatchStmt(
-            target, style,
-            some_var, some_block, none_block,
-            ok_var, ok_block, err_var, err_block,
-            kw.line, kw.col,
-        )
+            return A.MatchStmt(m.target, style, *found["Some"], found["None"][1],
+                               None, None, None, None, m.line, m.col)
+        return A.MatchStmt(m.target, style, None, None, None, *found["Ok"], *found["Err"], m.line, m.col)
 
     def parse_select(self) -> A.SelectStmt:
         """`select:` with `case chan_recv(e) [as name]:` arms and an optional
@@ -908,7 +824,7 @@ class Parser:
             patterns: List[A.Expr] = []
             bind: Optional[str] = None
             t = self.cur
-            tuple_pats: List[A.TuplePattern] = []
+            tuple_pats: List[Union[A.Expr, A.TuplePattern, A.CtorPattern]] = []
             if t.kind == TokenKind.IDENT and self.peek(1).kind != TokenKind.DOT:
                 self.i += 1
                 bind = None if t.value == "_" else t.value
@@ -920,6 +836,8 @@ class Parser:
                 patterns.append(self._parse_literal_pattern())
                 while self.match(TokenKind.PIPE):
                     patterns.append(self._parse_literal_pattern())
+            if any(isinstance(p, A.CtorPattern) for p in patterns):
+                tuple_pats, patterns = [*patterns], []
             self.eat(TokenKind.COLON, "':' after case pattern")
             self.eat(TokenKind.NEWLINE)
             body = self.parse_block()
@@ -947,7 +865,27 @@ class Parser:
             raise ParserError("a tuple pattern needs at least two elements", lp.line, lp.col, 1)
         return A.TuplePattern(elems, lp.line, lp.col)
 
-    def _parse_literal_pattern(self) -> A.Expr:
+    def _parse_sub_patterns(self) -> List[Union[A.Expr, A.TuplePattern, A.CtorPattern]]:
+        """`(p1, ..., pn)` after a constructor, with n >= 1 (spec 87)."""
+        self.eat(TokenKind.LPAREN, "'(' in pattern")
+        out: List[Union[A.Expr, A.TuplePattern, A.CtorPattern]] = []
+        while True:
+            t = self.cur
+            if t.kind == TokenKind.LPAREN:
+                out.append(self._parse_tuple_pattern())
+            elif t.kind == TokenKind.IDENT and self.peek(1).kind != TokenKind.DOT:
+                self.i += 1
+                out.append(A.Name(t.value, t.line, t.col))
+            else:
+                out.append(self._parse_literal_pattern())
+            if not self.match(TokenKind.COMMA) or self.cur.kind == TokenKind.RPAREN:
+                break
+        self.eat(TokenKind.RPAREN, "')' after pattern")
+        return out
+
+    def _parse_literal_pattern(self) -> Union[A.Expr, A.CtorPattern]:
+        """A pattern that is not a name or a tuple: a literal, an enum
+        variant, or a constructor pattern."""
         t = self.cur
         if t.kind == TokenKind.INT:
             self.i += 1
@@ -968,9 +906,23 @@ class Parser:
             while self.match(TokenKind.DOT):
                 f = self.eat(TokenKind.IDENT, "variant name after '.'")
                 pat = A.FieldAccess(pat, f.value, f.line, f.col)
+            if self.cur.kind == TokenKind.LPAREN:
+                assert isinstance(pat, A.FieldAccess)
+                return A.CtorPattern(pat, self._parse_sub_patterns(), pat.line, pat.col)
             return pat
+        if t.kind == TokenKind.KW_NONE:
+            self.i += 1
+            return A.CtorPattern("None", [], t.line, t.col)
+        if t.kind in (TokenKind.KW_SOME, TokenKind.KW_OK, TokenKind.KW_ERR):
+            self.i += 1
+            args = self._parse_sub_patterns()
+            if len(args) != 1:
+                raise ParserError(f"`{t.value}(...)` takes one pattern, got {len(args)}",
+                                  t.line, t.col, len(t.value))
+            return A.CtorPattern(t.value, args, t.line, t.col)
         raise ParserError(
-            "case pattern must be an int, string, or bool literal, an enum variant, `_`, or a name",
+            "case pattern must be an int, string, or bool literal, an enum variant, "
+            "`Some(...)` / `None` / `Ok(...)` / `Err(...)`, `_`, or a name",
             t.line, t.col, max(1, len(t.value)),
         )
 

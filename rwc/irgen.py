@@ -56,7 +56,9 @@ def _spawn_boxed(t: T.Type) -> bool:
 
 def llvm_type_of(t: T.Type) -> ir.Type:
     if isinstance(t, T.EnumType):
-        return I64  # an enum value is its variant index (spec 77)
+        # The variant's index (spec 77); with payloads, {index, box} where the
+        # box holds the variant's values on the GC heap (spec 87).
+        return ir.LiteralStructType([I64, I8P]) if t.has_data else I64
     if isinstance(t, T.IntType):
         return I64 if t.bits == 64 else ir.IntType(t.bits)
     if t is T.FLOAT:
@@ -802,24 +804,14 @@ class IRGen:
             next_bb = ctx.function.append_basic_block("vmatch.next")
             binds: List[Tuple[str, ir.Value, T.Type]] = []
             if arm.tuple_pats:
-                # OR over the alternatives of the AND of each one's tests; an
-                # alternative without tests matches everything.
-                hit = None
-                always = False
+                # Try the alternatives in order. Names are bound only when there
+                # is just one, so their values dominate the arm's body.
                 for tp in arm.tuple_pats:
-                    tests: List[ir.Value] = []
-                    self._tuple_pattern_tests(tp, v, tt, tests, binds, ctx)
-                    if not tests:
-                        always = True
-                        continue
-                    alt = tests[0]
-                    for t in tests[1:]:
-                        alt = b.and_(alt, t)
-                    hit = alt if hit is None else b.or_(hit, alt)
-                if always or hit is None:
+                    alt_bb = ctx.function.append_basic_block("vmatch.alt")
+                    self._emit_pattern(tp, v, tt, alt_bb, binds, ctx)
                     b.branch(body_bb)
-                else:
-                    b.cbranch(hit, body_bb, next_bb)
+                    b.position_at_end(alt_bb)
+                b.branch(next_bb)
             elif arm.patterns:
                 hit = None
                 for p in arm.patterns:
@@ -853,26 +845,54 @@ class IRGen:
         b.branch(end_bb)  # no arm matched
         b.position_at_end(end_bb)
 
-    def _tuple_pattern_tests(self, pat: A.TuplePattern, v: ir.Value, ty: T.Type,
-                             tests: List[ir.Value], binds: List[Tuple[str, ir.Value, T.Type]],
-                             ctx: "FunctionCtx") -> None:
-        """Equality tests for the literals in `pat` and the values its names
-        bind, for the tuple value `v` (spec 74)."""
+    def _emit_pattern(self, p: Union[A.Expr, A.TuplePattern, A.CtorPattern], v: ir.Value, ty: T.Type,
+                      fail_bb: ir.Block, binds: List[Tuple[str, ir.Value, T.Type]],
+                      ctx: "FunctionCtx") -> None:
+        """Branch to `fail_bb` unless `v` matches `p`, and collect the values
+        its names bind (specs 74 and 87). Each test branches at once: a
+        payload may only be read after its tag matched."""
         b = ctx.builder
-        assert isinstance(ty, T.TupleType)
-        for i, (p, et) in enumerate(zip(pat.elems, ty.elems, strict=True)):
-            ev = b.extract_value(v, i)
-            if isinstance(p, A.TuplePattern):
-                self._tuple_pattern_tests(p, ev, et, tests, binds, ctx)
-            elif isinstance(p, A.Name):
-                if p.name != "_":
-                    binds.append((p.name, ev, et))
-            else:
-                pv = self._emit_expr(p, ctx)
-                if et is T.STRING:
-                    tests.append(b.icmp_unsigned("!=", b.call(self._rw_str_eq, [ev, pv]), ir.Constant(I8, 0)))
+
+        def require(cond: ir.Value) -> None:
+            ok_bb = ctx.function.append_basic_block("pat.ok")
+            b.cbranch(cond, ok_bb, fail_bb)
+            b.position_at_end(ok_bb)
+
+        if isinstance(p, A.Name):
+            if p.name != "_":
+                binds.append((p.name, v, ty))
+            return
+        if isinstance(p, A.TuplePattern):
+            assert isinstance(ty, T.TupleType)
+            for i, (e, et) in enumerate(zip(p.elems, ty.elems, strict=True)):
+                self._emit_pattern(e, b.extract_value(v, i), et, fail_bb, binds, ctx)
+            return
+        variant = self.sema.variant_refs.get(id(p))
+        if variant is not None:
+            _, idx = variant
+            require(b.icmp_unsigned("==", b.extract_value(v, 0), ir.Constant(I64, idx)))
+            args = p.args if isinstance(p, A.CtorPattern) else []
+            if isinstance(ty, T.EnumType):
+                if all(isinstance(a, A.Name) and a.name == "_" for a in args):
+                    return
+                box = b.bitcast(b.extract_value(v, 1), self._payload_type(ty, idx).as_pointer())
+                for i, (a, at) in enumerate(zip(args, ty.payloads[idx], strict=True)):
+                    av = b.load(b.gep(box, [ir.Constant(I32, 0), ir.Constant(I32, i)]))
+                    self._emit_pattern(a, av, at, fail_bb, binds, ctx)
+            elif args:
+                # Option {tag, value}; Result {tag, ok, err} (spec 30).
+                if isinstance(ty, T.OptionType):
+                    slot, at = 1, ty.inner
                 else:
-                    tests.append(b.icmp_signed("==", ev, pv))
+                    assert isinstance(ty, T.ResultType)
+                    slot, at = (1, ty.ok) if idx == 1 else (2, ty.err)
+                self._emit_pattern(args[0], b.extract_value(v, slot), at, fail_bb, binds, ctx)
+            return
+        pv = self._emit_expr(p, ctx)
+        if ty is T.STRING:
+            require(b.icmp_unsigned("!=", b.call(self._rw_str_eq, [v, pv]), ir.Constant(I8, 0)))
+        else:
+            require(b.icmp_signed("==", v, pv))
 
     def _emit_select(self, stmt: A.SelectStmt, ctx: "FunctionCtx") -> None:
         """Hand every channel and a receive slot per case to rw_chan_select,
@@ -961,6 +981,24 @@ class IRGen:
         for i, v in enumerate(values):
             b.store(v, b.gep(rec, [ir.Constant(I32, 0), ir.Constant(I32, i)]))
         return raw
+
+    def _emit_variant(self, ty: T.Type, idx: int, values: List[ir.Value], b: ir.IRBuilder) -> ir.Value:
+        """A value of an enum with payloads: {index, box of the values}, with
+        a null box when the variant carries nothing (spec 87)."""
+        assert isinstance(ty, T.EnumType)
+        out = ir.Constant.literal_struct([ir.Constant(I64, idx), ir.Constant(I8P, None)])
+        if not values:
+            return out
+        box_ty = self._payload_type(ty, idx)
+        raw = b.call(self._malloc, [self._sizeof(box_ty, b)])
+        box = b.bitcast(raw, box_ty.as_pointer())
+        for i, v in enumerate(values):
+            b.store(v, b.gep(box, [ir.Constant(I32, 0), ir.Constant(I32, i)]))
+        return b.insert_value(out, raw, 1)
+
+    @staticmethod
+    def _payload_type(ty: T.EnumType, idx: int) -> ir.LiteralStructType:
+        return ir.LiteralStructType([llvm_type_of(t) for t in ty.payloads[idx]])
 
     def _emit_safepoint(self, ctx: "FunctionCtx") -> None:
         """If any preemption request is pending, call rw_safepoint(), which
@@ -1339,6 +1377,10 @@ class IRGen:
         if cdef is not None:
             # A module constant: emit its literal in place (spec 35).
             return self._emit_expr(cdef.value, ctx)
+        variant = self.sema.variant_refs.get(id(expr))
+        if variant is not None:
+            args = expr.args if isinstance(expr, (A.Call, A.CallValue)) else []
+            return self._emit_variant(*variant, [self._emit_expr(a, ctx) for a in args], b)
         ref = self.sema.func_refs.get(id(expr))
         if ref is not None:
             # A function used as a value (a Name or `mod.f`, spec 21): its
