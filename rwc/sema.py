@@ -461,6 +461,9 @@ class Sema:
         self._import_envs: Dict[Optional[str], Dict[str, str]] = {}
         # The module currently being collected/checked. None = entry (root).
         self.current_module: Optional[str] = None
+        # Dict types met before the enum payloads are known, to check after
+        # that: (module, type expression, key). None once keys can be checked.
+        self._undecided_keys: Optional[List[Tuple[Optional[str], A.TypeDict, T.Type]]] = []
         # Qualifiers visible to the current module via `import`/`import as`:
         # visible name -> real module name. `import x` -> {x: x}; `import x as m`
         # -> {m: x}. A qualified call `q.f()` is valid only for a `q` in here.
@@ -515,9 +518,10 @@ class Sema:
             return T.TupleType(elems)
         if isinstance(ty, A.TypeDict):
             key, value = self._resolve_type(ty.key), self._resolve_type(ty.value)
-            if key is not T.INT and key is not T.STRING:
-                raise CompileError(Diagnostic(self.filename, ty.line, ty.col, 4,
-                                              f"Dict keys must be int or string, found `{key}`"))
+            if self._undecided_keys is not None:
+                self._undecided_keys.append((self.current_module, ty, key))
+            else:
+                self._require_hashable(key, ty.line, ty.col, 4)
             if value is T.VOID:
                 raise CompileError(Diagnostic(self.filename, ty.line, ty.col, 4,
                                               "Dict values cannot be void"))
@@ -713,6 +717,14 @@ class Sema:
                                     f"variant `{edef.variants[i]}` cannot carry void",
                                 ))
                             ety.payloads[i].append(pt)
+        self._end_phase()
+
+        # Whether an enum can be a Dict key depends on its payloads.
+        undecided, self._undecided_keys = self._undecided_keys or [], None
+        for mod_name, dict_ty, key in undecided:
+            self._enter_module(mod_name)
+            with self._recovering():
+                self._require_hashable(key, dict_ty.line, dict_ty.col, 4)
         self._end_phase()
 
         # Module constants (spec 35): types are known now; imported constants
@@ -1995,17 +2007,16 @@ class Sema:
                         "cannot infer the type of {}; give the variable a Dict type",
                     ))
                 return dhint
-            kt = self._check_expr(fn, expr.keys[0], locals_)
-            if kt is not T.INT and kt is not T.STRING:
-                raise CompileError(Diagnostic(self.filename, expr.line, expr.col, 1,
-                                              f"Dict keys must be int or string, found `{kt}`"))
+            kt = (self._check_expr_expect(fn, expr.keys[0], locals_, dhint.key) if dhint
+                  else self._check_expr(fn, expr.keys[0], locals_))
+            self._require_hashable(kt, expr.line, expr.col, 1)
             vt = (self._check_expr_expect(fn, expr.values[0], locals_, dhint.value) if dhint
                   else self._check_expr(fn, expr.values[0], locals_))
             if vt is T.VOID:
                 raise CompileError(Diagnostic(self.filename, expr.line, expr.col, 1,
                                               "Dict values cannot be void"))
             for i, (k, v) in enumerate(zip(expr.keys[1:], expr.values[1:], strict=True), start=2):
-                if self._check_expr(fn, k, locals_) != kt:
+                if self._check_expr_expect(fn, k, locals_, kt) != kt:
                     raise CompileError(Diagnostic(self.filename, expr.line, expr.col, 1,
                                                   f"dict key {i} must be {kt}"))
                 if self._check_expr_expect(fn, v, locals_, vt) != vt:
@@ -3002,7 +3013,7 @@ class Sema:
             return T.list_of(dt.key)
         if name == "dict_values":
             return T.list_of(dt.value)
-        kt = self._check_expr(fn, call.args[1], locals_)
+        kt = self._check_expr_expect(fn, call.args[1], locals_, dt.key)
         if kt != dt.key:
             raise CompileError(Diagnostic(
                 self.filename, call.line, call.col, len(name),
@@ -3044,9 +3055,18 @@ class Sema:
             return T.option_of(ct.elem)
         return T.VOID
 
+    def _require_hashable(self, key: T.Type, line: int, col: int, width: int) -> None:
+        bad = T.not_hashable(key)
+        if bad is not None:
+            raise CompileError(Diagnostic(
+                self.filename, line, col, width,
+                "Dict keys must be integers, bool, string, enums or tuples of them, "
+                f"found `{key}`" + _because(key, bad),
+            ))
+
     def _check_dict_key(self, fn: A.FuncDef, dt: T.DictType, key: A.Expr,
                         locals_: Dict[str, T.Type], line: int, col: int) -> None:
-        kt = self._check_expr(fn, key, locals_)
+        kt = self._check_expr_expect(fn, key, locals_, dt.key)
         if kt != dt.key:
             raise CompileError(Diagnostic(self.filename, line, col, 1,
                                           f"{dt} key must be {dt.key}, found `{kt}`"))

@@ -372,8 +372,9 @@ Details: [spec 09](specs/09-list-type.md), [spec 22](specs/22-generic-list.md),
 
 ### 3.5 Dict[K, V]
 
-The key `K` is `int` or `string`; the value `V` is any non-void type. A dict is
-a heap object; assignment and argument passing share the reference.
+The key `K` is an integer type, `bool`, `string`, an enum, or a tuple; the
+values a tuple or an enum variant holds must be of these types too. The value
+`V` is any non-void type. A dict is a heap object; assignment and argument passing share the reference.
 
 - Creation: a literal `{k: v, ...}`, or `dict_new()`. `{}` and `dict_new()`
   need an expected type and are an error without one. A key repeated in a
@@ -402,7 +403,8 @@ def main() -> int:
     return 0
 ```
 
-Details: [spec 31](specs/31-dict.md), [spec 36](specs/36-dict-literals.md)
+Details: [spec 31](specs/31-dict.md), [spec 36](specs/36-dict-literals.md),
+[spec 90](specs/90-dict-keys.md)
 
 ### 3.6 Tuples
 
@@ -670,7 +672,7 @@ def next(l: Light) -> Light:
   `case Light.Red:` ([4.10](#410-match)). A match that names every variant
   needs no `case _:`.
 - `print` and `str()` show `Light.Red`. Enums have no ordering or arithmetic,
-  cannot be converted to or from `int`, and cannot be `Dict` keys.
+  and cannot be converted to or from `int`. They can be `Dict` keys.
 
 **Variants with values.** A variant may carry values, given by their types.
 An enum may contain itself.
@@ -1988,7 +1990,7 @@ inference, no `for`, and so on).
 | Overview and MVP | [01](specs/01-overview.md), [02](specs/02-syntax-and-types.md), [03](specs/03-runtime-and-irgen.md), [04](specs/04-diagnostics-and-testing.md) |
 | Fibers and scheduler | [05](specs/05-fibers.md), [06](specs/06-scheduler-mn.md), [19](specs/19-fiber-lifecycle.md), [23](specs/23-preemption.md), [24](specs/24-park-after-save.md) |
 | Strings and Bytes | [07](specs/07-string-builtins.md), [08](specs/08-bytes-type.md), [18](specs/18-string-search.md), [28](specs/28-string-builtins.md), [55](specs/55-string-extras.md) |
-| Collections | [09](specs/09-list-type.md), [22](specs/22-generic-list.md), [29](specs/29-list-syntax.md), [31](specs/31-dict.md), [36](specs/36-dict-literals.md), [37](specs/37-tuples.md) |
+| Collections | [09](specs/09-list-type.md), [22](specs/22-generic-list.md), [29](specs/29-list-syntax.md), [31](specs/31-dict.md), [36](specs/36-dict-literals.md), [37](specs/37-tuples.md), [90](specs/90-dict-keys.md) |
 | Option / Result / match | [10](specs/10-option-type.md), [11](specs/11-result-type.md), [30](specs/30-generic-option-result.md), [38](specs/38-value-match.md), [74](specs/74-tuple-patterns.md), [75](specs/75-match-exhaustiveness.md), [77](specs/77-enums.md), [79](specs/79-error-handling.md), [87](specs/87-enum-payloads.md) |
 | Syntax | [13](specs/13-for-range-loop.md), [14](specs/14-ternary-expr.md), [27](specs/27-compound-assignment.md), [32](specs/32-local-inference.md), [34](specs/34-fstrings.md), [35](specs/35-constants.md), [41](specs/41-default-keyword-args.md), [47](specs/47-with-defer.md), [85](specs/85-multi-line-brackets.md), [89](specs/89-in-operator.md) |
 | Records, function values, closures | [20](specs/20-records.md), [21](specs/21-function-values.md), [33](specs/33-methods.md), [71](specs/71-closures.md) |

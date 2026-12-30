@@ -1924,7 +1924,7 @@ def test_dict_ok():
 @pytest.mark.parametrize(
     "body, msg",
     [
-        ("    d: Dict[float, int] = dict_new()\n", "Dict keys must be int or string"),
+        ("    d: Dict[float, int] = dict_new()\n", "Dict keys must be integers, bool, string, enums or tuples of them, found `float`"),
         ("    d: Dict[string, int] = dict_new()\n    d[1] = 2\n", "Dict[string, int] key must be string"),
         ('    d: Dict[string, int] = dict_new()\n    d["a"] = "b"\n', "cannot assign `string` to an element of Dict[string, int]"),
         ("    xs: List[int] = [1]\n    xs[0] = 2\n", "lists and strings are immutable"),
@@ -2055,7 +2055,7 @@ def test_constant_errors(src, msg):
     [
         ("    d = {}\n", "cannot infer the type of `d`"),
         ("    print(len({}))\n", "cannot infer the type of {}"),
-        ('    d = {1.5: "a"}\n', "Dict keys must be int or string"),
+        ('    d = {1.5: "a"}\n', "Dict keys must be integers, bool, string, enums or tuples of them, found `float`"),
         ('    d = {"a": 1, "b": "x"}\n', "dict value 2 must be int"),
         ('    d = {"a": 1, 2: 3}\n', "dict key 2 must be string"),
         ('    d: Dict[string, string] = {"a": 1}\n', "type mismatch"),

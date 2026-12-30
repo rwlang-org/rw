@@ -287,6 +287,22 @@ def not_comparable(t: Type) -> Optional[Type]:
         t, lambda x: is_integer(x) or x in (FLOAT, BOOL, STRING, BYTES) or isinstance(x, PtrType), set())
 
 
+def not_hashable(t: Type) -> Optional[Type]:
+    """The type inside `t` (or `t` itself) that rules it out as a Dict key, or
+    None (spec 90)."""
+    seen: Set[Type] = set()
+
+    def find(x: Type) -> Optional[Type]:
+        if is_integer(x) or x is BOOL or x is STRING or x in seen:
+            return None
+        if not isinstance(x, (TupleType, EnumType)):
+            return x
+        seen.add(x)
+        return next((bad for bad in map(find, components(x)) if bad is not None), None)
+
+    return find(t)
+
+
 def contains_itself(t: Type) -> bool:
     """Whether a value of type `t` can hold another `t`, at any depth."""
     seen: Set[Type] = set()
