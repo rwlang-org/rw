@@ -1,0 +1,59 @@
+# `pass`, `<<=` and `>>=` (spec 101).
+class Marker:
+    pass
+
+class Flags:
+    bits: int
+
+    def on_change(self) -> void:
+        pass
+
+def ignore(x: Option[int], r: Result[int, string]) -> void:
+    match x:
+        case Some(n):
+            print(n)
+        case None:
+            pass
+    match r:
+        case Ok(_):
+            pass
+        case Err(e):
+            print(e)
+
+def sign(n: int) -> string:
+    if n < 0:
+        return "-"
+    elif n == 0:
+        pass
+    else:
+        return "+"
+    return "0"
+
+def main() -> int:
+    x = 1
+    x <<= 4
+    print(x)
+    x >>= 1 + 1
+    print(x)
+    f = Flags(3)
+    f.bits <<= 2
+    f.on_change()
+    d = {"a": 256}
+    d["a"] >>= 3
+    print(f"{f.bits} {d}")
+    for i in range(0, 3):
+        pass
+    while x < 0:
+        pass
+    ignore(None, Ok(1))
+    ignore(Some(7), Err("bad"))
+    print(sign(-1) + sign(0) + sign(1))
+    match x:
+        case 4:
+            pass
+        case _:
+            print("no")
+    print(Marker())
+    pass = 5
+    print(pass)
+    return 0

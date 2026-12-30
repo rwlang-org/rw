@@ -262,6 +262,8 @@ class Parser:
             if self.cur.kind == TokenKind.NEWLINE:
                 self.i += 1
                 continue
+            if self._match_pass():
+                continue
             if self.cur.kind == TokenKind.KW_DEF:
                 fdef, is_static = self._parse_method(name_tok.value)
                 (statics if is_static else methods).append(fdef.name.split(".", 1)[1])
@@ -527,6 +529,7 @@ class Parser:
     def parse_block(self) -> List[A.Stmt]:
         self.eat(TokenKind.INDENT, "indented block")
         stmts: List[A.Stmt] = []
+        passed = False
         while self.cur.kind != TokenKind.DEDENT:
             if self.cur.kind == TokenKind.EOF:
                 raise ParserError(
@@ -537,11 +540,23 @@ class Parser:
             if self.cur.kind == TokenKind.NEWLINE:
                 self.i += 1
                 continue
+            if self._match_pass():
+                passed = True
+                continue
             stmts.append(self.parse_stmt())
         self.eat(TokenKind.DEDENT)
-        if not stmts:
+        if not stmts and not passed:
             raise ParserError("empty block", self.cur.line, self.cur.col)
         return stmts
+
+    def _match_pass(self) -> bool:
+        """Consume a line that is exactly `pass` (spec 101). It leaves nothing
+        in the AST; `pass` stays usable as a name."""
+        if (self.cur.kind == TokenKind.IDENT and self.cur.value == "pass"
+                and self.peek(1).kind == TokenKind.NEWLINE):
+            self.i += 2
+            return True
+        return False
 
     def parse_stmt(self) -> A.Stmt:
         t = self.cur
@@ -846,6 +861,8 @@ class Parser:
         TokenKind.AMP_ASSIGN: "&",
         TokenKind.PIPE_ASSIGN: "|",
         TokenKind.CARET_ASSIGN: "^",
+        TokenKind.LSHIFT_ASSIGN: "<<",
+        TokenKind.RSHIFT_ASSIGN: ">>",
     }
 
     def _parse_value_match(self, kw: Token, target: A.Expr) -> A.ValueMatch:
@@ -1132,6 +1149,13 @@ class Parser:
             t = self.eat(TokenKind.KW_NOT)
             self.eat(TokenKind.KW_IN)
             left = A.BinOp("not in", left, self.parse_bitor(), t.line, t.col)
+        else:
+            return left
+        t = self.cur
+        if t.kind in _CMP_TOKENS or t.kind == TokenKind.KW_IN or (
+                t.kind == TokenKind.KW_NOT and self.peek(1).kind == TokenKind.KW_IN):
+            raise ParserError("comparisons cannot be chained; write `a < b and b < c`",
+                              t.line, t.col, len(t.value or ""))
         return left
 
     def parse_bitor(self) -> A.Expr:
@@ -1190,6 +1214,9 @@ class Parser:
             t = self.cur
             op = _MUL_TOKENS[t.kind]
             self.i += 1
+            if t.kind == TokenKind.STAR and self.cur.kind == TokenKind.STAR and self.cur.col == t.col + 1:
+                raise ParserError("there is no `**` operator; use `x * x`, or `pow(x, y)` for floats",
+                                  t.line, t.col, 2)
             right = self.parse_unary()
             left = A.BinOp(op, left, right, t.line, t.col)
         return left
