@@ -23,6 +23,7 @@ void rw_print_str(rw_str s);
 
 /* assertion failure: print message to stderr and exit(1) */
 void rw_panic(rw_str msg);
+void rw_panic_at(rw_str msg, rw_str where);   /* panic(msg) (spec 95) */
 
 /* assert_eq failures (spec 68): print both values and exit(1). */
 void rw_assert_eq_fail_i64 (int64_t a, int64_t b, rw_str where);

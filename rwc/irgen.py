@@ -168,6 +168,7 @@ class IRGen:
         self._rw_print_bool = ir.Function(m, ir.FunctionType(ir.VoidType(), [I8]), "rw_print_bool")
         self._rw_print_str = ir.Function(m, ir.FunctionType(ir.VoidType(), [RW_STR_TY]), "rw_print_str")
         # assertion failure
+        self._rw_panic_at = ir.Function(m, ir.FunctionType(ir.VoidType(), [RW_STR_TY, RW_STR_TY]), "rw_panic_at")
         self._rw_panic = ir.Function(m, ir.FunctionType(ir.VoidType(), [RW_STR_TY]), "rw_panic")
         # string ops
         self._rw_str_len = ir.Function(
@@ -2183,6 +2184,10 @@ class IRGen:
             # `print` is void; produce a poison-ish placeholder is unsafe; print is only
             # used as a statement expression; return a zero i64 sentinel never used.
             return ir.Constant(I64, 0)
+        if call.callee == "panic":
+            msg = self._emit_expr(call.args[0], ctx)
+            where = self._emit_string_literal(f"in {ctx.func_key[1]} (line {call.line})", b)
+            return b.call(self._rw_panic_at, [msg, where])
         if call.callee == "assert_eq":
             return self._emit_assert_eq(call, ctx)
         if call.callee in ("enumerate", "zip", "dict_items"):

@@ -107,6 +107,7 @@ class FuncSig:
     return_type: T.Type
     node: A.FuncDef
     module: Optional[str] = None
+    never: bool = False  # declared `-> Never` (spec 95); return_type is void
 
 
 @dataclass
@@ -227,12 +228,13 @@ _BUILTIN_FUNCS: frozenset[str] = frozenset({
     "recv_from", "send_to",
     "enumerate", "zip", "dict_items",
     "bytes_from_list", "list_from_bytes",
+    "panic",
 })
 
 # Builtins that give way to a function of the program with the same name, so
 # that adding them did not change programs that already had one (spec 91).
 _PAIRING = ("enumerate", "zip", "dict_items")
-_SHADOWABLE = frozenset({*_PAIRING, "bytes_from_list", "list_from_bytes"})
+_SHADOWABLE = frozenset({*_PAIRING, "bytes_from_list", "list_from_bytes", "panic"})
 
 # Overflow-aware arithmetic (spec 83): checked_* gives an Option, saturating_*
 # the nearest value of the type.
@@ -355,6 +357,7 @@ _SIMPLE_BUILTIN_SIGS: Dict[str, Tuple[Tuple[T.Type, ...], T.Type]] = {
     "os_getenv": ((T.STRING,), T.option_of(T.STRING)),
     "os_setenv": ((T.STRING, T.STRING), T.BOOL),
     "os_exit": ((T.INT,), T.VOID),
+    "panic": ((T.STRING,), T.VOID),
     "os_getcwd": ((), T.STRING),
     "os_chdir": ((T.STRING,), T.BOOL),
     # spec 50
@@ -443,7 +446,8 @@ class Sema:
         # Errors found so far (spec 84); analyze() raises them together.
         self._errors: List[Diagnostic] = []
         # Depth of enclosing loops; break/continue are only valid when > 0.
-        self._loop_depth = 0
+        # One entry per enclosing loop: whether a `break` that leaves it was seen.
+        self._loops: List[bool] = []
         # ids of IntLits directly under unary `-` (their range check is negated).
         self._negated_lits: set = set()
         self._in_defer = 0   # > 0 while checking a deferred statement
@@ -500,6 +504,12 @@ class Sema:
         else:
             self.filename = self.program.paths.get(mod_name, self._root_filename)
 
+    def _is_never(self, ty: A.TypeExpr) -> bool:
+        """Whether `ty` is the builtin `Never` (spec 95) and not a type of the
+        program with that name."""
+        return (isinstance(ty, A.TypeName) and ty.module is None and ty.name == "Never"
+                and ty.name not in self.type_alias_map and ty.name not in self.class_map)
+
     def _resolve_type(self, ty: A.TypeExpr) -> T.Type:
         if isinstance(ty, A.TypeName) and ty.module is not None:
             return self._qualified_class(ty.module, ty.name, ty.line, ty.col)
@@ -510,6 +520,11 @@ class Sema:
                 return self.type_alias_map[ty.name]
             if ty.name in self.class_map:
                 return self.class_map[ty.name]
+            if self._is_never(ty):
+                raise CompileError(Diagnostic(
+                    self.filename, ty.line, ty.col, len(ty.name),
+                    "`Never` can only be the return type of a top-level function or a method",
+                ))
             raise CompileError(Diagnostic(
                 self.filename, ty.line, ty.col, len(ty.name), f"unknown type: {ty.name}",
                 help=did_you_mean(ty.name, [*_BUILTIN_TYPES, *self.type_alias_map, *self.class_map]),
@@ -812,10 +827,11 @@ class Sema:
                                 "parameter type cannot be void",
                             ))
                         params.append((p.name, pt))
-                    rt = self._resolve_type(fn.return_type)
+                    never = self._is_never(fn.return_type)
+                    rt = T.VOID if never else self._resolve_type(fn.return_type)
                     if fn.extern_symbol is not None:
                         self._check_extern_types(fn, params, rt)
-                    self.result.functions[key] = FuncSig(fn.name, params, rt, fn, mod_name)
+                    self.result.functions[key] = FuncSig(fn.name, params, rt, fn, mod_name, never)
 
         self._end_phase()
 
@@ -1236,15 +1252,15 @@ class Sema:
         ctx = _ClosureCtx(set(candidates), set())
         self._closure_stack.append(ctx)
         self._frames.append(_Frame())
-        saved_loops, saved_defer = self._loop_depth, self._in_defer
-        self._loop_depth = 0   # break / continue do not cross into a closure
+        saved_loops, saved_defer = self._loops, self._in_defer
+        self._loops = []   # break / continue do not cross into a closure
         self._in_defer = 0
         try:
             self._reject_nested_defer(body, True)
             ended = self._check_block(synth, body, inner, ret)
         finally:
             self._closure_stack.pop()
-            self._loop_depth, self._in_defer = saved_loops, saved_defer
+            self._loops, self._in_defer = saved_loops, saved_defer
         self._pop_frame()
         if ret is not T.VOID and not ended:
             raise CompileError(Diagnostic(self.filename, line, col, max(1, len(label)),
@@ -1299,8 +1315,13 @@ class Sema:
             locals_[pname] = pty
             self.result.local_types[(self.current_module, fn.name, pname)] = pty
         self._frames.append(_Frame())
-        ended = self._check_block(fn, fn.body, locals_, sig.return_type)
+        ended = self._check_block(fn, fn.body, locals_, T.NEVER if sig.never else sig.return_type)
         self._pop_frame()
+        if sig.never and not ended:
+            raise CompileError(Diagnostic(
+                self.filename, fn.line, fn.col, len(fn.name),
+                f"function `{fn.name}` is declared `-> Never` but can reach its end",
+            ))
         if sig.return_type is not T.VOID and not ended:
             raise CompileError(Diagnostic(
                 self.filename, fn.line, fn.col, len(fn.name),
@@ -1372,9 +1393,9 @@ class Sema:
             self._check_block(fn, stmt.else_body or [], dict(locals_), ret_ty)
         elif isinstance(stmt, (A.While, A.ForEach)):
             var = {n: T.ERROR for n in stmt.names} if isinstance(stmt, A.ForEach) else {}
-            self._loop_depth += 1
+            self._loops.append(False)
             self._check_block(fn, stmt.body, {**locals_, **var}, ret_ty)
-            self._loop_depth -= 1
+            self._loops.pop()
         elif isinstance(stmt, A.With):
             var = {stmt.var: T.ERROR} if stmt.var is not None else {}
             self._check_block(fn, stmt.body, {**locals_, **var}, ret_ty)
@@ -1464,7 +1485,7 @@ class Sema:
 
         if isinstance(stmt, A.ExprStmt):
             self._check_expr(fn, stmt.expr, locals_)
-            return False
+            return self._never_returns(stmt.expr)
 
         if isinstance(stmt, A.ValueMatch):
             return self._check_value_match(fn, stmt, locals_, ret_ty)
@@ -1560,6 +1581,11 @@ class Sema:
             return False
 
         if isinstance(stmt, A.Return):
+            if ret_ty is T.NEVER:
+                raise CompileError(Diagnostic(
+                    self.filename, stmt.line, stmt.col, 6,
+                    "a function declared `-> Never` cannot return",
+                ))
             if stmt.value is None:
                 if ret_ty is not T.VOID:
                     raise CompileError(Diagnostic(
@@ -1601,11 +1627,12 @@ class Sema:
                     self.filename, stmt.line, stmt.col, 5,
                     f"while condition must be bool, found `{cond_ty}`",
                 ))
-            self._loop_depth += 1
+            self._loops.append(False)
             self._check_block(fn, stmt.body, dict(locals_), ret_ty)
-            self._loop_depth -= 1
+            has_break = self._loops.pop()
             self._check_block(fn, stmt.update, dict(locals_), ret_ty)
-            return False  # while bodies don't guarantee return
+            # `while true:` is left only by a `break` or a `return` (spec 95).
+            return isinstance(stmt.cond, A.BoolLit) and stmt.cond.value and not has_break
 
         if isinstance(stmt, A.ForEach):
             it_ty = self._check_expr(fn, stmt.iterable, locals_)
@@ -1651,21 +1678,22 @@ class Sema:
                     ))
             self.result.foreach_types[id(stmt)] = elem
             body_locals = {**locals_, **targets}
-            self._loop_depth += 1
+            self._loops.append(False)
             self._check_block(fn, stmt.body, body_locals, ret_ty)
-            self._loop_depth -= 1
+            self._loops.pop()
             return False
 
         if isinstance(stmt, A.Break):
-            if self._loop_depth == 0:
+            if not self._loops:
                 raise CompileError(Diagnostic(
                     self.filename, stmt.line, stmt.col, 5,
                     "`break` used outside of a loop",
                 ))
+            self._loops[-1] = True
             return False
 
         if isinstance(stmt, A.Continue):
-            if self._loop_depth == 0:
+            if not self._loops:
                 raise CompileError(Diagnostic(
                     self.filename, stmt.line, stmt.col, 8,
                     "`continue` used outside of a loop",
@@ -3117,6 +3145,18 @@ class Sema:
         if not kinds and (spec.zero or spec.plus):
             raise fail(f"`{'0' if spec.zero else '+'}` in a format spec does not apply to `{t}`")
         return T.STRING
+
+    def _never_returns(self, expr: A.Expr) -> bool:
+        """Whether the checked expression is a call that does not come back
+        (spec 95): `panic`, `os_exit`, or a function declared `-> Never`."""
+        if not isinstance(expr, (A.Call, A.CallValue)):
+            return False
+        r = self.result
+        key = r.method_calls.get(id(expr)) or r.call_resolution.get(id(expr))
+        if key is not None:
+            return r.functions[key].never
+        return (isinstance(expr, A.Call) and expr.module is None and expr.callee in ("panic", "os_exit")
+                and id(expr) not in r.local_fn_calls)
 
     def _is_builtin(self, name: str) -> bool:
         return name in _BUILTIN_FUNCS and not (

@@ -84,10 +84,10 @@ def test_void_return_bare():
 
 
 def test_while_does_not_satisfy_return():
-    # `while True` style is not yet supported and `while` doesn't guarantee return.
+    # Only the literal `while true:` does (spec 95).
     src = (
         "def f() -> int:\n"
-        "    while true:\n"
+        "    while 1 < 2:\n"
         "        return 1\n"
         "def main() -> int:\n"
         "    return f()\n"
