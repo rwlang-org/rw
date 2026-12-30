@@ -1,0 +1,75 @@
+# Expressions and lists that span lines inside brackets (spec 85).
+
+class Server:
+    host: string
+    port: int
+
+def total(
+    a: int,
+    b: int = 2,  # a comment after a parameter
+
+    c: int = 3,
+) -> int:
+    return a + b + c
+
+def apply(f: Callable[[int], int], v: int) -> int:
+    return f(v)
+
+def swap(p: tuple[
+    int,
+    string,
+]) -> tuple[string, int]:
+    return (
+        p[1],
+        p[0],
+    )
+
+def main() -> int:
+    primes = [
+        2, 3, 5,
+        # a comment line, at any depth
+    7,
+            11,
+    ]
+    print(len(primes))
+
+    ports: Dict[
+        string,
+        int,
+    ] = {
+        "http": 80,
+        "https": 443,
+    }
+    print(ports["https"])
+
+    print(total(
+        1,
+        c=10,
+    ))
+
+    if (primes[0] == 2
+            and primes[1] == 3
+            and not (ports["http"] == 443)):
+        print("ok")
+
+    print(apply(
+        lambda x:
+            x * 2,
+        21,
+    ))
+
+    s = Server(
+        host="localhost",
+        port=8080,
+    )
+    print(f"{s.host}:{s.port}")
+
+    word, n = swap((1, "one"))
+    print(word + str(n))
+
+    for i in range(
+        0,
+        2,
+    ):
+        print(i)
+    return 0

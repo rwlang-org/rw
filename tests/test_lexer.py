@@ -300,3 +300,36 @@ def test_leading_zero_decimal_is_an_error():
     # A run of zeros, 0o octal, and floats are fine.
     toks = [t.value for t in tokenize("000 0o7 0.5 00.5\n") if t.kind in (TokenKind.INT, TokenKind.FLOAT)]
     assert toks == ["000", "0o7", "0.5", "00.5"]
+
+
+# ----- newlines inside brackets (spec 85) -----
+
+def test_newlines_inside_brackets_are_ignored():
+    src = "x = [\n        1,  # one\n\n  # comment\n2,\n]\ny = 1\n"
+    flat = [(t.kind, t.value) for t in tokenize("x = [1, 2,]\ny = 1\n")]
+    assert [(t.kind, t.value) for t in tokenize(src)] == flat
+
+
+def test_tokens_inside_brackets_keep_their_position():
+    toks = tokenize("f(\n    a,\n)\n")
+    assert [(t.value, t.line, t.col) for t in toks if t.kind == TokenKind.IDENT] == [
+        ("f", 1, 1), ("a", 2, 5),
+    ]
+
+
+@pytest.mark.parametrize("src, msg, line, col", [
+    ("f(1\ng(2)\n", "'(' was never closed", 1, 2),
+    ("x = [\n  (1,\n", "'(' was never closed", 2, 3),
+    ("x = {  # c", "'{' was never closed", 1, 5),
+    ("x = [1)\n", "closing ')' does not match '['", 1, 7),
+    ("x = [\n1)\n", "closing ')' does not match '[' on line 1", 2, 2),
+])
+def test_bracket_errors(src, msg, line, col):
+    with pytest.raises(LexerError) as ei:
+        tokenize(src)
+    assert (ei.value.message, ei.value.line, ei.value.col) == (msg, line, col)
+
+
+def test_brackets_in_strings_and_comments_do_not_count():
+    toks = tokenize('x = "("  # [\ny = f"({x})"\n')
+    assert [t.kind for t in toks].count(TokenKind.NEWLINE) == 2
