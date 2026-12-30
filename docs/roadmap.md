@@ -31,7 +31,7 @@ Known limits of 0.1:
 
 - No generics or traits in user code; only the built-in containers take type
   parameters.
-- `match` is a statement, and enum variants carry no data.
+- `match` is a statement.
 - Lists are immutable values: `xs = list_push(xs, v)`.
 - No TLS, no Windows, no package manager, and no formatter.
 

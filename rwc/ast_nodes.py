@@ -437,8 +437,19 @@ class MatchStmt:
 class TuplePattern:
     """`(p1, ..., pn)` in a `case` (spec 74). Each element is an int /
     string / bool literal, a Name (`_` matches anything, any other name
-    binds the element), or a nested TuplePattern."""
-    elems: List[Union[Expr, "TuplePattern"]]
+    binds the element), or a nested TuplePattern or CtorPattern."""
+    elems: List[Union[Expr, "TuplePattern", "CtorPattern"]]
+    line: int
+    col: int
+
+
+@dataclass
+class CtorPattern:
+    """`Some(p)`, `None`, `Ok(p)`, `Err(p)`, or `Enum.Variant(p1, ...)` in a
+    `case` (spec 87). `ctor` is the builtin name, or the FieldAccess naming
+    the variant. `args` are patterns, as in a TuplePattern."""
+    ctor: Union[str, FieldAccess]
+    args: List[Union[Expr, TuplePattern, "CtorPattern"]]
     line: int
     col: int
 
@@ -447,14 +458,14 @@ class TuplePattern:
 class MatchArm:
     """One `case` of a ValueMatch. `patterns` are literals joined by `|`;
     when empty the arm is a catch-all, binding the value to `bind` unless
-    it is `_` (bind is None), or it has `tuple_pats`: tuple patterns
-    joined by `|` (spec 74)."""
+    it is `_` (bind is None), or it has `tuple_pats`: patterns with parts,
+    joined by `|` (specs 74 and 87)."""
     patterns: List[Expr]
     bind: Optional[str]
     body: List["Stmt"]
     line: int
     col: int
-    tuple_pats: List[TuplePattern] = field(default_factory=list)
+    tuple_pats: List[Union[Expr, TuplePattern, CtorPattern]] = field(default_factory=list)
 
 
 @dataclass
@@ -614,13 +625,14 @@ class ClassDef:
 
 @dataclass
 class EnumDef:
-    """`enum Name:` with one variant name per line (spec 77). Variants have
-    no payload; each is the index of its declaration."""
+    """`enum Name:` with one variant per line (spec 77). `payloads` has the
+    types each variant carries (spec 87), usually none."""
     name: str
     variants: List[str]
     line: int
     col: int
     variant_pos: List["tuple[int, int]"] = field(default_factory=list)
+    payloads: List[List[TypeExpr]] = field(default_factory=list)
 
 
 @dataclass

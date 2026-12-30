@@ -116,13 +116,21 @@ class ClassType(Type):
 
 class EnumType(Type):
     """A user-declared enum (spec 77): a value is the index of one of
-    `variants`. Compared by identity, like ClassType."""
+    `variants`, with the values of `payloads[index]` (spec 87). `payloads` is
+    filled in after every type name is known. Compared by identity, like
+    ClassType."""
 
     def __init__(self, name: str, module: Optional[str], variants: List[str]) -> None:
         self.name = name if module is None else f"{module}.{name}"
         self.short_name = name
         self.module = module
         self.variants = variants
+        self.payloads: List[List[Type]] = [[] for _ in variants]
+
+    @property
+    def has_data(self) -> bool:
+        """Whether some variant carries a payload."""
+        return any(self.payloads)
 
     def __eq__(self, other: object) -> bool:
         return self is other

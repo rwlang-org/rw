@@ -1,0 +1,128 @@
+# Enums whose variants carry values, and nested patterns (spec 87).
+
+enum Shape:
+    Circle(float)
+    Rect(float, float)
+    Empty
+
+# A recursive enum: a syntax tree.
+enum Expr:
+    Num(int)
+    Add(Expr, Expr)
+    Mul(Expr, Expr)
+    Neg(Expr)
+    Var(string)
+
+enum ParseError:
+    BadNumber(string)
+    Missing
+
+def area(s: Shape) -> float:
+    match s:
+        case Shape.Circle(r):
+            return 3.0 * r * r
+        case Shape.Rect(w, h):
+            return w * h
+        case Shape.Empty:
+            return 0.0
+
+def eval(e: Expr, env: Dict[string, int]) -> Option[int]:
+    match e:
+        case Expr.Num(n):
+            return Some(n)
+        case Expr.Var(name):
+            return dict_get(env, name)
+        case Expr.Neg(Expr.Neg(x)):
+            return eval(x, env)
+        case Expr.Neg(x):
+            return Some(0 - eval(x, env)?)
+        case Expr.Mul(Expr.Num(0), _) | Expr.Mul(_, Expr.Num(0)):
+            return Some(0)
+        case Expr.Add(a, b):
+            return Some(eval(a, env)? + eval(b, env)?)
+        case Expr.Mul(a, b):
+            return Some(eval(a, env)? * eval(b, env)?)
+
+def show(e: Expr) -> string:
+    match e:
+        case Expr.Num(n):
+            return str(n)
+        case Expr.Var(name):
+            return name
+        case Expr.Neg(x):
+            return "-" + show(x)
+        case Expr.Add(a, b):
+            return "(" + show(a) + " + " + show(b) + ")"
+        case Expr.Mul(a, b):
+            return show(a) + " * " + show(b)
+
+def parse(s: string) -> Result[int, ParseError]:
+    if s == "":
+        return Err(ParseError.Missing)
+    match str_to_int(s):
+        case Some(n):
+            return Ok(n)
+        case None:
+            return Err(ParseError.BadNumber(s))
+
+def describe(r: Result[int, ParseError]) -> string:
+    match r:
+        case Ok(0):
+            return "zero"
+        case Ok(n):
+            return "number " + str(n)
+        case Err(ParseError.BadNumber(s)):
+            return "bad number: " + s
+        case Err(ParseError.Missing):
+            return "nothing to parse"
+
+def first_two(o: Option[tuple[int, Option[string]]]) -> string:
+    match o:
+        case Some((1, Some(s))):
+            return "one " + s
+        case Some((n, None)):
+            return "only " + str(n)
+        case Some(_):
+            return "something else"
+        case None:
+            return "none"
+
+def main() -> int:
+    shapes: List[Shape] = [Shape.Circle(2.0), Shape.Rect(2.0, 3.5), Shape.Empty]
+    for s in shapes:
+        print(area(s))
+
+    x = Expr.Add(Expr.Num(2), Expr.Mul(Expr.Var("x"), Expr.Neg(Expr.Neg(Expr.Num(5)))))
+    print(show(x))
+    for env in [{"x": 8}, {"y": 1}]:
+        match eval(x, env):
+            case Some(42):
+                print("the answer")
+            case Some(n):
+                print(n)
+            case None:
+                print("unbound variable")
+    match eval(Expr.Mul(Expr.Var("nope"), Expr.Num(0)), {}):
+        case Some(n):
+            print(n)
+        case None:
+            print("unbound variable")
+
+    for t in ["0", "7", "x7", ""]:
+        print(describe(parse(t)))
+
+    print(first_two(Some((1, Some("a")))))
+    print(first_two(Some((2, None))))
+    print(first_two(Some((2, Some("b")))))
+    print(first_two(None))
+
+    # Fibers and channels carry them like any other value.
+    print(area(await spawn grow(shapes[0])))
+    return 0
+
+def grow(s: Shape) -> Shape:
+    match s:
+        case Shape.Circle(r):
+            return Shape.Circle(r + 1.0)
+        case other:
+            return other

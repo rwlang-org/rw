@@ -647,10 +647,34 @@ def next(l: Light) -> Light:
 - Enum values are compared with `==` / `!=` and matched with
   `case Light.Red:` ([4.10](#410-match)). A match that names every variant
   needs no `case _:`.
-- Variants carry no data. Enums have no ordering, arithmetic, `print`, or
-  `str()`, cannot be converted to or from `int`, and cannot be `Dict` keys.
+- Enums have no ordering, arithmetic, `print`, or `str()`, cannot be converted
+  to or from `int`, and cannot be `Dict` keys.
 
-Details: [spec 77](specs/77-enums.md)
+**Variants with values.** A variant may carry values, given by their types.
+An enum may contain itself.
+
+```rw
+enum Expr:
+    Num(int)
+    Add(Expr, Expr)
+    Unknown
+
+def eval(e: Expr) -> Option[int]:
+    match e:
+        case Expr.Num(n):
+            return Some(n)
+        case Expr.Add(a, b):
+            return Some(eval(a)? + eval(b)?)
+        case Expr.Unknown:
+            return None
+```
+
+- `Expr.Num(1)` builds a value, with one positional argument per type. A
+  variant without values is written without parentheses.
+- The values are taken out with `match` ([4.10](#410-match)).
+- An enum with such a variant has no `==`.
+
+Details: [spec 77](specs/77-enums.md), [spec 87](specs/87-enum-payloads.md)
 
 ---
 
@@ -869,7 +893,8 @@ def main() -> int:
   `case Err(name):` (in either order). A missing arm, a duplicate, or mixing
   Option and Result arms is an error.
 - The bound name is visible only inside its arm and has the payload's type.
-- There are no nested patterns such as `Some(_)`.
+- If any arm is another pattern, such as `case Some(0):` or `case _:`, the
+  whole match follows the rules below instead.
 
 **Value match**
 
@@ -888,7 +913,8 @@ def main() -> int:
     return 0
 ```
 
-- The target is an `int`, `string`, `bool`, an enum, or a tuple (see below).
+- The target is an integer, `string`, `bool`, an enum, a tuple, an `Option`, or
+  a `Result`.
 - A pattern is a literal (negative integers included), an enum variant
   (`Light.Red`), several of these joined by `|`, `_` (matches anything), or
   a name (matches anything and binds the value).
@@ -920,9 +946,29 @@ def quadrant(pt: tuple[int, int]) -> string:
 - Tuple patterns may be joined by `|`, but then they cannot bind names.
 - A tuple pattern made only of `_` and names is a catch-all.
 
+**Nested patterns**
+
+```rw
+def describe(r: Result[int, Option[string]]) -> string:
+    match r:
+        case Ok(0):
+            return "zero"
+        case Ok(n):
+            return str(n)
+        case Err(Some(msg)):
+            return msg
+        case Err(None):
+            return "unknown error"
+```
+
+- `Some(p)`, `Ok(p)`, `Err(p)`, and `Enum.Variant(p1, ..., pn)` take patterns:
+  literals, `_`, names, tuple patterns, or further nested ones.
+- They may be joined by `|`, but then they cannot bind names.
+
 Details: [spec 10](specs/10-option-type.md), [spec 11](specs/11-result-type.md),
 [spec 38](specs/38-value-match.md), [spec 74](specs/74-tuple-patterns.md),
-[spec 75](specs/75-match-exhaustiveness.md), [spec 77](specs/77-enums.md)
+[spec 75](specs/75-match-exhaustiveness.md), [spec 77](specs/77-enums.md),
+[spec 87](specs/87-enum-payloads.md)
 
 ### 4.11 assert
 
@@ -1905,7 +1951,7 @@ inference, no `for`, and so on).
 | Fibers and scheduler | [05](specs/05-fibers.md), [06](specs/06-scheduler-mn.md), [19](specs/19-fiber-lifecycle.md), [23](specs/23-preemption.md), [24](specs/24-park-after-save.md) |
 | Strings and Bytes | [07](specs/07-string-builtins.md), [08](specs/08-bytes-type.md), [18](specs/18-string-search.md), [28](specs/28-string-builtins.md), [55](specs/55-string-extras.md) |
 | Collections | [09](specs/09-list-type.md), [22](specs/22-generic-list.md), [29](specs/29-list-syntax.md), [31](specs/31-dict.md), [36](specs/36-dict-literals.md), [37](specs/37-tuples.md) |
-| Option / Result / match | [10](specs/10-option-type.md), [11](specs/11-result-type.md), [30](specs/30-generic-option-result.md), [38](specs/38-value-match.md), [74](specs/74-tuple-patterns.md), [75](specs/75-match-exhaustiveness.md), [77](specs/77-enums.md), [79](specs/79-error-handling.md) |
+| Option / Result / match | [10](specs/10-option-type.md), [11](specs/11-result-type.md), [30](specs/30-generic-option-result.md), [38](specs/38-value-match.md), [74](specs/74-tuple-patterns.md), [75](specs/75-match-exhaustiveness.md), [77](specs/77-enums.md), [79](specs/79-error-handling.md), [87](specs/87-enum-payloads.md) |
 | Syntax | [13](specs/13-for-range-loop.md), [14](specs/14-ternary-expr.md), [27](specs/27-compound-assignment.md), [32](specs/32-local-inference.md), [34](specs/34-fstrings.md), [35](specs/35-constants.md), [41](specs/41-default-keyword-args.md), [47](specs/47-with-defer.md), [85](specs/85-multi-line-brackets.md) |
 | Records, function values, closures | [20](specs/20-records.md), [21](specs/21-function-values.md), [33](specs/33-methods.md), [71](specs/71-closures.md) |
 | Conversions and arithmetic | [26](specs/26-conversions.md), [42](specs/42-checked-division.md), [80](specs/80-sized-integers.md), [83](specs/83-overflow-arithmetic.md) |
