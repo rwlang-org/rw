@@ -501,11 +501,14 @@ class MatchArm:
 
 @dataclass
 class ValueMatch:
-    """`match e:` with literal / `_` / binding patterns (spec 38)."""
+    """`match e:` with literal / `_` / binding patterns (spec 38), or
+    `if case p = e:` and `while case p = e:` as a match with an arm for `p`
+    and a `_` arm; `header` is then the keyword (spec 96)."""
     target: Expr
     arms: List[MatchArm]
     line: int
     col: int
+    header: str = "match"
 
 
 @dataclass

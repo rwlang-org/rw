@@ -661,45 +661,52 @@ class Parser:
         self.eat(TokenKind.NEWLINE)
         return A.Assert(cond, msg, kw.line, kw.col)
 
-    def parse_if(self) -> A.If:
-        kw = self.eat(TokenKind.KW_IF)
+    def parse_if(self) -> A.Stmt:
+        """An `if` or `elif` with what follows it; an `elif` becomes a nested
+        If inside else_body."""
+        kw = self.toks[self.i]
+        self.i += 1
+        arm = self._parse_case_header() if self.cur.kind == TokenKind.KW_CASE else None
         cond = self.parse_expr()
-        self.eat(TokenKind.COLON, "':' after if condition")
+        self.eat(TokenKind.COLON, f"':' after {kw.value} condition")
         self.eat(TokenKind.NEWLINE)
         then_body = self.parse_block()
         else_body: List[A.Stmt] = []
         if self.cur.kind == TokenKind.KW_ELIF:
-            # Normalize `elif` into nested If inside else_body.
-            else_body = [self.parse_if_from_elif()]
+            else_body = [self.parse_if()]
         elif self.cur.kind == TokenKind.KW_ELSE:
             self.eat(TokenKind.KW_ELSE)
             self.eat(TokenKind.COLON, "':' after else")
             self.eat(TokenKind.NEWLINE)
             else_body = self.parse_block()
+        if arm is not None:
+            return self._case_or_else(kw, arm, cond, then_body, else_body)
         return A.If(cond, then_body, else_body, kw.line, kw.col)
 
-    def parse_if_from_elif(self) -> A.If:
-        kw = self.eat(TokenKind.KW_ELIF)
-        cond = self.parse_expr()
-        self.eat(TokenKind.COLON, "':' after elif condition")
-        self.eat(TokenKind.NEWLINE)
-        then_body = self.parse_block()
-        else_body: List[A.Stmt] = []
-        if self.cur.kind == TokenKind.KW_ELIF:
-            else_body = [self.parse_if_from_elif()]
-        elif self.cur.kind == TokenKind.KW_ELSE:
-            self.eat(TokenKind.KW_ELSE)
-            self.eat(TokenKind.COLON, "':' after else")
-            self.eat(TokenKind.NEWLINE)
-            else_body = self.parse_block()
-        return A.If(cond, then_body, else_body, kw.line, kw.col)
+    def _parse_case_header(self) -> A.MatchArm:
+        """`case PATTERN =` after `if`, `elif` or `while` (spec 96)."""
+        arm = self._parse_case_pattern()
+        self.eat(TokenKind.ASSIGN, "'=' after the pattern")
+        return arm
+
+    @staticmethod
+    def _case_or_else(kw: Token, arm: A.MatchArm, value: A.Expr, body: List[A.Stmt],
+                      other: List[A.Stmt]) -> A.ValueMatch:
+        """`match value:` with `arm` running `body`, and `case _:` running `other`."""
+        arm.body = body
+        return A.ValueMatch(value, [arm, A.MatchArm([], None, other, kw.line, kw.col)],
+                            kw.line, kw.col, header=kw.value)
 
     def parse_while(self) -> A.While:
         kw = self.eat(TokenKind.KW_WHILE)
+        arm = self._parse_case_header() if self.cur.kind == TokenKind.KW_CASE else None
         cond = self.parse_expr()
         self.eat(TokenKind.COLON, "':' after while condition")
         self.eat(TokenKind.NEWLINE)
         body = self.parse_block()
+        if arm is not None:
+            body = [self._case_or_else(kw, arm, cond, body, [A.Break(kw.line, kw.col)])]
+            cond = A.BoolLit(True, kw.line, kw.col)
         return A.While(cond, body, kw.line, kw.col)
 
     def parse_for(self) -> A.Stmt:
@@ -859,30 +866,35 @@ class Parser:
             if self.cur.kind == TokenKind.NEWLINE:
                 self.i += 1
                 continue
-            case_tok = self.eat(TokenKind.KW_CASE, "`case` arm in match body")
-            patterns: List[A.Expr] = []
-            bind: Optional[str] = None
-            t = self.cur
-            tuple_pats: List[Union[A.Expr, A.TuplePattern, A.CtorPattern]] = []
-            if t.kind == TokenKind.IDENT and self.peek(1).kind != TokenKind.DOT:
-                self.i += 1
-                bind = None if t.value == "_" else t.value
-            elif t.kind == TokenKind.LPAREN:
-                tuple_pats.append(self._parse_tuple_pattern())
-                while self.match(TokenKind.PIPE):
-                    tuple_pats.append(self._parse_tuple_pattern())
-            else:
-                patterns.append(self._parse_literal_pattern())
-                while self.match(TokenKind.PIPE):
-                    patterns.append(self._parse_literal_pattern())
-            if any(isinstance(p, A.CtorPattern) for p in patterns):
-                tuple_pats, patterns = [*patterns], []
+            arm = self._parse_case_pattern()
             self.eat(TokenKind.COLON, "':' after case pattern")
             self.eat(TokenKind.NEWLINE)
-            body = self.parse_block()
-            arms.append(A.MatchArm(patterns, bind, body, case_tok.line, case_tok.col, tuple_pats))
+            arm.body = self.parse_block()
+            arms.append(arm)
         self.eat(TokenKind.DEDENT)
         return A.ValueMatch(target, arms, kw.line, kw.col)
+
+    def _parse_case_pattern(self) -> A.MatchArm:
+        """`case` and its pattern, as an arm without a body."""
+        case_tok = self.eat(TokenKind.KW_CASE, "`case` arm in match body")
+        patterns: List[A.Expr] = []
+        bind: Optional[str] = None
+        t = self.cur
+        tuple_pats: List[Union[A.Expr, A.TuplePattern, A.CtorPattern]] = []
+        if t.kind == TokenKind.IDENT and self.peek(1).kind != TokenKind.DOT:
+            self.i += 1
+            bind = None if t.value == "_" else t.value
+        elif t.kind == TokenKind.LPAREN:
+            tuple_pats.append(self._parse_tuple_pattern())
+            while self.match(TokenKind.PIPE):
+                tuple_pats.append(self._parse_tuple_pattern())
+        else:
+            patterns.append(self._parse_literal_pattern())
+            while self.match(TokenKind.PIPE):
+                patterns.append(self._parse_literal_pattern())
+        if any(isinstance(p, A.CtorPattern) for p in patterns):
+            tuple_pats, patterns = [*patterns], []
+        return A.MatchArm(patterns, bind, [], case_tok.line, case_tok.col, tuple_pats)
 
     def _parse_tuple_pattern(self) -> A.TuplePattern:
         """`(p1, ..., pn)` with n >= 2 (spec 74)."""

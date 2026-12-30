@@ -229,12 +229,14 @@ _BUILTIN_FUNCS: frozenset[str] = frozenset({
     "enumerate", "zip", "dict_items",
     "bytes_from_list", "list_from_bytes",
     "panic",
+    "unwrap", "expect", "unwrap_or", "map_err",
 })
 
 # Builtins that give way to a function of the program with the same name, so
 # that adding them did not change programs that already had one (spec 91).
 _PAIRING = ("enumerate", "zip", "dict_items")
-_SHADOWABLE = frozenset({*_PAIRING, "bytes_from_list", "list_from_bytes", "panic"})
+_PAYLOAD = ("unwrap", "expect", "unwrap_or", "map_err")
+_SHADOWABLE = frozenset({*_PAIRING, *_PAYLOAD, "bytes_from_list", "list_from_bytes", "panic"})
 
 # Overflow-aware arithmetic (spec 83): checked_* gives an Option, saturating_*
 # the nearest value of the type.
@@ -2333,6 +2335,8 @@ class Sema:
             return self._check_user_call(fn, call, locals_)
         if call.callee in _PAIRING:
             return self._check_pairing(fn, call, locals_)
+        if call.callee in _PAYLOAD:
+            return self._check_payload_builtin(fn, call, locals_)
         if call.callee in _BUILTIN_FUNCS:
             self._reject_keywords(call.args, call.callee)
         # Builtin: print accepts any printable.
@@ -2864,6 +2868,12 @@ class Sema:
         catch_all = False
         all_return = True
         for arm in stmt.arms:
+            if catch_all and stmt.header != "match":
+                raise CompileError(Diagnostic(
+                    self.filename, stmt.arms[0].line, stmt.arms[0].col, 4,
+                    f"the pattern of this `{stmt.header} case` always matches",
+                    help="assign the value to a name instead",
+                ))
             if catch_all:
                 raise CompileError(Diagnostic(self.filename, arm.line, arm.col, 4,
                                               "unreachable case after a catch-all pattern"))
@@ -3191,6 +3201,48 @@ class Sema:
             else:
                 raise fail(f"{name} argument {i} must be a List, a string or Bytes, found `{t}`")
         return T.list_of(T.TupleType(elems))
+
+    def _check_payload_builtin(self, fn: A.FuncDef, call: A.Call, locals_: Dict[str, T.Type]) -> T.Type:
+        """unwrap(x), expect(x, msg), unwrap_or(x, default) and map_err(r, f)
+        (spec 96)."""
+        name = call.callee
+        self._reject_keywords(call.args, name)
+
+        def fail(message: str) -> CompileError:
+            return CompileError(Diagnostic(self.filename, call.line, call.col, len(name), message))
+
+        arity = 1 if name == "unwrap" else 2
+        if len(call.args) != arity:
+            raise fail(f"{name} takes {arity} argument{'s' if arity > 1 else ''}, got {len(call.args)}")
+        t = self._check_expr(fn, call.args[0], locals_)
+        if name == "map_err":
+            if not isinstance(t, T.ResultType):
+                raise fail(f"map_err argument 1 must be a Result, found `{t}`")
+            return T.ResultType(t.ok, self._check_err_mapper(fn, call, t.err, locals_))
+        if not isinstance(t, (T.OptionType, T.ResultType)):
+            raise fail(f"{name} argument 1 must be an Option or a Result, found `{t}`")
+        value = t.inner if isinstance(t, T.OptionType) else t.ok
+        if arity == 2:
+            want = T.STRING if name == "expect" else value
+            got = self._check_expr_expect(fn, call.args[1], locals_, want)
+            if got != want:
+                raise fail(f"{name} argument 2 must be {want}, found `{got}`")
+        return value
+
+    def _check_err_mapper(self, fn: A.FuncDef, call: A.Call, err: T.Type, locals_: Dict[str, T.Type]) -> T.Type:
+        """The type that the second argument of map_err returns for an `err`."""
+        f = call.args[1]
+        if isinstance(f, A.Lambda) and len(f.params) == 1:
+            # Nothing states what the lambda returns, so look at its body first.
+            ret = self._check_expr(fn, f.body, {**locals_, f.params[0]: err})
+            self._type_hints[id(f)] = T.FunctionType([err], ret)
+        ft = self._check_expr(fn, f, locals_)
+        if not isinstance(ft, T.FunctionType) or ft.params != [err] or ft.ret is T.VOID:
+            raise CompileError(Diagnostic(
+                self.filename, call.line, call.col, len(call.callee),
+                f"map_err argument 2 must be a function that takes `{err}` and returns a value, found `{ft}`",
+            ))
+        return ft.ret
 
     def _require_hashable(self, key: T.Type, line: int, col: int, width: int) -> None:
         bad = T.not_hashable(key)
