@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import difflib
 import sys
 from pathlib import Path
 from typing import Optional
@@ -10,6 +11,7 @@ from typing import Optional
 from . import __version__
 from .diagnostics import WARNING_RULES, CompileError, Diagnostic, WarningPolicy
 from .driver import check_source, compile_source, emit_ast, emit_ir, run_executable
+from .formatter import format_source
 from .lexer import LexerError
 from .parser import ParserError
 
@@ -136,6 +138,42 @@ def cmd_check(args: argparse.Namespace) -> int:
     return status
 
 
+def cmd_fmt(args: argparse.Namespace) -> int:
+    """Format files in place, or show what would change (spec 104)."""
+    if args.paths == ["-"]:
+        files = [Path("<stdin>")]
+    else:
+        files = []
+        for name in args.paths:
+            path = Path(name)
+            files.extend(sorted(p for p in path.rglob("*.rw") if p.is_file()) if path.is_dir() else [path])
+    status = 0
+    for path in dict.fromkeys(files):
+        stdin = args.paths == ["-"]
+        source = sys.stdin.read() if stdin else _read_source(path)
+        try:
+            result = format_source(source)
+        except (LexerError, ParserError) as e:
+            diag = Diagnostic(str(path), e.line, e.col, e.length, e.message)
+            print(diag.render(source), file=sys.stderr)
+            status = 1
+            continue
+        if args.check:
+            if result != source:
+                status = 1
+                sys.stdout.writelines(
+                    ln if ln.endswith("\n") else ln + "\n\\ No newline at end of file\n"
+                    for ln in difflib.unified_diff(
+                        source.splitlines(keepends=True), result.splitlines(keepends=True),
+                        str(path), f"{path} (formatted)"))
+        elif stdin:
+            sys.stdout.write(result)
+        elif result != source:
+            path.write_text(result, encoding="utf-8")
+            print(f"formatted {path}")
+    return status
+
+
 def cmd_test(args: argparse.Namespace) -> int:
     """Find and run rw tests (spec 68)."""
     from .testrunner import run
@@ -238,6 +276,13 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_check.add_argument("-q", "--quiet", action="store_true", help="print nothing for files that pass")
     _add_warning_args(p_check)
     p_check.set_defaults(func=cmd_check)
+
+    p_fmt = sub.add_parser("fmt", help="format .rw files in place")
+    p_fmt.add_argument("paths", nargs="+", metavar="PATH",
+                       help="files or directories; - formats standard input to standard output")
+    p_fmt.add_argument("--check", action="store_true",
+                       help="write nothing; print a diff and exit with 1 if a file is not formatted")
+    p_fmt.set_defaults(func=cmd_fmt)
 
     p_test = sub.add_parser("test", help="run test_* functions in test_*.rw / *_test.rw files")
     p_test.add_argument("paths", nargs="*", help="files or directories (default: .)")
