@@ -17,6 +17,7 @@ from typing import Callable, Dict, Iterator, List, Optional, Tuple, Union, get_a
 
 from . import ast_nodes as A
 from . import types as T
+from .consteval import ConstError, evaluate
 from .diagnostics import MAX_ERRORS, CompileError, Diagnostic, conversion_hint, did_you_mean
 from .loader import LoadedProgram, stdlib_dir
 
@@ -470,6 +471,11 @@ class Sema:
         # Constants per module (local name -> (definition, type)), spec 35.
         self._consts_by_module: Dict[Optional[str], Dict[str, Tuple[A.ConstDef, T.Type]]] = {}
         self.const_map: Dict[str, Tuple[A.ConstDef, T.Type]] = {}
+        # id(ConstDef) -> the module that defines it and the declared type; and
+        # the constants being computed, and those that could not be (spec 97).
+        self._const_home: Dict[int, Tuple[Optional[str], T.Type]] = {}
+        self._const_active: set = set()
+        self._const_failed: set = set()
         # id(expr) -> the type it takes from context: list_new() / [] (spec 22,
         # 29) and None / Some / Ok / Err (spec 30).
         self._type_hints: Dict[int, T.Type] = {}
@@ -769,6 +775,12 @@ class Sema:
             with self._recovering():
                 self._bind_imported_consts(mod)
         self._end_phase()
+        for mod_name, mod in self._all_modules:
+            self._enter_module(mod_name)
+            for cdef in mod.constants:
+                with self._recovering():
+                    self._const_value(cdef)
+        self._end_phase()
 
         # First pass: collect signatures across all modules, keyed by
         # (module, name). Same-named functions in different modules coexist.
@@ -817,12 +829,10 @@ class Sema:
                         seen.add(p.name)
                         pt = self._resolve_type(p.type_expr)
                         if p.default is not None:
-                            dt = self._literal_type(p.default, pt)
-                            if dt != pt:
-                                raise CompileError(Diagnostic(
-                                    self.filename, p.line, p.col, len(p.name),
-                                    f"default value of `{p.name}` must be {pt}, found `{dt}`",
-                                ))
+                            p.default = self._fold_constant(p.default, pt, lambda dt: CompileError(Diagnostic(
+                                self.filename, p.line, p.col, len(p.name),
+                                f"default value of `{p.name}` must be {pt}, found `{dt}`",
+                            )))
                         if pt is T.VOID:
                             raise CompileError(Diagnostic(
                                 self.filename, p.line, p.col, len(p.name),
@@ -886,17 +896,103 @@ class Sema:
                 f"`{cdef.name}` is already defined",
             ))
         declared = self._resolve_type(cdef.type_expr)
-        v = cdef.value.operand if isinstance(cdef.value, A.UnaryOp) else cdef.value
-        lit_ty = self._literal_type(cdef.value, declared)
-        if declared != lit_ty:
-            raise CompileError(Diagnostic(
-                self.filename, cdef.line, cdef.col, len(cdef.name),
-                f"type mismatch: declared `{declared}`, value has type `{lit_ty}`",
-                help=conversion_hint(declared, lit_ty),
-            ))
-        self.result.expr_types[id(v)] = lit_ty
-        self.result.expr_types[id(cdef.value)] = lit_ty
+        self._const_home[id(cdef)] = (self.current_module, declared)
         self.const_map[cdef.name] = (cdef, declared)
+
+    def _const_value(self, cdef: A.ConstDef) -> object:
+        """The value of a constant, computed when first needed: constants may
+        refer to each other in any order (spec 97)."""
+        if isinstance(cdef.value, A.ConstValue):
+            return cdef.value.value
+        if id(cdef) not in self._const_home:
+            return cdef.value.value   # type: ignore[union-attr]  # an enum variant: its index
+        if id(cdef) in self._const_failed:
+            # Already reported; a message with ERROR_NAME is not shown.
+            raise CompileError(Diagnostic(self.filename, cdef.line, cdef.col, 1, T.ERROR_NAME))
+        came_from = self.current_module
+        home, declared = self._const_home[id(cdef)]
+        self._enter_module(home)
+        try:
+            if id(cdef) in self._const_active:
+                raise CompileError(Diagnostic(
+                    self.filename, cdef.line, cdef.col, len(cdef.name),
+                    f"the value of constant `{cdef.name}` depends on itself",
+                ))
+            self._const_active.add(id(cdef))
+            cdef.value = self._fold_constant(cdef.value, declared, lambda ty: CompileError(Diagnostic(
+                self.filename, cdef.line, cdef.col, len(cdef.name),
+                f"type mismatch: declared `{declared}`, value has type `{ty}`",
+                help=conversion_hint(declared, ty),
+            )))
+            return cdef.value.value
+        except CompileError:
+            self._const_failed.add(id(cdef))
+            raise
+        finally:
+            self._const_active.discard(id(cdef))
+            self._enter_module(came_from)
+
+    def _fold_constant(self, expr: A.Expr, declared: T.Type,
+                       mismatch: Callable[[T.Type], CompileError]) -> A.ConstValue:
+        """Check the constant expression `expr` against its declared type and
+        compute it (spec 97)."""
+        self._require_constant(expr)
+        nowhere = A.FuncDef("", [], A.TypeName("void", expr.line, expr.col), [], expr.line, expr.col)
+        ty = self._check_expr_expect(nowhere, expr, {}, declared)
+        if ty != declared:
+            raise mismatch(ty)
+
+        def ref(e: A.Expr) -> object:
+            variant = self.result.variant_refs.get(id(e))
+            if variant is not None:
+                return variant[1] if isinstance(e, (A.Call, A.CallValue)) else (variant[1], ())
+            return self._const_value(self.result.const_refs[id(e)])
+
+        try:
+            value = evaluate(expr, lambda e: self.result.expr_types[id(e)], ref)
+        except ConstError as err:
+            raise CompileError(Diagnostic(self.filename, err.node.line, err.node.col, 1, err.message)) from None
+        return A.ConstValue(value, declared, expr, expr.line, expr.col)
+
+    def _require_constant(self, expr: A.Expr) -> None:
+        """Reject an expression that only a running program can compute."""
+        parts: List[A.Expr] = []
+        ok = True
+        if isinstance(expr, A.Name):
+            ok = expr.name in self.const_map
+        elif isinstance(expr, A.FieldAccess):
+            ok = self._enum_of(expr.obj, {}) is not None or (
+                isinstance(expr.obj, A.Name) and expr.field in self._consts_by_module.get(
+                    self._import_env.get(expr.obj.name, ""), {}))
+        elif isinstance(expr, A.Call):
+            # `Enum.Variant(...)`
+            ok = expr.module is not None and isinstance(self.class_map.get(expr.module), T.EnumType)
+            parts = expr.args
+        elif isinstance(expr, A.CallValue):
+            ok = isinstance(expr.callee, A.FieldAccess) and self._enum_of(expr.callee.obj, {}) is not None
+            parts = expr.args
+        elif isinstance(expr, A.UnaryOp):
+            parts = [expr.operand]
+        elif isinstance(expr, A.BinOp):
+            parts = [expr.left, expr.right]
+        elif isinstance(expr, A.IfExpr):
+            parts = [expr.cond, expr.then, expr.els]
+        elif isinstance(expr, (A.ListLit, A.TupleLit)):
+            parts = expr.elems
+        elif isinstance(expr, (A.SomeExpr, A.OkExpr, A.ErrExpr)):
+            parts = [expr.arg]
+        else:
+            ok = isinstance(expr, (A.IntLit, A.FloatLit, A.BoolLit, A.StringLit, A.BytesLit, A.NoneExpr,
+                                   A.ConstValue))
+        if not ok:
+            what = f"`{expr.name}` is not a constant" if isinstance(expr, A.Name) else "this is not a constant expression"
+            raise CompileError(Diagnostic(
+                self.filename, expr.line, expr.col, len(expr.name) if isinstance(expr, A.Name) else 1, what,
+                help="constants and default values are made of literals, other constants, enum variants, "
+                     "operators, lists, tuples, and Some / None / Ok / Err",
+            ))
+        for p in parts:
+            self._require_constant(p)
 
     def _bind_imported_consts(self, mod: A.Module) -> None:
         """`from x import NAME` where NAME is a constant of x (spec 35)."""
@@ -1182,16 +1278,6 @@ class Sema:
                 self.filename, lit.line, lit.col, len(str(lit.value)),
                 f"integer literal `{v}` is out of range for `{ty}` ({ty.min}..{ty.max})",
             ))
-
-    def _literal_type(self, node: A.Expr, declared: T.Type) -> T.Type:
-        """The type of the literal default value or constant `node` given
-        the declared type: an integer literal takes any integer type."""
-        lit = node.operand if isinstance(node, A.UnaryOp) else node
-        if isinstance(lit, A.IntLit) and isinstance(declared, T.IntType):
-            self._check_int_literal(lit, declared, lit is not node)
-            return declared
-        return {A.IntLit: T.INT, A.FloatLit: T.FLOAT, A.StringLit: T.STRING,
-                A.BoolLit: T.BOOL}[type(lit)]
 
     def _check_try(self, fn: A.FuncDef, expr: A.TryExpr, locals_: Dict[str, T.Type]) -> T.Type:
         """`x?` (spec 79): the payload of `Some` / `Ok`; `None` / `Err(e)`
@@ -1845,6 +1931,8 @@ class Sema:
             ity = hint if isinstance(hint, T.IntType) else T.INT
             self._check_int_literal(expr, ity, id(expr) in self._negated_lits)
             return ity
+        if isinstance(expr, A.ConstValue):
+            return expr.type
         if isinstance(expr, A.FloatLit):
             return T.FLOAT
         if isinstance(expr, A.BoolLit):

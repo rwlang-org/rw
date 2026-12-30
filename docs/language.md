@@ -275,8 +275,7 @@ contain `{expr}`.
 
 `b"..."` holds bytes. It takes ASCII characters and the escapes of a string
 except `\u{...}`, and `\xNN` goes up to `ff`: `b"\x89PNG\r\n"`. `b"""..."""` works
-like `"""..."""`. A `Bytes` literal cannot be used as a constant, a default
-value, or a pattern.
+like `"""..."""`. A `Bytes` literal cannot be used as a pattern.
 
 **Booleans and None**
 
@@ -778,9 +777,9 @@ def greet(name: string, greeting: string = "hello", times: int = 1) -> string:
 
 - Parameter and return type annotations are required. With no return value,
   write `-> void`.
-- Defaults are limited to literals (`int`, `float`, `string`, `bool`, and
-  negative numbers) whose type matches the parameter. Parameters with defaults
-  come last. A default is inlined at each call that omits it.
+- A default is a constant expression ([4.3](#43-constants)) of the parameter's
+  type. It uses the names of the module that defines the function. Parameters
+  with defaults come last.
 - A call may pass `name=value` keyword arguments after the positional ones.
   An unknown keyword, a value given twice, or a missing required argument is
   an error. Keyword arguments work for user functions, methods, constructors,
@@ -850,19 +849,27 @@ Details: [spec 32](specs/32-local-inference.md)
 MAX_BODY: int = 1048576
 GREETING: string = "hello"
 RATIO: float = -0.5
+LIMIT: int = 4 * MAX_BODY
+PORTS: List[int] = [80, 8000 + 80]
 ```
 
-- Written `NAME: T = literal` at the top level of a module. The value must
-  be an `int`, `float`, `string`, or `bool` literal (negative numbers
-  included).
-- A constant is replaced by its value at compile time. Assigning to it is an
+- Written `NAME: T = expr` at the top level of a module, where `expr` is a
+  constant expression.
+- A constant expression is made of literals, other constants, enum variants
+  (also with values), the operators of [chapter 5](#5-expressions-and-operators),
+  lists, tuples, and `Some` / `None` / `Ok` / `Err`. It cannot contain calls,
+  f-strings, dicts, records, or functions.
+- The compiler computes it. Constants may be in any order, but one that depends
+  on itself is an error, and so are integer overflow, division of an integer by
+  zero, and a shift count that is out of range.
+- Using a constant allocates nothing, also for a list. Assigning to it is an
   error, but an annotated declaration may create a local with the same name
   that shadows it.
 - Other modules use it as `mod.NAME` or via `from mod import NAME`.
 - The name must not clash with a function, class, alias, other constant, or
   builtin.
 
-Details: [spec 35](specs/35-constants.md)
+Details: [spec 35](specs/35-constants.md), [spec 97](specs/97-constant-expressions.md)
 
 ### 4.4 Type aliases and records
 
@@ -2128,7 +2135,7 @@ inference, no `for`, and so on).
 | Strings and Bytes | [07](specs/07-string-builtins.md), [08](specs/08-bytes-type.md), [18](specs/18-string-search.md), [28](specs/28-string-builtins.md), [55](specs/55-string-extras.md), [94](specs/94-bytes-operations.md) |
 | Collections | [09](specs/09-list-type.md), [22](specs/22-generic-list.md), [29](specs/29-list-syntax.md), [31](specs/31-dict.md), [36](specs/36-dict-literals.md), [37](specs/37-tuples.md), [90](specs/90-dict-keys.md) |
 | Option / Result / match | [10](specs/10-option-type.md), [11](specs/11-result-type.md), [30](specs/30-generic-option-result.md), [38](specs/38-value-match.md), [74](specs/74-tuple-patterns.md), [75](specs/75-match-exhaustiveness.md), [77](specs/77-enums.md), [79](specs/79-error-handling.md), [87](specs/87-enum-payloads.md), [96](specs/96-if-case-unwrap.md) |
-| Syntax | [13](specs/13-for-range-loop.md), [14](specs/14-ternary-expr.md), [27](specs/27-compound-assignment.md), [32](specs/32-local-inference.md), [34](specs/34-fstrings.md), [35](specs/35-constants.md), [41](specs/41-default-keyword-args.md), [47](specs/47-with-defer.md), [85](specs/85-multi-line-brackets.md), [89](specs/89-in-operator.md), [91](specs/91-for-unpacking.md), [92](specs/92-format-specs.md), [93](specs/93-string-literals.md), [95](specs/95-panic-never.md) |
+| Syntax | [13](specs/13-for-range-loop.md), [14](specs/14-ternary-expr.md), [27](specs/27-compound-assignment.md), [32](specs/32-local-inference.md), [34](specs/34-fstrings.md), [35](specs/35-constants.md), [41](specs/41-default-keyword-args.md), [47](specs/47-with-defer.md), [85](specs/85-multi-line-brackets.md), [89](specs/89-in-operator.md), [91](specs/91-for-unpacking.md), [92](specs/92-format-specs.md), [93](specs/93-string-literals.md), [95](specs/95-panic-never.md), [97](specs/97-constant-expressions.md) |
 | Records, function values, closures | [20](specs/20-records.md), [21](specs/21-function-values.md), [33](specs/33-methods.md), [71](specs/71-closures.md) |
 | Conversions and arithmetic | [26](specs/26-conversions.md), [42](specs/42-checked-division.md), [80](specs/80-sized-integers.md), [83](specs/83-overflow-arithmetic.md), [88](specs/88-structural-equality.md) |
 | C interop | [81](specs/81-extern-c.md) |

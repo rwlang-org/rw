@@ -12,7 +12,7 @@ delegated to a dedicated routine in Step 8.
 from __future__ import annotations
 
 from contextlib import contextmanager
-from typing import Dict, Iterator, List, Optional, Tuple, Union
+from typing import Any, Dict, Iterator, List, Optional, Tuple, Union
 
 from llvmlite import ir
 
@@ -125,6 +125,7 @@ class IRGen:
         # Use a generic target triple; the driver picks the host triple at codegen.
         self.mod.triple = ""
         self._string_const_counter = 0
+        self._const_values: Dict[int, ir.Constant] = {}   # by id of the ConstValue
         self._trampoline_counter = 0
         # Map (module, name) -> ir.Function (LLVM symbol is renamed per module).
         self.funcs: Dict[FuncKey, ir.Function] = {}
@@ -1517,7 +1518,7 @@ class IRGen:
         b = ctx.builder
         cdef = self.sema.const_refs.get(id(expr))
         if cdef is not None:
-            # A module constant: emit its literal in place (spec 35).
+            # A module constant: emit its value in place (spec 35).
             return self._emit_expr(cdef.value, ctx)
         variant = self.sema.variant_refs.get(id(expr))
         if variant is not None:
@@ -1532,6 +1533,11 @@ class IRGen:
             obj_ty = self.sema.expr_types[id(expr.obj)]
             assert isinstance(obj_ty, T.ClassType)
             return b.load(self._field_ptr(self._emit_expr(expr.obj, ctx), obj_ty, expr.field, b))
+        if isinstance(expr, A.ConstValue):
+            const = self._const_values.get(id(expr))
+            if const is None:
+                const = self._const_values[id(expr)] = self._constant(expr.value, expr.type)
+            return const
         if isinstance(expr, A.IntLit):
             ity = self.sema.expr_types[id(expr)]
             assert isinstance(ity, T.IntType)
@@ -2760,6 +2766,52 @@ class IRGen:
                 ctx.builder.ret_void()
             else:
                 ctx.builder.unreachable()
+
+    def _static(self, value: ir.Constant) -> ir.Constant:
+        """An i8* to `value`, stored in the program's read-only data."""
+        g = ir.GlobalVariable(self.mod, value.type, name=f".const.{self._string_const_counter}")
+        self._string_const_counter += 1
+        g.global_constant = True
+        g.linkage = "private"
+        g.initializer = value
+        return g.bitcast(I8P)
+
+    def _constant(self, v: Any, ty: T.Type) -> ir.Constant:
+        """The LLVM constant for a value computed by consteval (spec 97).
+        Contents of lists, strings, and enum payloads are static data, so using
+        a constant allocates nothing."""
+        llty = llvm_type_of(ty)
+
+        def struct(*parts: ir.Constant) -> ir.Constant:
+            return ir.Constant(llty, list(parts))
+
+        def tag(n: int) -> ir.Constant:
+            return ir.Constant(I64, n)
+
+        if ty is T.STRING or ty is T.BYTES:
+            data = v.encode("utf-8") if isinstance(v, str) else v
+            return struct(tag(len(data)), self._static(ir.Constant(ir.ArrayType(I8, len(data)), bytearray(data))))
+        if isinstance(ty, T.ListType):
+            elem = llvm_type_of(ty.elem)
+            items = ir.Constant(ir.ArrayType(elem, len(v)), [self._constant(x, ty.elem) for x in v])
+            # The capacity equals the length, so a push copies the elements.
+            return struct(tag(len(v)), tag(len(v)), self._static(items).bitcast(I64.as_pointer()))
+        if isinstance(ty, T.TupleType):
+            return struct(*(self._constant(x, t) for x, t in zip(v, ty.elems, strict=True)))
+        if isinstance(ty, T.OptionType):
+            return struct(tag(1), self._constant(v[0], ty.inner)) if v else ir.Constant(llty, None)
+        if isinstance(ty, T.ResultType):
+            ok, x = v
+            none_ok, none_err = (ir.Constant(llvm_type_of(t), None) for t in (ty.ok, ty.err))
+            return struct(tag(1), self._constant(x, ty.ok), none_err) if ok else struct(
+                tag(0), none_ok, self._constant(x, ty.err))
+        if isinstance(ty, T.EnumType) and ty.has_data:
+            idx, values = v
+            if not values:
+                return struct(tag(idx), ir.Constant(I8P, None))
+            box = [self._constant(x, t) for x, t in zip(values, ty.payloads[idx], strict=True)]
+            return struct(tag(idx), self._static(ir.Constant(self._payload_type(ty, idx), box)))
+        return ir.Constant(llty, int(v) if ty is T.BOOL else v)
 
     def _emit_string_literal(self, s: Union[str, bytes], b: ir.IRBuilder) -> ir.Value:
         data = s.encode("utf-8") if isinstance(s, str) else s
