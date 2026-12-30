@@ -536,10 +536,12 @@ def add(a: string, b: string) -> Result[int, string]:
 - トップレベル関数の名前（呼び出さずに書く）、`from` で取り込んだ関数名、
   `mod.f`
 - 入れ子の `def` と `lambda`（[4.15](#415-クロージャ入れ子の-def-と-lambda)）
+- レコードを伴うメソッド `obj.m` と、静的メソッド `Class.f`
+  （[4.14](#414-レコードとメソッド)）
 
 関数値は変数、引数、戻り値、レコードのフィールド、リストの要素に入れられ、
-`h(x)`、`r.handler(x)`、`pick()(x)` のように呼べます。組み込み関数と
-メソッドは値にできません。関数値の呼び出しにキーワード引数は使えません。
+`h(x)`、`r.handler(x)`、`pick()(x)` のように呼べます。組み込み関数は
+値にできません。関数値の呼び出しにキーワード引数は使えません。
 関数値どうしの `==` はありません。
 
 詳細: [spec 21](../specs/21-function-values.md)、[spec 71](../specs/71-closures.md)
@@ -585,14 +587,18 @@ def main() -> int:
 - フィールドは `name: Type` を 1 行に 1 つ書きます。同じモジュールの後方で
   宣言したクラスも型として使えます（`next: Option[Node]` のような再帰も可）。
 - コンストラクタ `Name(e1, ..., en)` はフィールドごとに 1 つの引数を宣言順に
-  取ります。キーワード引数でも渡せます。フィールドの既定値はありません。
+  取ります。キーワード引数でも渡せます。
+- `name: Type = 式` と書くとフィールドに既定値が付き、コンストラクタの引数を
+  省略したときに使われます。式は定数式（[4.3](#43-定数)）なので、辞書や
+  レコードは書けません。既定値のあるフィールドは後ろにまとめます。
 - `e.field` で読み、`e.field = v` / `e.field += v` で書きます。
 - メソッドについては [4.14](#414-レコードとメソッド) を見てください。
 - 「値のないレコード」はありません。必要なら `Option[Point]` を使います。
 - `==` は同じレコードかどうかではなく、フィールドの値を比べます
   （[3.13](#313-等値順序print)）。
 
-詳細: [spec 20](../specs/20-records.md)、[spec 33](../specs/33-methods.md)
+詳細: [spec 20](../specs/20-records.md)、[spec 33](../specs/33-methods.md)、
+[spec 98](../specs/98-record-extras.md)
 
 ### 3.11 型エイリアス
 
@@ -1152,18 +1158,42 @@ def main() -> int:
 
 `class` の本体には、フィールドの間や後にメソッドを書けます。
 
-- メソッドは `def name(self, 引数...) -> R:` と書き、第 1 引数は必ず型注釈の
-  ない `self` です。`self` はそのクラスの型を持ちます。
+- メソッドは `def name(self, 引数...) -> R:` と書きます。第 1 引数は型注釈の
+  ない `self` で、そのクラスの型を持ちます。
+- `self` がなければ静的メソッドになり、`Point.origin()` や
+  `geo.Point.origin()` のようにクラスを通して呼びます。名前付きの
+  コンストラクタに向いています。
 - `obj.m(args)` で呼びます。`obj` はローカル変数、フィールドの連鎖、要素、
   呼び出し結果など、そのクラス型の任意の式です。import したクラスの
   メソッドも呼べます。
 - メソッドから `self.other()` で他のメソッドを呼んだり、`self.f` を読み書き
   したりできます。既定値とキーワード引数も使えます。
-- 同じ名前のフィールドとメソッドは持てません。メソッドを値として取り出す
-  こと、継承、静的メソッド、`__init__` はありません。
+- 呼び出さずに `obj.m` と書くと、そのレコードに対して `m` を呼ぶ関数値に
+  なります。`obj` の評価は 1 回だけで、後からレコードに加えた変更も見えます。
+  `Point.origin` も関数値になります。
+- 同じ名前のフィールドとメソッドは持てません。継承と `__init__` はありません。
 - 関数値を持つフィールドも `r.handler(x)` の形で呼べます。
 
-詳細: [spec 33](../specs/33-methods.md)
+```rw
+class Point:
+    x: int
+    y: int = 0
+
+    def origin() -> Point:
+        return Point(0)
+
+    def shift(self, dx: int) -> void:
+        self.x += dx
+
+def main() -> int:
+    p = Point.origin()
+    move: Callable[[int], void] = p.shift
+    move(3)
+    print(p.x)            # 3
+    return 0
+```
+
+詳細: [spec 33](../specs/33-methods.md)、[spec 98](../specs/98-record-extras.md)
 
 ### 4.15 クロージャ（入れ子の def と lambda）
 
@@ -2088,7 +2118,7 @@ def test_add() -> void:
 | コレクション | [09](../specs/09-list-type.md), [22](../specs/22-generic-list.md), [29](../specs/29-list-syntax.md), [31](../specs/31-dict.md), [36](../specs/36-dict-literals.md), [37](../specs/37-tuples.md), [90](../specs/90-dict-keys.md) |
 | Option / Result / match | [10](../specs/10-option-type.md), [11](../specs/11-result-type.md), [30](../specs/30-generic-option-result.md), [38](../specs/38-value-match.md), [74](../specs/74-tuple-patterns.md), [75](../specs/75-match-exhaustiveness.md), [77](../specs/77-enums.md), [79](../specs/79-error-handling.md), [87](../specs/87-enum-payloads.md), [96](../specs/96-if-case-unwrap.md) |
 | 構文 | [13](../specs/13-for-range-loop.md), [14](../specs/14-ternary-expr.md), [27](../specs/27-compound-assignment.md), [32](../specs/32-local-inference.md), [34](../specs/34-fstrings.md), [35](../specs/35-constants.md), [41](../specs/41-default-keyword-args.md), [47](../specs/47-with-defer.md), [85](../specs/85-multi-line-brackets.md), [89](../specs/89-in-operator.md), [91](../specs/91-for-unpacking.md), [92](../specs/92-format-specs.md), [93](../specs/93-string-literals.md), [95](../specs/95-panic-never.md), [97](../specs/97-constant-expressions.md) |
-| レコード・関数値・クロージャ | [20](../specs/20-records.md), [21](../specs/21-function-values.md), [33](../specs/33-methods.md), [71](../specs/71-closures.md) |
+| レコード・関数値・クロージャ | [20](../specs/20-records.md), [21](../specs/21-function-values.md), [33](../specs/33-methods.md), [71](../specs/71-closures.md), [98](../specs/98-record-extras.md) |
 | 変換と演算 | [26](../specs/26-conversions.md), [42](../specs/42-checked-division.md), [80](../specs/80-sized-integers.md), [83](../specs/83-overflow-arithmetic.md), [88](../specs/88-structural-equality.md) |
 | C との連携 | [81](../specs/81-extern-c.md) |
 | モジュール | [17](../specs/17-namespaced-imports.md), [54](../specs/54-stdlib-bufio.md) |

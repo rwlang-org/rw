@@ -1,0 +1,54 @@
+# Field defaults, static methods, and methods as values (spec 98).
+enum Level:
+    Info
+    Debug
+
+class Server:
+    host: string
+    port: int = 8000 + 80
+    tags: List[string] = []
+    level: Level = Level.Info
+    next: Option[Server] = None
+
+    # A static method: no `self`.
+    def local(port: int = 3000) -> Server:
+        return Server("localhost", port)
+
+    def parse(addr: string) -> Option[Server]:
+        parts = str_split(addr, ":")
+        if len(parts) != 2:
+            return None
+        return Some(Server(parts[0], str_to_int(parts[1])?))
+
+    def show(self) -> string:
+        return f"{self.host}:{self.port}"
+
+    def move(self, port: int) -> void:
+        self.port = port
+
+def apply(f: Callable[[int], void], n: int) -> void:
+    f(n)
+
+def main() -> int:
+    print(Server("a"))
+    print(Server("b", tags=["x"], level=Level.Debug).tags)
+    print(Server.local().show())
+    print(Server.local(port=1).show())
+    print(Server.parse("h:90"))
+    print(Server.parse("nope") == None)
+
+    # `s.show` keeps the record `s`, not a copy of it.
+    s = Server.local()
+    show = s.show
+    apply(s.move, 9)
+    print(show())
+    handlers = [s.show, Server("c", 1).show, lambda: "none"]
+    for h in handlers:
+        print(h())
+
+    make: Callable[[int], Server] = Server.local
+    print(make(5).show())
+    print(await spawn Server.parse("i:1"))
+    f = spawn show()
+    print(await f)
+    return 0

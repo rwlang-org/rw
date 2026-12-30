@@ -655,19 +655,22 @@ class FieldDecl:
     type_expr: TypeExpr
     line: int
     col: int
+    default: Optional[Expr] = None   # a constant expression (spec 98)
 
 
 @dataclass
 class ClassDef:
     """A record type: `class Name:` with typed fields (spec 20) and methods
     (spec 33). Each method is also lowered to a module-level FuncDef named
-    `Name.method` whose first parameter is `self: Name`."""
+    `Name.method` whose first parameter is `self: Name`. `statics` are those
+    without `self` (spec 98); they are not in `methods`."""
     name: str
     fields: List[FieldDecl]
     line: int
     col: int
     methods: List[str] = field(default_factory=list)
     method_defs: List["FuncDef"] = field(default_factory=list)
+    statics: List[str] = field(default_factory=list)
 
 
 @dataclass
