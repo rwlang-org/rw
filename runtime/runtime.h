@@ -47,6 +47,14 @@ void   rw_sb_add       (rw_sb *sb, rw_str s);
 void   rw_sb_add_quoted(rw_sb *sb, rw_str s);   /* as a literal: "a\n" */
 rw_str rw_sb_str       (const rw_sb *sb);
 
+/* Format specs in f-strings (spec 92). `base` is 2, 8, 16, or -16 for upper
+ * case; `type` is 'f' or 'e'. rw_fmt_pad adds a '+' to a number without a
+ * sign, then pads to `width` characters: with zeros after the sign, or with
+ * `fill` on the side given by `align` ('<', '>', '^'). */
+rw_str rw_fmt_radix(int64_t v, int8_t is_signed, int64_t base);
+rw_str rw_fmt_float(double v, int8_t type, int64_t precision);
+rw_str rw_fmt_pad  (rw_str s, int64_t width, int8_t align, rw_str fill, int8_t plus, int8_t zero);
+
 /* string helper */
 rw_str rw_str_from_cstr(const char *cstr, int64_t len);  /* wraps, no copy */
 rw_str rw_str_copy_cstr(const char *cstr);              /* heap copy */

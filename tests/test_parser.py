@@ -622,10 +622,11 @@ def test_parse_fstring_lowered_to_concat():
     assert isinstance(e.left.right, A.Call) and e.left.right.callee == "str"
 
 
-def test_parse_fstring_format_spec_is_error():
-    with pytest.raises(ParserError) as ei:
-        parse_src('def main() -> int:\n    s: string = f"{x:.2f}"\n    return 0\n')
-    assert "format specs are not supported" in str(ei.value)
+def test_parse_fstring_format_spec():
+    mod = parse_src('def main() -> int:\n    s: string = f"{x:*<8.2f}"\n    return 0\n')
+    e = mod.functions[0].body[0].value.right
+    assert isinstance(e, A.FormatExpr) and isinstance(e.value, A.Name)
+    assert e.spec == A.FormatSpec("*", "<", False, False, 8, 2, "f")
 
 
 # ----- module constants (spec 35) -----

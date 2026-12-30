@@ -308,12 +308,34 @@ class FieldAccess:
     col: int
 
 
+@dataclass
+class FormatSpec:
+    """`[[fill]align][+][0][width][.precision][type]` (spec 92); a part that
+    was not written is empty, False, 0 or None."""
+    fill: str
+    align: str              # "<", ">", "^" or ""
+    plus: bool
+    zero: bool
+    width: int
+    precision: Optional[int]
+    type: str               # one of "dxXobfe" or ""
+
+
+@dataclass
+class FormatExpr:
+    """`{value:spec}` in an f-string (spec 92)."""
+    value: "Expr"
+    spec: FormatSpec
+    line: int               # of the spec
+    col: int
+
+
 Expr = Union[
     IntLit, FloatLit, BoolLit, StringLit, Name,
     UnaryOp, BinOp, IfExpr, Call, SpawnExpr, AwaitExpr, TryExpr,
     SomeExpr, NoneExpr,
     OkExpr, ErrExpr,
-    FieldAccess, CallValue, ListLit, Index, Slice, DictLit, TupleLit, KeywordArg, Lambda,
+    FieldAccess, CallValue, ListLit, Index, Slice, DictLit, TupleLit, KeywordArg, Lambda, FormatExpr,
 ]
 
 

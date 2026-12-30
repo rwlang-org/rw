@@ -224,6 +224,64 @@ rw_str rw_sb_str(const rw_sb *sb) {
     return out;
 }
 
+/* ---------- format specs (spec 92) ---------- */
+
+rw_str rw_fmt_radix(int64_t v, int8_t is_signed, int64_t base) {
+    const char *digits = base < 0 ? "0123456789ABCDEF" : "0123456789abcdef";
+    uint64_t radix = (uint64_t)(base < 0 ? -base : base);
+    int neg = is_signed && v < 0;
+    uint64_t u = neg ? 0 - (uint64_t)v : (uint64_t)v;
+    char buf[65];
+    int i = (int)sizeof buf;
+    do { buf[--i] = digits[u % radix]; u /= radix; } while (u);
+    if (neg) buf[--i] = '-';
+    rw_str t = {(int64_t)sizeof buf - i, buf + i};
+    rw_sb *sb = rw_sb_new();
+    rw_sb_add(sb, t);
+    return rw_sb_str(sb);
+}
+
+rw_str rw_fmt_float(double v, int8_t type, int64_t precision) {
+    char buf[512];   /* the longest: 309 digits, a point and 100 decimals */
+    int n = snprintf(buf, sizeof buf, type == 'e' ? "%.*e" : "%.*f", (int)precision, v);
+    rw_str t = {n, buf};
+    rw_sb *sb = rw_sb_new();
+    rw_sb_add(sb, t);
+    return rw_sb_str(sb);
+}
+
+static int64_t utf8_len(rw_str s) {
+    int64_t n = 0;
+    for (int64_t i = 0; i < s.len; i++) n += ((unsigned char)s.ptr[i] & 0xC0) != 0x80;
+    return n;
+}
+
+rw_str rw_fmt_pad(rw_str s, int64_t width, int8_t align, rw_str fill, int8_t plus, int8_t zero) {
+    rw_sb *sb = rw_sb_new();
+    rw_str sign = {0, NULL}, zero_digit = {1, "0"};
+    if (s.len > 0 && s.ptr[0] == '-') {
+        sign.len = 1; sign.ptr = "-";
+        s.ptr++; s.len--;
+    } else if (plus) {
+        sign.len = 1; sign.ptr = "+";
+    }
+    int64_t pad = width - sign.len - utf8_len(s);
+    if (pad < 0) pad = 0;
+    int finite = !(s.len == 3 && (memcmp(s.ptr, "inf", 3) == 0 || memcmp(s.ptr, "nan", 3) == 0));
+    if (zero && finite) {
+        rw_sb_add(sb, sign);
+        for (int64_t i = 0; i < pad; i++) rw_sb_add(sb, zero_digit);
+        rw_sb_add(sb, s);
+        return rw_sb_str(sb);
+    }
+    int64_t left = align == '<' ? 0 : align == '>' ? pad : pad / 2;
+    for (int64_t i = 0; i < left; i++) rw_sb_add(sb, fill);
+    rw_sb_add(sb, sign);
+    rw_sb_add(sb, s);
+    for (int64_t i = left; i < pad; i++) rw_sb_add(sb, fill);
+    return rw_sb_str(sb);
+}
+
 /* ---------- string helper ---------- */
 
 rw_str rw_str_from_cstr(const char *cstr, int64_t len) {
