@@ -72,10 +72,11 @@ def missing(i: int) -> int:
     return 0
 
 def fine(i: int) -> int:
-    ln = listen("tcp://127.0.0.1:0")
+    # Not a TCP listener: it could be given the port that `refused` dials.
+    fd = open("/dev/null", "r")
     sleep(5)
     ok = last_error() == 0
-    close(ln)
+    close(fd)
     if ok:
         return 1
     return 0
