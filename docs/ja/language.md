@@ -122,8 +122,10 @@ C ランタイム `runtime/librw.a` がなければ、初回のビルド時に `
 
 - ソースは UTF-8 のテキストです。
 - `#` から行末まではコメントです。複数行コメントはありません。
-- 文は 1 行に 1 つです。括弧の中でも改行で式を続けることはできず、
-  行継続の `\` もありません。長いリストや引数列も 1 行に書きます。
+- 文は 1 行に 1 つです。`()`、`[]`、`{}` の中では改行・コメント・
+  インデントが無視されるので、長い式やリスト、仮引数列を複数行に書けます。
+  行継続の `\` はありません。括弧を使ってください。
+- 括弧で囲んだ並びには末尾カンマを付けられます: `[1, 2,]`、`f(a, b,)`。
 - 空行とコメントだけの行はインデントの計算から除外されます。
 
 ### 2.2 インデント
@@ -1863,7 +1865,7 @@ def test_add() -> void:
 | 文字列と Bytes | [07](../specs/07-string-builtins.md), [08](../specs/08-bytes-type.md), [18](../specs/18-string-search.md), [28](../specs/28-string-builtins.md), [55](../specs/55-string-extras.md) |
 | コレクション | [09](../specs/09-list-type.md), [22](../specs/22-generic-list.md), [29](../specs/29-list-syntax.md), [31](../specs/31-dict.md), [36](../specs/36-dict-literals.md), [37](../specs/37-tuples.md) |
 | Option / Result / match | [10](../specs/10-option-type.md), [11](../specs/11-result-type.md), [30](../specs/30-generic-option-result.md), [38](../specs/38-value-match.md), [74](../specs/74-tuple-patterns.md), [75](../specs/75-match-exhaustiveness.md), [77](../specs/77-enums.md), [79](../specs/79-error-handling.md) |
-| 構文 | [13](../specs/13-for-range-loop.md), [14](../specs/14-ternary-expr.md), [27](../specs/27-compound-assignment.md), [32](../specs/32-local-inference.md), [34](../specs/34-fstrings.md), [35](../specs/35-constants.md), [41](../specs/41-default-keyword-args.md), [47](../specs/47-with-defer.md) |
+| 構文 | [13](../specs/13-for-range-loop.md), [14](../specs/14-ternary-expr.md), [27](../specs/27-compound-assignment.md), [32](../specs/32-local-inference.md), [34](../specs/34-fstrings.md), [35](../specs/35-constants.md), [41](../specs/41-default-keyword-args.md), [47](../specs/47-with-defer.md), [85](../specs/85-multi-line-brackets.md) |
 | レコード・関数値・クロージャ | [20](../specs/20-records.md), [21](../specs/21-function-values.md), [33](../specs/33-methods.md), [71](../specs/71-closures.md) |
 | 変換と演算 | [26](../specs/26-conversions.md), [42](../specs/42-checked-division.md), [80](../specs/80-sized-integers.md), [83](../specs/83-overflow-arithmetic.md) |
 | C との連携 | [81](../specs/81-extern-c.md) |

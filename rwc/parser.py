@@ -115,6 +115,12 @@ class Parser:
         self.i += 1
         return t
 
+    def _next_item(self, closer: TokenKind) -> bool:
+        """After an item of a bracketed list: consume a `,` and tell whether
+        another item follows. A trailing comma before `closer` is allowed
+        (spec 85)."""
+        return self.match(TokenKind.COMMA) is not None and self.cur.kind != closer
+
     def match(self, *kinds: TokenKind) -> Optional[Token]:
         if self.cur.kind in kinds:
             t = self.cur
@@ -291,7 +297,7 @@ class Parser:
             "self", A.TypeName(class_name, self_tok.line, self_tok.col),
             self_tok.line, self_tok.col,
         )]
-        while self.match(TokenKind.COMMA):
+        while self._next_item(TokenKind.RPAREN):
             params.append(self.parse_param())
         self.eat(TokenKind.RPAREN, "')'")
         self._check_default_order(params)
@@ -310,7 +316,7 @@ class Parser:
         params: List[A.Param] = []
         if self.cur.kind != TokenKind.RPAREN:
             params.append(self.parse_param())
-            while self.match(TokenKind.COMMA):
+            while self._next_item(TokenKind.RPAREN):
                 params.append(self.parse_param())
         self.eat(TokenKind.RPAREN, "')'")
         self._check_default_order(params)
@@ -339,7 +345,7 @@ class Parser:
         params: List[A.Param] = []
         if self.cur.kind != TokenKind.RPAREN:
             params.append(self.parse_param())
-            while self.match(TokenKind.COMMA):
+            while self._next_item(TokenKind.RPAREN):
                 params.append(self.parse_param())
         self.eat(TokenKind.RPAREN, "')'")
         for prm in params:
@@ -427,6 +433,7 @@ class Parser:
             ok = self.parse_type()
             self.eat(TokenKind.COMMA, "',' between Result type arguments")
             err = self.parse_type()
+            self.match(TokenKind.COMMA)  # trailing comma
             self.eat(TokenKind.RBRACK, "']' to close Result[...]")
             if (isinstance(ok, A.TypeName) and ok.name == "int" and ok.module is None
                     and isinstance(err, A.TypeName) and err.name == "int" and err.module is None):
@@ -444,7 +451,7 @@ class Parser:
         if t.kind == TokenKind.IDENT and t.value in ("tuple", "Tuple") and self.peek(1).kind == TokenKind.LBRACK:
             self.i += 2
             elems: List[A.TypeExpr] = [self.parse_type()]
-            while self.match(TokenKind.COMMA):
+            while self._next_item(TokenKind.RBRACK):
                 elems.append(self.parse_type())
             self.eat(TokenKind.RBRACK, "']' to close tuple[...]")
             if len(elems) < 2:
@@ -462,6 +469,7 @@ class Parser:
             key = self.parse_type()
             self.eat(TokenKind.COMMA, "',' between Dict type arguments")
             value = self.parse_type()
+            self.match(TokenKind.COMMA)  # trailing comma
             self.eat(TokenKind.RBRACK, "']' to close Dict[...]")
             return A.TypeDict(key, value, t.line, t.col)
         if t.kind == TokenKind.IDENT and t.value == "Callable" and self.peek(1).kind == TokenKind.LBRACK:
@@ -471,11 +479,12 @@ class Parser:
             params: List[A.TypeExpr] = []
             if self.cur.kind != TokenKind.RBRACK:
                 params.append(self.parse_type())
-                while self.match(TokenKind.COMMA):
+                while self._next_item(TokenKind.RBRACK):
                     params.append(self.parse_type())
             self.eat(TokenKind.RBRACK, "']' to close the parameter type list")
             self.eat(TokenKind.COMMA, "',' before the return type")
             ret = self.parse_type()
+            self.match(TokenKind.COMMA)  # trailing comma
             self.eat(TokenKind.RBRACK, "']' to close Callable[...]")
             return A.TypeCallable(params, ret, t.line, t.col)
         if t.kind == TokenKind.IDENT:
@@ -679,8 +688,7 @@ class Parser:
         args: List[A.Expr] = []
         if self.cur.kind != TokenKind.RPAREN:
             args.append(self.parse_expr())
-            while self.cur.kind == TokenKind.COMMA:
-                self.i += 1
+            while self._next_item(TokenKind.RPAREN):
                 args.append(self.parse_expr())
         self.eat(TokenKind.RPAREN, "')' to close range")
         if not (1 <= len(args) <= 3):
@@ -940,7 +948,7 @@ class Parser:
                 elems.append(A.Name(t.value, t.line, t.col))
             else:
                 elems.append(self._parse_literal_pattern())
-            if not self.match(TokenKind.COMMA) or self.cur.kind == TokenKind.RPAREN:
+            if not self._next_item(TokenKind.RPAREN):
                 break
         self.eat(TokenKind.RPAREN, "')' after tuple pattern")
         if len(elems) < 2:
@@ -1349,7 +1357,7 @@ class Parser:
                         raise ParserError("positional argument after keyword argument",
                                           self.cur.line, self.cur.col, max(1, len(self.cur.value)))
                     args.append(self.parse_expr())
-                if not self.match(TokenKind.COMMA):
+                if not self._next_item(TokenKind.RPAREN):
                     break
         self.eat(TokenKind.RPAREN, "')'")
         return args
@@ -1395,7 +1403,7 @@ class Parser:
                     keys.append(self.parse_expr())
                     self.eat(TokenKind.COLON, "':' between a dict key and its value")
                     values.append(self.parse_expr())
-                    if not self.match(TokenKind.COMMA):
+                    if not self._next_item(TokenKind.RBRACE):
                         break
             self.eat(TokenKind.RBRACE, "'}' to close the dict")
             return A.DictLit(keys, values, t.line, t.col)
@@ -1405,7 +1413,7 @@ class Parser:
             elems: List[A.Expr] = []
             if self.cur.kind != TokenKind.RBRACK:
                 elems.append(self.parse_expr())
-                while self.match(TokenKind.COMMA):
+                while self._next_item(TokenKind.RBRACK):
                     elems.append(self.parse_expr())
             self.eat(TokenKind.RBRACK, "']' to close the list")
             return A.ListLit(elems, t.line, t.col)
@@ -1415,9 +1423,11 @@ class Parser:
             if self.cur.kind == TokenKind.COMMA:
                 # Tuple literal `(e1, ..., en)` (spec 37).
                 elems = [inner]
-                while self.match(TokenKind.COMMA):
+                while self._next_item(TokenKind.RPAREN):
                     elems.append(self.parse_expr())
                 self.eat(TokenKind.RPAREN, "')' to close the tuple")
+                if len(elems) < 2:
+                    raise ParserError("a tuple needs at least two elements", t.line, t.col, 1)
                 return A.TupleLit(elems, t.line, t.col)
             self.eat(TokenKind.RPAREN, "')'")
             return inner

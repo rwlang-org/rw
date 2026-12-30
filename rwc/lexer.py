@@ -206,6 +206,9 @@ class Lexer:
         self.line = 1
         self.col = 1
         self.i = 0  # absolute char index
+        # Open brackets, innermost last: (char, line, col). While one is open,
+        # newlines and indentation are insignificant (spec 85).
+        self.brackets: list[tuple[str, int, int]] = []
 
     # --- public API ---
     def lex(self) -> list[Token]:
@@ -306,12 +309,15 @@ class Lexer:
         while self.i < len(self.source):
             ch = self.source[self.i]
             if ch == "\n":
-                return
+                if not self.brackets:
+                    return
+                self._advance()
+                continue
             if ch == "#":
                 # comment until end of line
                 while self.i < len(self.source) and self.source[self.i] != "\n":
                     self._advance()
-                return
+                continue
             if ch in (" ", "\t"):
                 self._advance()
                 continue
@@ -325,7 +331,23 @@ class Lexer:
             elif ch == '"':
                 self._read_string(start_line, start_col)
             else:
+                self._track_bracket(ch, start_line, start_col)
                 self._read_operator(start_line, start_col)
+        if self.brackets:
+            opener, line, col = self.brackets[-1]
+            raise LexerError(f"'{opener}' was never closed", line, col, 1)
+
+    _CLOSERS = {")": "(", "]": "[", "}": "{"}
+
+    def _track_bracket(self, ch: str, line: int, col: int) -> None:
+        if ch in "([{":
+            self.brackets.append((ch, line, col))
+        elif ch in self._CLOSERS and self.brackets:
+            opener, o_line, _ = self.brackets.pop()
+            if opener != self._CLOSERS[ch]:
+                where = "" if o_line == line else f" on line {o_line}"
+                raise LexerError(f"closing '{ch}' does not match '{opener}'{where}", line, col, 1)
+        # A closer with nothing open is left to the parser.
 
     def _read_ident(self, line: int, col: int) -> None:
         start = self.i
