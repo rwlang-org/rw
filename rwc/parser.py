@@ -1092,6 +1092,13 @@ class Parser:
             self.i += 1
             right = self.parse_bitor()
             left = A.BinOp(op, left, right, t.line, t.col)
+        elif self.cur.kind == TokenKind.KW_IN:
+            t = self.eat(TokenKind.KW_IN)
+            left = A.BinOp("in", left, self.parse_bitor(), t.line, t.col)
+        elif self.cur.kind == TokenKind.KW_NOT and self.peek(1).kind == TokenKind.KW_IN:
+            t = self.eat(TokenKind.KW_NOT)
+            self.eat(TokenKind.KW_IN)
+            left = A.BinOp("not in", left, self.parse_bitor(), t.line, t.col)
         return left
 
     def parse_bitor(self) -> A.Expr:

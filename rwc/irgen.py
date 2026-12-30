@@ -1584,6 +1584,9 @@ class IRGen:
         l = self._emit_expr(expr.left, ctx)
         r = self._emit_expr(expr.right, ctx)
         lty = self.sema.expr_types[id(expr.left)]
+        if op in ("in", "not in"):
+            found = self._emit_in(ctx, lty, l, self.sema.expr_types[id(expr.right)], r)
+            return b.zext(found if op == "in" else b.not_(found), I8)
         if op in ("==", "!=") and T.is_compound(lty):
             same = self._emit_eq(b, lty, l, r, ir.Constant(I8P, None))
             return b.zext(same if op == "==" else b.not_(same), I8)
@@ -1648,6 +1651,31 @@ class IRGen:
             return b.zext(i1, I8)
 
         raise RuntimeError(f"unknown binop {op}")
+
+    def _emit_in(self, ctx: "FunctionCtx", ty: T.Type, x: ir.Value, container_ty: T.Type,
+                 container: ir.Value) -> ir.Value:
+        """`x in container` as an i1 (spec 89)."""
+        b = ctx.builder
+        if container_ty is T.STRING:
+            return b.icmp_signed(">=", b.call(self._rw_str_find, [container, x]), ir.Constant(I64, 0))
+        if isinstance(container_ty, T.DictType):
+            has = b.call(self._rw_dict_has, [container, self._spill(ctx, x, ty)])
+            return b.icmp_unsigned("!=", has, ir.Constant(I8, 0))
+        found_bb, end_bb = b.append_basic_block("in.found"), b.append_basic_block("in.end")
+        with self._count_loop(b, b.extract_value(container, 0)) as i:
+            item = b.load(self._elem_ptr(b, container, ty, i))
+            next_bb = b.append_basic_block("in.next")
+            b.cbranch(self._emit_eq(b, ty, item, x, ir.Constant(I8P, None)), found_bb, next_bb)
+            b.position_at_end(next_bb)
+        absent_bb = b.block
+        b.branch(end_bb)
+        b.position_at_end(found_bb)
+        b.branch(end_bb)
+        b.position_at_end(end_bb)
+        phi = b.phi(ir.IntType(1))
+        phi.add_incoming(ir.Constant(ir.IntType(1), 0), absent_bb)
+        phi.add_incoming(ir.Constant(ir.IntType(1), 1), found_bb)
+        return phi
 
     def _emit_conversion(self, call: A.Call, ctx: "FunctionCtx") -> ir.Value:
         """int(x) / u8(x) / ... / float(x) / str(x) (spec 26, 73)."""

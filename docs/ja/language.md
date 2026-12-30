@@ -1124,7 +1124,7 @@ def main() -> int:
 | 3 | `or` | 左結合 |
 | 4 | `and` | 左結合 |
 | 5 | `not` | 前置 |
-| 6 | `==` `!=` `<` `<=` `>` `>=` | 非結合（1 つの式に 1 つだけ） |
+| 6 | `==` `!=` `<` `<=` `>` `>=` `in` `not in` | 非結合（1 つの式に 1 つだけ） |
 | 7 | `\|` | 左結合 |
 | 8 | `^` | 左結合 |
 | 9 | `&` | 左結合 |
@@ -1154,6 +1154,21 @@ def main() -> int:
 
 結果は `bool` です。使える型は [3.13](#313-等値順序print) の表のとおりで、
 両辺は同じ型でなければなりません。
+
+`x in c` は `c` に `x` が含まれるかを調べます。`x not in c` はその否定です。
+
+| `c` | 真になる条件 |
+|---|---|
+| `List[T]` | `x` と等しい要素がある。`T` は `==` を使える型に限る。先頭から順に探す |
+| `Dict[K, V]` | `x` がキーにある |
+| `string` | `x` が部分文字列である。`""` はどの文字列にも含まれる |
+
+```rw
+if ext not in ["png", "jpg"] and "/" in path:
+    return None
+```
+
+詳細: [spec 89](../specs/89-in-operator.md)
 
 ### 5.4 ビット演算子
 
@@ -1596,7 +1611,7 @@ I/O 系の関数が返す「ハンドル」は `int` です。現在は OS の f
 | `str_slice(s: string, start: int, end: int) -> string` | バイト `[start, end)`。両端は `[0, len(s)]` に丸め、`start >= end` なら `""`。負の値は末尾からではない |
 | `str_starts_with(s: string, prefix: string) -> bool` | |
 | `str_ends_with(s: string, suffix: string) -> bool` | |
-| `str_contains(s: string, sub: string) -> bool` | `str_find(s, sub) >= 0` |
+| `str_contains(s: string, sub: string) -> bool` | `sub in s` と同じ |
 | `str_split(s: string, sep: string) -> List[string]` | `sep` で区切る。`"a,,b"` は `["a", "", "b"]`。`sep` が空なら `[s]` |
 | `str_join(parts: List[string], sep: string) -> string` | 間に `sep` を挟んで連結 |
 | `str_strip(s: string) -> string` | 前後の空白を除く |
@@ -1638,7 +1653,7 @@ I/O 系の関数が返す「ハンドル」は `int` です。現在は OS の f
 |---|---|
 | `dict_new() -> Dict[K, V]` | 空の辞書。型は期待型から（なければエラー） |
 | `dict_get(d: Dict[K, V], k: K) -> Option[V]` | 値、なければ `None` |
-| `dict_has(d: Dict[K, V], k: K) -> bool` | |
+| `dict_has(d: Dict[K, V], k: K) -> bool` | `k in d` と同じ |
 | `dict_remove(d: Dict[K, V], k: K) -> bool` | 削除する。あったら `true` |
 | `dict_keys(d: Dict[K, V]) -> List[K]` | キーを挿入順に |
 | `dict_values(d: Dict[K, V]) -> List[V]` | 値を挿入順に |
@@ -1933,7 +1948,7 @@ def test_add() -> void:
 | 文字列と Bytes | [07](../specs/07-string-builtins.md), [08](../specs/08-bytes-type.md), [18](../specs/18-string-search.md), [28](../specs/28-string-builtins.md), [55](../specs/55-string-extras.md) |
 | コレクション | [09](../specs/09-list-type.md), [22](../specs/22-generic-list.md), [29](../specs/29-list-syntax.md), [31](../specs/31-dict.md), [36](../specs/36-dict-literals.md), [37](../specs/37-tuples.md) |
 | Option / Result / match | [10](../specs/10-option-type.md), [11](../specs/11-result-type.md), [30](../specs/30-generic-option-result.md), [38](../specs/38-value-match.md), [74](../specs/74-tuple-patterns.md), [75](../specs/75-match-exhaustiveness.md), [77](../specs/77-enums.md), [79](../specs/79-error-handling.md), [87](../specs/87-enum-payloads.md) |
-| 構文 | [13](../specs/13-for-range-loop.md), [14](../specs/14-ternary-expr.md), [27](../specs/27-compound-assignment.md), [32](../specs/32-local-inference.md), [34](../specs/34-fstrings.md), [35](../specs/35-constants.md), [41](../specs/41-default-keyword-args.md), [47](../specs/47-with-defer.md), [85](../specs/85-multi-line-brackets.md) |
+| 構文 | [13](../specs/13-for-range-loop.md), [14](../specs/14-ternary-expr.md), [27](../specs/27-compound-assignment.md), [32](../specs/32-local-inference.md), [34](../specs/34-fstrings.md), [35](../specs/35-constants.md), [41](../specs/41-default-keyword-args.md), [47](../specs/47-with-defer.md), [85](../specs/85-multi-line-brackets.md), [89](../specs/89-in-operator.md) |
 | レコード・関数値・クロージャ | [20](../specs/20-records.md), [21](../specs/21-function-values.md), [33](../specs/33-methods.md), [71](../specs/71-closures.md) |
 | 変換と演算 | [26](../specs/26-conversions.md), [42](../specs/42-checked-division.md), [80](../specs/80-sized-integers.md), [83](../specs/83-overflow-arithmetic.md), [88](../specs/88-structural-equality.md) |
 | C との連携 | [81](../specs/81-extern-c.md) |
