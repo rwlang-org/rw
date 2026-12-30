@@ -59,10 +59,10 @@ def _error(body: str) -> str:
     ("    print([1] < [2])\n",
      "`<` requires int or float on both sides, or two strings, found `List[int]` and `List[int]`"),
     ("    h = Holder({})\n    print(h)\n", "print does not support `Holder`: it contains `Mutex`"),
-    ("    print(str([bytes_from_str(\"a\")]))\n", "str does not support `List[Bytes]`: it contains `Bytes`"),
-    ("    print(bytes_from_str(\"a\"))\n", "print does not support `Bytes`"),
-    ("    b = [bytes_from_str(\"a\")]\n    assert_eq(b, b)\n",
-     "assert_eq does not support `List[Bytes]`: it contains `Bytes`"),
+    ("    print(str([mutex_new()]))\n", "str does not support `List[Mutex]`: it contains `Mutex`"),
+    ("    print(mutex_new())\n", "print does not support `Mutex`"),
+    ("    b = [mutex_new()]\n    assert_eq(b, b)\n",
+     "assert_eq does not support `List[Mutex]`: it contains `Mutex`"),
 ])
 def test_errors(body, msg):
     assert _error(body) == msg

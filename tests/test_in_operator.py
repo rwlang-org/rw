@@ -18,7 +18,7 @@ REPO = Path(__file__).resolve().parent.parent
 
 
 @pytest.mark.parametrize("body, msg", [
-    ("    print(1 in 2)\n", "`in` needs a List, a Dict or a string on the right, found `int`"),
+    ("    print(1 in 2)\n", "`in` needs a List, a Dict, a string or Bytes on the right, found `int`"),
     ("    print(\"a\" in [1])\n", None),
     ("    xs = [1]\n    print(\"a\" not in xs)\n",
      "`not in` on `List[int]` needs `int` on the left, found `string`"),

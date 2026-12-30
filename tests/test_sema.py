@@ -324,31 +324,6 @@ def test_future_bytes_ok():
 
 # ---- Bytes negative cases ----
 
-def test_print_bytes_is_type_error():
-    src = (
-        "def main() -> int:\n"
-        "    b: Bytes = bytes_from_str(\"x\")\n"
-        "    print(b)\n"
-        "    return 0\n"
-    )
-    e = err(src)
-    assert "print" in e.diagnostic.message
-
-
-def test_bytes_plus_bytes_is_type_error():
-    src = (
-        "def main() -> int:\n"
-        "    a: Bytes = bytes_from_str(\"x\")\n"
-        "    b: Bytes = bytes_from_str(\"y\")\n"
-        "    c: Bytes = a + b\n"
-        "    return 0\n"
-    )
-    e = err(src)
-    # `+` falls through string-only special-case into the numeric check,
-    # which rejects with "int or float".
-    assert "+" in e.diagnostic.message
-
-
 def test_bytes_eq_string_is_type_error():
     src = (
         "def main() -> int:\n"
@@ -1756,7 +1731,6 @@ def test_conversions_ok():
     [
         ('int("1")', "int argument must be an integer, float or bool"),
         ("float(true)", "float argument must be an integer or float"),
-        ("str(bytes_from_str(\"a\"))", "str does not support `Bytes`"),
         ("int(1, 2)", "int takes 1 argument"),
         ('"a" < 1', "requires int or float on both sides, or two strings"),
     ],
@@ -1927,7 +1901,7 @@ def test_dict_ok():
         ("    d: Dict[float, int] = dict_new()\n", "Dict keys must be integers, bool, string, enums or tuples of them, found `float`"),
         ("    d: Dict[string, int] = dict_new()\n    d[1] = 2\n", "Dict[string, int] key must be string"),
         ('    d: Dict[string, int] = dict_new()\n    d["a"] = "b"\n', "cannot assign `string` to an element of Dict[string, int]"),
-        ("    xs: List[int] = [1]\n    xs[0] = 2\n", "lists and strings are immutable"),
+        ("    xs: List[int] = [1]\n    xs[0] = 2\n", "lists, strings and Bytes are immutable"),
         ("    print(len(dict_new()))\n", "cannot infer the type of dict_new()"),
         ('    d: Dict[string, int] = dict_new()\n    print(dict_get(d, 1))\n', "dict_get argument 2 must be string"),
         ("    n: int = 3\n    print(dict_has(n, 1))\n", "dict_has argument 1 must be a Dict"),

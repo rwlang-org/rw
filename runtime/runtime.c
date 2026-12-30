@@ -224,6 +224,30 @@ rw_str rw_sb_str(const rw_sb *sb) {
     return out;
 }
 
+/* ---------- Bytes (spec 94) ---------- */
+
+uint8_t rw_bytes_at(rw_str b, int64_t i) {
+    if (i < 0) i += b.len;
+    if (i < 0 || i >= b.len) {
+        fputs("rw: Bytes index out of range\n", stderr);
+        abort();
+    }
+    return (uint8_t)b.ptr[i];
+}
+
+rw_str rw_bytes_repr(rw_str b) {
+    rw_sb *sb = rw_sb_new();
+    sb_put(sb, "b\"", 2);
+    for (int64_t i = 0; i < b.len; i++) {
+        char esc[8];
+        unsigned char c = (unsigned char)b.ptr[i];
+        int n = c < 128 ? quoted_char(esc, c) : snprintf(esc, sizeof esc, "\\x%02x", c);
+        sb_put(sb, esc, n);
+    }
+    sb_put(sb, "\"", 1);
+    return rw_sb_str(sb);
+}
+
 /* ---------- format specs (spec 92) ---------- */
 
 rw_str rw_fmt_radix(int64_t v, int8_t is_signed, int64_t base) {

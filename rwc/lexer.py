@@ -33,6 +33,7 @@ class TokenKind(Enum):
     INT = auto()
     FLOAT = auto()
     STRING = auto()
+    BYTES = auto()  # b"..." (spec 94); value holds one character per byte
     FSTRING = auto()  # f"..." (spec 34); see Token.parts
 
     # Identifier + keyword
@@ -363,7 +364,7 @@ class Lexer:
                 self._advance()
                 continue
             start_line, start_col = self.line, self.col
-            if ch == '"' or (ch in "fr" and self._peek(1) == '"'):
+            if ch == '"' or (ch in "fbr" and self._peek(1) == '"'):
                 self._read_string(start_line, start_col)
             elif ch.isalpha() or ch == "_":
                 self._read_ident(start_line, start_col)
@@ -502,7 +503,7 @@ class Lexer:
 
     def _read_string(self, line: int, col: int) -> None:
         """A string literal: `"..."` on one line or in triple quotes over
-        several, with an optional prefix `f` (spec 34) or `r` (spec 93)."""
+        several, with an optional prefix `f` (spec 34), `r` (spec 93) or `b` (spec 94)."""
         prefix = "" if self.source[self.i] == '"' else self._advance()
         triple = self.source.startswith('"""', self.i)
         quote = '"""' if triple else '"'
@@ -516,7 +517,7 @@ class Lexer:
                                  line, col, len(prefix + quote))
             c, at = self.source[self.i], (self.line, self.col)
             if c == "\\" and prefix != "r":
-                items.append(("esc", self._read_escape(), *at))
+                items.append(("esc", self._read_escape(in_bytes=prefix == "b"), *at))
             elif prefix == "f" and c in "{}" and self._peek(1) == c:
                 self._skip(2)
                 items.append(("src", c, *at))
@@ -524,13 +525,17 @@ class Lexer:
                 raise LexerError("single '}' in f-string (use '}}')", *at, 1)
             elif prefix == "f" and c == "{":
                 items.extend(self._read_placeholder())
+            elif prefix == "b" and not c.isascii():
+                raise LexerError("b\"...\" can contain only ASCII characters; write other bytes as `\\xNN`",
+                                 *at, 1)
             else:
                 items.append(("src", self._advance(), *at))
         self._skip(len(quote))
         if triple:
             items = _dedent(items)
         if prefix != "f":
-            self.tokens.append(Token(TokenKind.STRING, "".join(text for _, text, _, _ in items), line, col))
+            token = TokenKind.BYTES if prefix == "b" else TokenKind.STRING
+            self.tokens.append(Token(token, "".join(text for _, text, _, _ in items), line, col))
             return
         parts: List[Tuple[str, str, int, int]] = []
         for kind, text, t_line, t_col in items:
@@ -546,7 +551,7 @@ class Lexer:
         for _ in range(n):
             self._advance()
 
-    def _read_escape(self) -> str:
+    def _read_escape(self, in_bytes: bool) -> str:
         """The character an escape stands for, with the cursor at the `\\`."""
         line, col, start = self.line, self.col, self.i
         self._advance()
@@ -559,9 +564,9 @@ class Lexer:
             if m is None:
                 raise LexerError("`\\x` needs two hexadecimal digits", line, col, 2)
             code = int(m[1], 16)
-            if code > 0x7F:
+            if code > 0x7F and not in_bytes:
                 raise LexerError(f"`{m[0]}` is not ASCII; write the character as `\\u{{{code:x}}}`", line, col, 4)
-        elif esc == "u":
+        elif esc == "u" and not in_bytes:
             m = _UNICODE_ESCAPE.match(self.source, start)
             if m is None:
                 raise LexerError("`\\u` needs 1 to 6 hexadecimal digits in braces, like `\\u{1F600}`", line, col, 2)

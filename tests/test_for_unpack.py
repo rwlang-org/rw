@@ -25,9 +25,9 @@ REPO = Path(__file__).resolve().parent.parent
      "loop variable `b` is already declared as `string`, not `int`"),
     ("    for a, b in range(3):\n        print(a)\n", "range() gives one value at a time; it cannot be unpacked"),
     ("    for a, b in {\"k\": 1}:\n        print(a)\n", "cannot unpack `string` into 2 names"),
-    ("    print(enumerate(1))\n", "enumerate argument 1 must be a List or a string, found `int`"),
+    ("    print(enumerate(1))\n", "enumerate argument 1 must be a List, a string or Bytes, found `int`"),
     ("    print(zip([1]))\n", "zip takes at least 2 arguments, got 1"),
-    ("    print(zip([1], {1: 2}))\n", "zip argument 2 must be a List or a string, found `Dict[int, int]`"),
+    ("    print(zip([1], {1: 2}))\n", "zip argument 2 must be a List, a string or Bytes, found `Dict[int, int]`"),
     ("    print(dict_items([1]))\n", "dict_items argument must be a Dict, found `List[int]`"),
     ("    f = spawn zip([1], [2])\n", "cannot spawn the builtin `zip`"),
 ])

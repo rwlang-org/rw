@@ -125,6 +125,14 @@ class BoolLit:
 
 
 @dataclass
+class BytesLit:
+    """`b"..."` (spec 94)."""
+    value: bytes
+    line: int
+    col: int
+
+
+@dataclass
 class StringLit:
     value: str
     line: int
@@ -331,7 +339,7 @@ class FormatExpr:
 
 
 Expr = Union[
-    IntLit, FloatLit, BoolLit, StringLit, Name,
+    IntLit, FloatLit, BoolLit, StringLit, BytesLit, Name,
     UnaryOp, BinOp, IfExpr, Call, SpawnExpr, AwaitExpr, TryExpr,
     SomeExpr, NoneExpr,
     OkExpr, ErrExpr,

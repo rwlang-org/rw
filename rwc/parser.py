@@ -1372,6 +1372,9 @@ class Parser:
         if t.kind == TokenKind.STRING:
             self.i += 1
             return A.StringLit(t.value, t.line, t.col)
+        if t.kind == TokenKind.BYTES:
+            self.i += 1
+            return A.BytesLit(t.value.encode("latin-1"), t.line, t.col)
         if t.kind == TokenKind.FSTRING:
             self.i += 1
             return self._lower_fstring(t)
