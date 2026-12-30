@@ -606,9 +606,9 @@ def test_parse_class_methods_lowered_to_functions():
     assert inc.params[0].type_expr.name == "Counter"
 
 
-def test_parse_method_requires_self():
-    with pytest.raises(ParserError):
-        parse_src("class C:\n    x: int\n\n    def m(a: int) -> int:\n        return a\n")
+def test_parse_method_without_self_is_static():
+    cls = parse_src("class C:\n    x: int\n\n    def m(a: int) -> int:\n        return a\n").classes[0]
+    assert (cls.methods, cls.statics) == ([], ["m"])
 
 
 # ----- f-strings (spec 34) -----

@@ -170,6 +170,8 @@ class SemaResult:
     decl_types: Dict[int, T.Type] = field(default_factory=dict)
     # Method calls (spec 33): id(Call | CallValue) -> the method's function key.
     method_calls: Dict[int, FuncKey] = field(default_factory=dict)
+    # Methods used as values (spec 98): id(FieldAccess) -> the method's key.
+    method_refs: Dict[int, FuncKey] = field(default_factory=dict)
     # id(With) -> the resource type (spec 47).
     with_types: Dict[int, T.Type] = field(default_factory=dict)
     # id(Name | FieldAccess) -> the constant it refers to (spec 35); irgen
@@ -732,13 +734,13 @@ class Sema:
                                 f"field `{fdecl.name}` cannot be void",
                             ))
                         cls.fields.append((fdecl.name, fty))
-                    for m in cdef.methods:
+                    for m in [*cdef.methods, *cdef.statics]:
                         if cls.field_index(m) is not None:
                             raise CompileError(Diagnostic(
                                 self.filename, cdef.line, cdef.col, len(cdef.name),
                                 f"`{m}` is both a field and a method of {cdef.name}",
                             ))
-                        cls.methods[m] = (mod_name, f"{cdef.name}.{m}")
+                        (cls.methods if m in cdef.methods else cls.statics)[m] = (mod_name, f"{cdef.name}.{m}")
             for edef in mod.enums:
                 ety = self.class_map[edef.name]
                 assert isinstance(ety, T.EnumType)
@@ -781,6 +783,19 @@ class Sema:
                 with self._recovering():
                     self._const_value(cdef)
         self._end_phase()
+
+        # Default values of record fields (spec 98).
+        for mod_name, mod in self._all_modules:
+            self._enter_module(mod_name)
+            for cls_def in mod.classes:
+                cls = self.class_map[cls_def.name]
+                assert isinstance(cls, T.ClassType)
+                for fdecl, (_, fty) in zip(cls_def.fields, cls.fields, strict=True):
+                    if fdecl.default is None:
+                        continue
+                    with self._recovering():
+                        cls.defaults[fdecl.name] = fdecl.default = self._fold_default(
+                            fdecl.default, fty, fdecl.name, fdecl.line, fdecl.col)
 
         # First pass: collect signatures across all modules, keyed by
         # (module, name). Same-named functions in different modules coexist.
@@ -829,10 +844,7 @@ class Sema:
                         seen.add(p.name)
                         pt = self._resolve_type(p.type_expr)
                         if p.default is not None:
-                            p.default = self._fold_constant(p.default, pt, lambda dt: CompileError(Diagnostic(
-                                self.filename, p.line, p.col, len(p.name),
-                                f"default value of `{p.name}` must be {pt}, found `{dt}`",
-                            )))
+                            p.default = self._fold_default(p.default, pt, p.name, p.line, p.col)
                         if pt is T.VOID:
                             raise CompileError(Diagnostic(
                                 self.filename, p.line, p.col, len(p.name),
@@ -953,6 +965,11 @@ class Sema:
         except ConstError as err:
             raise CompileError(Diagnostic(self.filename, err.node.line, err.node.col, 1, err.message)) from None
         return A.ConstValue(value, declared, expr, expr.line, expr.col)
+
+    def _fold_default(self, expr: A.Expr, ty: T.Type, name: str, line: int, col: int) -> A.ConstValue:
+        return self._fold_constant(expr, ty, lambda dt: CompileError(Diagnostic(
+            self.filename, line, col, len(name), f"default value of `{name}` must be {ty}, found `{dt}`",
+        )))
 
     def _require_constant(self, expr: A.Expr) -> None:
         """Reject an expression that only a running program can compute."""
@@ -2094,6 +2111,12 @@ class Sema:
             enum_ty = self._enum_of(expr.obj, locals_)
             if enum_ty is not None:
                 return self._enum_variant(enum_ty, expr)
+            static_cls = self._class_of(expr.obj, locals_)
+            if static_cls is not None:
+                # `Class.f` used as a value (spec 98)
+                fkey = self._static_method(static_cls, expr.field, expr.line, expr.col)
+                self.result.func_refs[id(expr)] = fkey
+                return self._func_value_type(fkey)
         if (
             isinstance(expr, A.FieldAccess)
             and isinstance(expr.obj, A.Name)
@@ -2221,16 +2244,17 @@ class Sema:
                 # `mod.Enum.Variant(...)`
                 return self._check_variant_call(fn, id(expr), enum_ty, recv.field, expr.args,
                                                 expr.line, expr.col, locals_)
+            static_cls = self._class_of(recv.obj, locals_)
+            if static_cls is not None:
+                # `mod.Class.f(...)`
+                return self._check_static_call(fn, id(expr), static_cls, recv.field, expr.args,
+                                               expr.line, expr.col, locals_)
             recv_ty = self._check_expr(fn, recv.obj, locals_)
             if isinstance(recv_ty, T.ClassType) and recv.field in recv_ty.methods:
                 return self._check_method_call(fn, id(expr), recv_ty, recv.field, expr.args,
                                                expr.line, expr.col, locals_)
             if isinstance(recv_ty, T.ClassType) and recv_ty.field_index(recv.field) is None:
-                raise CompileError(Diagnostic(
-                    self.filename, expr.line, expr.col, len(recv.field),
-                    f"{recv_ty} has no field or method `{recv.field}`",
-                    help=did_you_mean(recv.field, self._members(recv_ty)),
-                ))
+                raise self._no_member(recv_ty, recv.field, expr.line, expr.col)
             _, fty = self._field_of(recv_ty, recv.field, recv.line, recv.col)
             self.result.expr_types[id(recv)] = fty
             return self._check_fn_value_call(fn, fty, expr.args, "function value",
@@ -2241,6 +2265,12 @@ class Sema:
                                              expr.line, expr.col, locals_)
         if isinstance(expr, A.FieldAccess):
             obj_ty = self._check_expr(fn, expr.obj, locals_)
+            if isinstance(obj_ty, T.ClassType) and expr.field in obj_ty.methods:
+                # `p.m` as a value: the method with `p` already given (spec 98).
+                mkey = obj_ty.methods[expr.field]
+                self.result.method_refs[id(expr)] = mkey
+                mtype = self._func_value_type(mkey)
+                return T.FunctionType(mtype.params[1:], mtype.ret)
             _, fty = self._field_of(obj_ty, expr.field, expr.line, expr.col)
             return fty
         if isinstance(expr, A.SpawnExpr):
@@ -2256,7 +2286,7 @@ class Sema:
                 raise CompileError(Diagnostic(
                     self.filename, expr.line, expr.col, 5, "cannot spawn a constructor",
                 ))
-            if isinstance(call, A.Call) and not (
+            if isinstance(call, A.Call) and (owner is None or self._class_of(owner, locals_) is None) and not (
                 call.module in locals_ if call.module is not None
                 else isinstance(locals_.get(call.callee), T.FunctionType)
             ):
@@ -2389,11 +2419,7 @@ class Sema:
                 return self._check_method_call(fn, id(call), recv_ty, call.callee, call.args,
                                                call.line, call.col, locals_)
             if isinstance(recv_ty, T.ClassType) and recv_ty.field_index(call.callee) is None:
-                raise CompileError(Diagnostic(
-                    self.filename, call.line, call.col, len(call.callee),
-                    f"{recv_ty} has no field or method `{call.callee}`",
-                    help=did_you_mean(call.callee, self._members(recv_ty)),
-                ))
+                raise self._no_member(recv_ty, call.callee, call.line, call.col)
             # `r.f(...)`: call the function stored in field f of record r.
             cls, fty = self._field_of(recv_ty, call.callee, call.line, call.col)
             self.result.field_fn_calls[id(call)] = cls
@@ -2412,6 +2438,11 @@ class Sema:
             if enum_ty is not None:
                 return self._check_variant_call(fn, id(call), enum_ty, call.callee, call.args,
                                                 call.line, call.col, locals_)
+            static_cls = self._class_of(A.Name(call.module, call.line, call.col), locals_)
+            if static_cls is not None:
+                # `Class.f(...)` (spec 98)
+                return self._check_static_call(fn, id(call), static_cls, call.callee, call.args,
+                                               call.line, call.col, locals_)
             real = self._import_env.get(call.module)
             qcls = self._classes_by_module.get(real, {}).get(call.callee) if real else None
             if qcls is not None:
@@ -2801,7 +2832,7 @@ class Sema:
                 f"enum `{cls.name}` cannot be called; use one of its variants, "
                 f"like `{call.callee}.{cls.variants[0]}`",
             ))
-        field_params = [A.Param(fname, A.TypeName("int", 0, 0), call.line, call.col)
+        field_params = [A.Param(fname, A.TypeName("int", 0, 0), call.line, call.col, cls.defaults.get(fname))
                         for fname, _ in cls.fields]
         call.args = self._bind_args(call.args, field_params, str(cls), call.line, call.col)
         if len(call.args) != len(cls.fields):
@@ -2835,13 +2866,22 @@ class Sema:
     def _enum_of(self, obj: A.Expr, locals_: Dict[str, T.Type]) -> Optional[T.EnumType]:
         """The enum `obj` names (`Enum` or `mod.Enum`) when it is one, for a
         variant access `obj.Variant` (spec 77)."""
+        found = self._type_named(obj, locals_)
+        return found if isinstance(found, T.EnumType) else None
+
+    def _class_of(self, obj: A.Expr, locals_: Dict[str, T.Type]) -> Optional[T.ClassType]:
+        """The class `obj` names, for a static method `obj.f` (spec 98)."""
+        found = self._type_named(obj, locals_)
+        return found if isinstance(found, T.ClassType) else None
+
+    def _type_named(self, obj: A.Expr, locals_: Dict[str, T.Type]) -> Optional[_UserType]:
         found: Optional[_UserType] = None
         if isinstance(obj, A.Name) and obj.name not in locals_:
             found = self.class_map.get(obj.name)
         elif (isinstance(obj, A.FieldAccess) and isinstance(obj.obj, A.Name)
               and obj.obj.name not in locals_ and obj.obj.name in self._import_env):
             found = self._classes_by_module.get(self._import_env[obj.obj.name], {}).get(obj.field)
-        return found if isinstance(found, T.EnumType) else None
+        return found
 
     def _enum_variant(self, ty: T.EnumType, expr: A.FieldAccess) -> T.Type:
         """`Enum.Variant`: a constant of type `ty` whose value is the
@@ -3389,6 +3429,39 @@ class Sema:
         args[:] = self._bind_args(args, sig.node.params[1:], name, line, col)
         ftype = T.FunctionType([pt for _, pt in sig.params[1:]], sig.return_type)
         return self._check_fn_value_call(fn, ftype, args, name, line, col, locals_)
+
+    def _static_method(self, cls: T.ClassType, name: str, line: int, col: int) -> FuncKey:
+        """The static method `cls.name` (spec 98)."""
+        key = cls.statics.get(name)
+        if key is None:
+            is_method = name in cls.methods
+            raise CompileError(Diagnostic(
+                self.filename, line, col, len(name),
+                f"`{name}` is a method of {cls} and needs a record: `x.{name}(...)`" if is_method
+                else f"{cls} has no static method `{name}`",
+                help=None if is_method else did_you_mean(name, [*cls.statics]),
+            ))
+        return key
+
+    def _check_static_call(self, fn: A.FuncDef, call_id: int, cls: T.ClassType, name: str,
+                           args: List[A.Expr], line: int, col: int,
+                           locals_: Dict[str, T.Type]) -> T.Type:
+        key = self._static_method(cls, name, line, col)
+        self.result.call_resolution[call_id] = key
+        args[:] = self._bind_args(args, self.result.functions[key].node.params, name, line, col)
+        return self._check_fn_value_call(fn, self._func_value_type(key), args, name, line, col, locals_)
+
+    def _no_member(self, cls: T.ClassType, name: str, line: int, col: int) -> CompileError:
+        """The error for a call `x.name(...)` that names nothing of `cls`."""
+        if name in cls.statics:
+            return CompileError(Diagnostic(
+                self.filename, line, col, len(name),
+                f"`{name}` is a static method; call it as `{cls}.{name}(...)`",
+            ))
+        return CompileError(Diagnostic(
+            self.filename, line, col, len(name), f"{cls} has no field or method `{name}`",
+            help=did_you_mean(name, self._members(cls)),
+        ))
 
     def _func_value_type(self, key: FuncKey) -> T.FunctionType:
         sig = self.result.functions[key]

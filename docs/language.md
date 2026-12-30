@@ -553,10 +553,12 @@ These are function values:
 - the name of a top-level function (written without a call), a function
   brought in with `from`, and `mod.f`
 - a nested `def` and a `lambda` ([4.15](#415-closures-nested-def-and-lambda))
+- a method with its record, `obj.m`, and a static method, `Class.f`
+  ([4.14](#414-records-and-methods))
 
 Function values can be stored in variables, parameters, return values, record
 fields, and list elements, and called as `h(x)`, `r.handler(x)`, or
-`pick()(x)`. Builtins and methods cannot be used as values. Calls through a
+`pick()(x)`. Builtins cannot be used as values. Calls through a
 function value do not take keyword arguments. Function values have no `==`.
 
 Details: [spec 21](specs/21-function-values.md), [spec 71](specs/71-closures.md)
@@ -603,15 +605,18 @@ def main() -> int:
   the same module can be used as types (recursion such as
   `next: Option[Node]` works).
 - The constructor `Name(e1, ..., en)` takes one argument per field, in
-  declaration order. Fields may also be passed by keyword. Fields have no
-  default values.
+  declaration order. Fields may also be passed by keyword.
+- `name: Type = expr` gives a field a default, which the constructor uses when
+  the argument is left out. It is a constant expression ([4.3](#43-constants)),
+  so not a dict or a record. Fields with defaults come last.
 - Read with `e.field`; write with `e.field = v` / `e.field += v`.
 - For methods, see [4.14](#414-records-and-methods).
 - There is no "null record". Use `Option[Point]` when one is needed.
 - `==` compares the fields, not whether both are the same record
   ([3.13](#313-equality-ordering-print)).
 
-Details: [spec 20](specs/20-records.md), [spec 33](specs/33-methods.md)
+Details: [spec 20](specs/20-records.md), [spec 33](specs/33-methods.md),
+[spec 98](specs/98-record-extras.md)
 
 ### 3.11 Type aliases
 
@@ -1186,19 +1191,42 @@ function, or a bare `return` in a non-void function, is an error.
 
 A `class` body may contain methods between or after its fields.
 
-- A method is written `def name(self, params...) -> R:`, and its first
-  parameter must be `self` without a type annotation. `self` has the class's
-  type.
+- A method is written `def name(self, params...) -> R:`. Its first parameter is
+  `self` without a type annotation, which has the class's type.
+- Without `self` it is a static method, called through the class:
+  `Point.origin()`, `geo.Point.origin()`. It suits constructors with a name.
 - Call it as `obj.m(args)`, where `obj` is any expression of the class type: a
   local, a field chain, an element, a call result. Methods of imported classes
   can be called too.
 - A method may call other methods with `self.other()` and read and write
   `self.f`. Defaults and keyword arguments work.
+- `obj.m` without a call is a function value that calls `m` on that record. `obj`
+  is evaluated once, and later changes to the record are visible. `Point.origin`
+  is a function value too.
 - A class cannot have a field and a method with the same name. There is no
-  taking a method as a value, inheritance, static methods, or `__init__`.
+  inheritance and no `__init__`.
 - A field holding a function value can also be called as `r.handler(x)`.
 
-Details: [spec 33](specs/33-methods.md)
+```rw
+class Point:
+    x: int
+    y: int = 0
+
+    def origin() -> Point:
+        return Point(0)
+
+    def shift(self, dx: int) -> void:
+        self.x += dx
+
+def main() -> int:
+    p = Point.origin()
+    move: Callable[[int], void] = p.shift
+    move(3)
+    print(p.x)            # 3
+    return 0
+```
+
+Details: [spec 33](specs/33-methods.md), [spec 98](specs/98-record-extras.md)
 
 ### 4.15 Closures (nested def and lambda)
 
@@ -2136,7 +2164,7 @@ inference, no `for`, and so on).
 | Collections | [09](specs/09-list-type.md), [22](specs/22-generic-list.md), [29](specs/29-list-syntax.md), [31](specs/31-dict.md), [36](specs/36-dict-literals.md), [37](specs/37-tuples.md), [90](specs/90-dict-keys.md) |
 | Option / Result / match | [10](specs/10-option-type.md), [11](specs/11-result-type.md), [30](specs/30-generic-option-result.md), [38](specs/38-value-match.md), [74](specs/74-tuple-patterns.md), [75](specs/75-match-exhaustiveness.md), [77](specs/77-enums.md), [79](specs/79-error-handling.md), [87](specs/87-enum-payloads.md), [96](specs/96-if-case-unwrap.md) |
 | Syntax | [13](specs/13-for-range-loop.md), [14](specs/14-ternary-expr.md), [27](specs/27-compound-assignment.md), [32](specs/32-local-inference.md), [34](specs/34-fstrings.md), [35](specs/35-constants.md), [41](specs/41-default-keyword-args.md), [47](specs/47-with-defer.md), [85](specs/85-multi-line-brackets.md), [89](specs/89-in-operator.md), [91](specs/91-for-unpacking.md), [92](specs/92-format-specs.md), [93](specs/93-string-literals.md), [95](specs/95-panic-never.md), [97](specs/97-constant-expressions.md) |
-| Records, function values, closures | [20](specs/20-records.md), [21](specs/21-function-values.md), [33](specs/33-methods.md), [71](specs/71-closures.md) |
+| Records, function values, closures | [20](specs/20-records.md), [21](specs/21-function-values.md), [33](specs/33-methods.md), [71](specs/71-closures.md), [98](specs/98-record-extras.md) |
 | Conversions and arithmetic | [26](specs/26-conversions.md), [42](specs/42-checked-division.md), [80](specs/80-sized-integers.md), [83](specs/83-overflow-arithmetic.md), [88](specs/88-structural-equality.md) |
 | C interop | [81](specs/81-extern-c.md) |
 | Modules | [17](specs/17-namespaced-imports.md), [54](specs/54-stdlib-bufio.md) |

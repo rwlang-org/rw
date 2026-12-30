@@ -1529,6 +1529,15 @@ class IRGen:
             # A function used as a value (a Name or `mod.f`, spec 21): its
             # environment-taking thunk with no environment (spec 71).
             return self._fn_value_of(ref)
+        method = self.sema.method_refs.get(id(expr))
+        if method is not None:
+            # `p.m` as a value (spec 98): a method takes the record as an i8*
+            # first, just as closure code takes its environment, so the record
+            # is the environment.
+            assert isinstance(expr, A.FieldAccess)
+            recv = self._emit_expr(expr.obj, ctx)
+            code = ir.Constant.literal_struct([self.funcs[method].bitcast(I8P), ir.Constant(I8P, None)])
+            return b.insert_value(code, recv, 1)
         if isinstance(expr, A.FieldAccess):
             obj_ty = self.sema.expr_types[id(expr.obj)]
             assert isinstance(obj_ty, T.ClassType)
@@ -1582,6 +1591,10 @@ class IRGen:
             recv = self._emit_expr(expr.callee.obj, ctx)
             fn = self.funcs[self.sema.method_calls[id(expr)]]
             return b.call(fn, [recv] + [self._emit_expr(a, ctx) for a in expr.args])
+        if isinstance(expr, A.CallValue) and id(expr) in self.sema.call_resolution:
+            # `mod.Class.f(args)`, a static method (spec 98)
+            fn = self.funcs[self.sema.call_resolution[id(expr)]]
+            return b.call(fn, [self._emit_expr(a, ctx) for a in expr.args])
         if isinstance(expr, A.CallValue):
             callee, fty = self._called_fn_value(expr, ctx)
             return self._call_fn_value(callee, fty, [self._emit_expr(a, ctx) for a in expr.args], b)
