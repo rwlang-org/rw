@@ -106,6 +106,8 @@ class TokenKind(Enum):
     AMP_ASSIGN = auto()      # &=
     PIPE_ASSIGN = auto()     # |=
     CARET_ASSIGN = auto()    # ^=
+    LSHIFT_ASSIGN = auto()   # <<=
+    RSHIFT_ASSIGN = auto()   # >>=
     PLUS = auto()
     MINUS = auto()
     STAR = auto()
@@ -678,6 +680,13 @@ class Lexer:
             "~": TokenKind.TILDE,
             "?": TokenKind.QUESTION,
         }
+        three = two + self._peek(2)
+        three_char = {"<<=": TokenKind.LSHIFT_ASSIGN, ">>=": TokenKind.RSHIFT_ASSIGN}
+        if three in three_char:
+            for _ in three:
+                self._advance()
+            self.tokens.append(Token(three_char[three], three, line, col))
+            return
         if two in two_char:
             self._advance()
             self._advance()

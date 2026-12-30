@@ -168,6 +168,7 @@ Some None Ok Err
 | `Never` | 関数の戻り値型として（[4.1](#41-関数)） |
 | `range` | `for x in range(...)` のヘッダ内だけ |
 | `select` | `select:` だけの行で文として（[6.3](#63-チャネル)） |
+| `pass` | `pass` だけの行で文として（[4.9](#49-break--continue--pass)） |
 | `self` | メソッドの第 1 引数 |
 | `_` | タプル分解で値を捨てる、値の `match` でワイルドカード |
 | `str` など組み込み関数名 | 関数呼び出しとして（[8 章](#8-組み込み関数リファレンス)） |
@@ -860,7 +861,7 @@ PORTS: List[int] = [80, 8000 + 80]
 | `x = e` | 変数への代入（未宣言なら宣言） |
 | `r.f = e` | レコードのフィールドへの代入。`a.b.c = e` のような連鎖も可 |
 | `d[k] = e` | 辞書への代入。リストと文字列へのインデックス代入はエラー |
-| `x OP= e` | `x = x OP e`。`OP` は `+ - * / % & \| ^` |
+| `x OP= e` | `x = x OP e`。`OP` は `+ - * / % & \| ^ << >>` |
 | `r.f OP= e`, `d[k] OP= e` | フィールドと辞書要素の複合代入 |
 | `a, b = e` | タプルの分解 |
 
@@ -1021,11 +1022,33 @@ def main() -> int:
 詳細: [spec 13](../specs/13-for-range-loop.md)、[spec 29](../specs/29-list-syntax.md)、
 [spec 91](../specs/91-for-unpacking.md)、[spec 99](../specs/99-iterators.md)
 
-### 4.9 break / continue
+### 4.9 break / continue / pass
 
 最も内側のループを抜ける、または次の反復に進みます。ループの外で使うと
 エラーです。範囲ループの `continue` でもループ変数の更新は行われます。
 クロージャの本体から外側のループには届きません。
+
+ラベルはありません。何重ものループを一度に抜けるには、ループを関数に入れて
+`return` します。
+
+`pass` は何もしません。関数、分岐、ループ、`case`、フィールドのない `class` など、
+中身が空になるブロックに書きます。
+
+```rw
+def report(r: Result[int, string]) -> void:
+    match r:
+        case Ok(_):
+            pass
+        case Err(e):
+            print(e)
+
+def main() -> int:
+    report(Ok(1))
+    report(Err("bad"))    # bad
+    return 0
+```
+
+詳細: [spec 101](../specs/101-small-syntax.md)
 
 ### 4.10 match
 
@@ -1324,7 +1347,8 @@ def main() -> int:
 
 ビット演算子は比較より強く結合します（Python と同じで、C とは異なります）。
 `x & 1 == 1` は `(x & 1) == 1` です。比較の連鎖 `a < b < c` は構文エラー
-なので、`a < b and b < c` と書きます。
+なので、`a < b and b < c` と書きます。`**` はありません。`x * x` か、`float` なら
+`pow(x, y)` を使います。
 
 ### 5.2 算術演算子
 
@@ -2146,7 +2170,7 @@ def test_add() -> void:
 | 文字列と Bytes | [07](../specs/07-string-builtins.md), [08](../specs/08-bytes-type.md), [18](../specs/18-string-search.md), [28](../specs/28-string-builtins.md), [55](../specs/55-string-extras.md), [94](../specs/94-bytes-operations.md) |
 | コレクション | [09](../specs/09-list-type.md), [22](../specs/22-generic-list.md), [29](../specs/29-list-syntax.md), [31](../specs/31-dict.md), [36](../specs/36-dict-literals.md), [37](../specs/37-tuples.md), [90](../specs/90-dict-keys.md) |
 | Option / Result / match | [10](../specs/10-option-type.md), [11](../specs/11-result-type.md), [30](../specs/30-generic-option-result.md), [38](../specs/38-value-match.md), [74](../specs/74-tuple-patterns.md), [75](../specs/75-match-exhaustiveness.md), [77](../specs/77-enums.md), [79](../specs/79-error-handling.md), [87](../specs/87-enum-payloads.md), [96](../specs/96-if-case-unwrap.md) |
-| 構文 | [13](../specs/13-for-range-loop.md), [14](../specs/14-ternary-expr.md), [27](../specs/27-compound-assignment.md), [32](../specs/32-local-inference.md), [34](../specs/34-fstrings.md), [35](../specs/35-constants.md), [41](../specs/41-default-keyword-args.md), [47](../specs/47-with-defer.md), [85](../specs/85-multi-line-brackets.md), [89](../specs/89-in-operator.md), [91](../specs/91-for-unpacking.md), [92](../specs/92-format-specs.md), [93](../specs/93-string-literals.md), [95](../specs/95-panic-never.md), [97](../specs/97-constant-expressions.md), [99](../specs/99-iterators.md) |
+| 構文 | [13](../specs/13-for-range-loop.md), [14](../specs/14-ternary-expr.md), [27](../specs/27-compound-assignment.md), [32](../specs/32-local-inference.md), [34](../specs/34-fstrings.md), [35](../specs/35-constants.md), [41](../specs/41-default-keyword-args.md), [47](../specs/47-with-defer.md), [85](../specs/85-multi-line-brackets.md), [89](../specs/89-in-operator.md), [91](../specs/91-for-unpacking.md), [92](../specs/92-format-specs.md), [93](../specs/93-string-literals.md), [95](../specs/95-panic-never.md), [97](../specs/97-constant-expressions.md), [99](../specs/99-iterators.md), [101](../specs/101-small-syntax.md) |
 | レコード・関数値・クロージャ | [20](../specs/20-records.md), [21](../specs/21-function-values.md), [33](../specs/33-methods.md), [71](../specs/71-closures.md), [98](../specs/98-record-extras.md) |
 | 変換と演算 | [26](../specs/26-conversions.md), [42](../specs/42-checked-division.md), [80](../specs/80-sized-integers.md), [83](../specs/83-overflow-arithmetic.md), [88](../specs/88-structural-equality.md) |
 | C との連携 | [81](../specs/81-extern-c.md) |
