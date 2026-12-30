@@ -679,6 +679,9 @@ class Parser:
     def parse_for(self) -> A.Stmt:
         kw = self.eat(TokenKind.KW_FOR)
         var_tok = self.eat(TokenKind.IDENT, "loop variable name")
+        names = [var_tok.value]
+        while self.match(TokenKind.COMMA):
+            names.append(self.eat(TokenKind.IDENT, "loop variable name").value)
         self.eat(TokenKind.KW_IN, "'in' after for variable")
         if not (
             self.cur.kind == TokenKind.IDENT
@@ -690,7 +693,9 @@ class Parser:
             self.eat(TokenKind.COLON, "':' after for header")
             self.eat(TokenKind.NEWLINE)
             body = self.parse_block()
-            return A.ForEach(var_tok.value, iterable, body, kw.line, kw.col)
+            return A.ForEach(names, iterable, body, kw.line, kw.col)
+        if len(names) > 1:
+            raise ParserError("range() gives one value at a time; it cannot be unpacked", kw.line, kw.col)
         # range header: the identifier `range` followed by ( args )
         self.i += 1  # consume `range`
         self.eat(TokenKind.LPAREN, "'(' after range")

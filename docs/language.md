@@ -885,10 +885,29 @@ def main() -> int:
 | `Dict[K, V]` | `K` (insertion order) |
 | `Channel[T]` | `T` (receives until the channel is closed and empty) |
 
-The iterable expression is evaluated once. There is no unpacking
-(`for k, v in ...`), `enumerate`, or `zip`.
+The iterable expression is evaluated once.
 
-Details: [spec 13](specs/13-for-range-loop.md), [spec 29](specs/29-list-syntax.md)
+**Unpacking**
+
+When the elements are tuples, a loop can name their parts. `_` drops one.
+
+```rw
+def main() -> int:
+    for i, name in enumerate(["ann", "bob"]):     # 0 ann, 1 bob
+        print(f"{i} {name}")
+    for a, b in zip([1, 2, 3], ["x", "y"]):       # 1 x, 2 y
+        print(f"{a} {b}")
+    for k, v in dict_items({"a": 1}):             # a 1
+        print(f"{k} {v}")
+    return 0
+```
+
+`enumerate`, `zip`, and `dict_items` are functions that return a new list of
+tuples ([8.5](#85-lists)). The names are flat: `for i, (a, b) in ...` is a syntax
+error.
+
+Details: [spec 13](specs/13-for-range-loop.md), [spec 29](specs/29-list-syntax.md),
+[spec 91](specs/91-for-unpacking.md)
 
 ### 4.9 break / continue
 
@@ -1686,6 +1705,8 @@ Details: [spec 18](specs/18-string-search.md), [spec 28](specs/28-string-builtin
 | `list_push(xs: List[T], v: T) -> List[T]` | a new list with `v` at the end; `xs` is unchanged |
 | `list_at(xs: List[T], i: int) -> T` | element `i`; `i < 0` or out of range is a run-time error (no negative indices) |
 | `list_at_opt(xs: List[int], i: int) -> Option[int]` | `None` when out of range; `List[int]` only |
+| `enumerate(xs: List[T] \| string) -> List[tuple[int, T]]` | each element with its index from 0; the elements of a `string` are one-byte strings |
+| `zip(xs, ys, ...) -> List[tuple[...]]` | the elements at the same index of two or more lists or strings, up to the shortest |
 
 ### 8.6 Dicts
 
@@ -1697,6 +1718,7 @@ Details: [spec 18](specs/18-string-search.md), [spec 28](specs/28-string-builtin
 | `dict_remove(d: Dict[K, V], k: K) -> bool` | remove the key; `true` if it was present |
 | `dict_keys(d: Dict[K, V]) -> List[K]` | the keys in insertion order |
 | `dict_values(d: Dict[K, V]) -> List[V]` | the values in insertion order |
+| `dict_items(d: Dict[K, V]) -> List[tuple[K, V]]` | the keys and values in insertion order |
 
 ### 8.7 Math
 
@@ -1992,7 +2014,7 @@ inference, no `for`, and so on).
 | Strings and Bytes | [07](specs/07-string-builtins.md), [08](specs/08-bytes-type.md), [18](specs/18-string-search.md), [28](specs/28-string-builtins.md), [55](specs/55-string-extras.md) |
 | Collections | [09](specs/09-list-type.md), [22](specs/22-generic-list.md), [29](specs/29-list-syntax.md), [31](specs/31-dict.md), [36](specs/36-dict-literals.md), [37](specs/37-tuples.md), [90](specs/90-dict-keys.md) |
 | Option / Result / match | [10](specs/10-option-type.md), [11](specs/11-result-type.md), [30](specs/30-generic-option-result.md), [38](specs/38-value-match.md), [74](specs/74-tuple-patterns.md), [75](specs/75-match-exhaustiveness.md), [77](specs/77-enums.md), [79](specs/79-error-handling.md), [87](specs/87-enum-payloads.md) |
-| Syntax | [13](specs/13-for-range-loop.md), [14](specs/14-ternary-expr.md), [27](specs/27-compound-assignment.md), [32](specs/32-local-inference.md), [34](specs/34-fstrings.md), [35](specs/35-constants.md), [41](specs/41-default-keyword-args.md), [47](specs/47-with-defer.md), [85](specs/85-multi-line-brackets.md), [89](specs/89-in-operator.md) |
+| Syntax | [13](specs/13-for-range-loop.md), [14](specs/14-ternary-expr.md), [27](specs/27-compound-assignment.md), [32](specs/32-local-inference.md), [34](specs/34-fstrings.md), [35](specs/35-constants.md), [41](specs/41-default-keyword-args.md), [47](specs/47-with-defer.md), [85](specs/85-multi-line-brackets.md), [89](specs/89-in-operator.md), [91](specs/91-for-unpacking.md) |
 | Records, function values, closures | [20](specs/20-records.md), [21](specs/21-function-values.md), [33](specs/33-methods.md), [71](specs/71-closures.md) |
 | Conversions and arithmetic | [26](specs/26-conversions.md), [42](specs/42-checked-division.md), [80](specs/80-sized-integers.md), [83](specs/83-overflow-arithmetic.md), [88](specs/88-structural-equality.md) |
 | C interop | [81](specs/81-extern-c.md) |

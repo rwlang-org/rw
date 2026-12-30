@@ -1378,7 +1378,6 @@ class IRGen:
             n = b.call(self._rw_list_int_len, [it_slot])
         idx_slot = ctx.alloca(I64)
         b.store(ir.Constant(I64, 0), idx_slot)
-        var_slot = ctx.alloca(llvm_type_of(elem_ty), name=stmt.var)
 
         cond_bb = ctx.function.append_basic_block("for.cond")
         body_bb = ctx.function.append_basic_block("for.body")
@@ -1396,16 +1395,7 @@ class IRGen:
         else:
             assert isinstance(it_ty, T.ListType)
             elem = self._list_get(ctx, it_slot, it_ty, i)
-        b.store(elem, var_slot)
-        saved = ctx.locals.get(stmt.var)
-        ctx.locals[stmt.var] = var_slot
-        ctx.loop_stack.append((update_bb, end_bb))
-        self._emit_block(stmt.body, ctx)
-        ctx.loop_stack.pop()
-        if saved is None:
-            del ctx.locals[stmt.var]
-        else:
-            ctx.locals[stmt.var] = saved
+        self._emit_foreach_body(stmt, elem, elem_ty, (update_bb, end_bb), ctx)
         if not b.block.is_terminated:
             b.branch(update_bb)
 
@@ -1414,12 +1404,68 @@ class IRGen:
         b.branch(cond_bb)
         b.position_at_end(end_bb)
 
+    def _emit_foreach_body(self, stmt: A.ForEach, elem: ir.Value, elem_ty: T.Type,
+                           targets: Tuple[ir.Block, ir.Block], ctx: "FunctionCtx") -> None:
+        """Bind the loop variables to `elem`, or to its parts (spec 91), and
+        emit the body. `targets` is where continue and break go."""
+        b = ctx.builder
+        if len(stmt.names) == 1:
+            binds = [(stmt.names[0], elem_ty, elem)]
+        else:
+            assert isinstance(elem_ty, T.TupleType)
+            binds = [(name, t, b.extract_value(elem, i))
+                     for i, (name, t) in enumerate(zip(stmt.names, elem_ty.elems, strict=True)) if name != "_"]
+        saved = [(name, ctx.locals.get(name)) for name, _, _ in binds]
+        for name, t, v in binds:
+            slot = ctx.alloca(llvm_type_of(t), name=name)
+            b.store(v, slot)
+            ctx.locals[name] = slot
+        ctx.loop_stack.append(targets)
+        self._emit_block(stmt.body, ctx)
+        ctx.loop_stack.pop()
+        for name, old in saved:
+            if old is None:
+                del ctx.locals[name]
+            else:
+                ctx.locals[name] = old
+
+    def _emit_pairing(self, call: A.Call, ctx: "FunctionCtx") -> ir.Value:
+        """enumerate, zip and dict_items: a new list of tuples (spec 91)."""
+        b = ctx.builder
+        list_ty = self.sema.expr_types[id(call)]
+        assert isinstance(list_ty, T.ListType) and isinstance(list_ty.elem, T.TupleType)
+        sources = [(self.sema.expr_types[id(a)], self._emit_expr(a, ctx)) for a in call.args]
+        if call.callee == "dict_items":
+            dt, d = sources[0]
+            assert isinstance(dt, T.DictType)
+            sources = list(zip((T.list_of(dt.key), T.list_of(dt.value)), self._dict_items(b, d), strict=True))
+        n = b.extract_value(sources[0][1], 0)   # both lists and strings start with the length
+        for _, v in sources[1:]:
+            m = b.extract_value(v, 0)
+            n = b.select(b.icmp_signed("<", m, n), m, n)
+        tuple_ll = llvm_type_of(list_ty.elem)
+        raw = b.call(self._malloc, [b.mul(b.add(n, ir.Constant(I64, 1)), self._sizeof(tuple_ll, b))])
+        data = b.bitcast(raw, tuple_ll.as_pointer())
+        with self._count_loop(b, n) as i:
+            parts = [i] if call.callee == "enumerate" else []
+            for t, v in sources:
+                parts.append(b.call(self._rw_str_index, [v, i]) if t is T.STRING
+                             else b.load(self._elem_ptr(b, v, t.elem, i)))
+            tup: ir.Value = ir.Constant(tuple_ll, ir.Undefined)
+            for k, p in enumerate(parts):
+                tup = b.insert_value(tup, p, k)
+            b.store(tup, b.gep(data, [i]))
+        out: ir.Value = ir.Constant(RW_LIST_INT_TY, ir.Undefined)
+        for k, x in enumerate((n, n, b.bitcast(raw, I64.as_pointer()))):
+            out = b.insert_value(out, x, k)
+        return out
+
     def _emit_chan_foreach(self, stmt: A.ForEach, ctx: "FunctionCtx", ch: ir.Value,
                            ct: T.ChannelType) -> None:
         """for v in ch: receive until the channel is closed and drained."""
         b = ctx.builder
         val_llvm = llvm_type_of(ct.elem)
-        var_slot = ctx.alloca(val_llvm, name=stmt.var)
+        var_slot = ctx.alloca(val_llvm)
         cond_bb = ctx.function.append_basic_block("chan.recv")
         body_bb = ctx.function.append_basic_block("chan.body")
         end_bb = ctx.function.append_basic_block("chan.end")
@@ -1429,15 +1475,7 @@ class IRGen:
         ok = b.call(self._rw_chan_recv, [ch, b.bitcast(var_slot, I8P)])
         b.cbranch(b.icmp_unsigned("!=", ok, ir.Constant(I8, 0)), body_bb, end_bb)
         b.position_at_end(body_bb)
-        saved = ctx.locals.get(stmt.var)
-        ctx.locals[stmt.var] = var_slot
-        ctx.loop_stack.append((cond_bb, end_bb))
-        self._emit_block(stmt.body, ctx)
-        ctx.loop_stack.pop()
-        if saved is None:
-            del ctx.locals[stmt.var]
-        else:
-            ctx.locals[stmt.var] = saved
+        self._emit_foreach_body(stmt, b.load(var_slot), ct.elem, (cond_bb, end_bb), ctx)
         if not b.block.is_terminated:
             b.branch(cond_bb)
         b.position_at_end(end_bb)
@@ -2102,6 +2140,8 @@ class IRGen:
             return ir.Constant(I64, 0)
         if call.callee == "assert_eq":
             return self._emit_assert_eq(call, ctx)
+        if call.callee in ("enumerate", "zip", "dict_items"):
+            return self._emit_pairing(call, ctx)
         if call.callee == "len":
             arg_ast = call.args[0]
             v = self._emit_expr(arg_ast, ctx)

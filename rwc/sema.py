@@ -225,7 +225,12 @@ _BUILTIN_FUNCS: frozenset[str] = frozenset({
     "gc_collect", "gc_heap_size",
     "assert_eq",
     "recv_from", "send_to",
+    "enumerate", "zip", "dict_items",
 })
+
+# Builtins that give way to a function of the program with the same name, so
+# that adding them did not change programs that already had one (spec 91).
+_SHADOWABLE = frozenset({"enumerate", "zip", "dict_items"})
 
 # Overflow-aware arithmetic (spec 83): checked_* gives an Option, saturating_*
 # the nearest value of the type.
@@ -957,7 +962,7 @@ class Sema:
                         self.filename, imp.line, imp.col, max(1, len(src_name)),
                         f"module '{imp.module}' has no function or class `{src_name}`",
                     ))
-                if local in _BUILTIN_FUNCS:
+                if local in _BUILTIN_FUNCS and local not in _SHADOWABLE:
                     raise CompileError(Diagnostic(
                         self.filename, imp.line, imp.col, max(1, len(local)),
                         f"imported name `{local}` collides with a builtin",
@@ -1032,7 +1037,7 @@ class Sema:
         elif isinstance(stmt, A.TupleAssign):
             names = list(stmt.names)
         elif isinstance(stmt, A.ForEach):
-            names = [stmt.var]
+            names = list(stmt.names)
         for n in names:
             if n in self._closure_stack[-1].candidates:
                 raise CompileError(Diagnostic(
@@ -1359,7 +1364,7 @@ class Sema:
             self._check_block(fn, stmt.then_body, dict(locals_), ret_ty)
             self._check_block(fn, stmt.else_body or [], dict(locals_), ret_ty)
         elif isinstance(stmt, (A.While, A.ForEach)):
-            var = {stmt.var: T.ERROR} if isinstance(stmt, A.ForEach) else {}
+            var = {n: T.ERROR for n in stmt.names} if isinstance(stmt, A.ForEach) else {}
             self._loop_depth += 1
             self._check_block(fn, stmt.body, {**locals_, **var}, ret_ty)
             self._loop_depth -= 1
@@ -1610,15 +1615,33 @@ class Sema:
                     self.filename, stmt.line, stmt.col, 3,
                     f"cannot iterate over `{it_ty}`",
                 ))
-            if stmt.var in locals_ and locals_[stmt.var] != elem:
-                raise CompileError(Diagnostic(
-                    self.filename, stmt.line, stmt.col, 3,
-                    f"loop variable `{stmt.var}` is already declared as "
-                    f"`{locals_[stmt.var]}`, not `{elem}`",
-                ))
+            targets = {stmt.names[0]: elem}
+            if len(stmt.names) > 1:
+                if not isinstance(elem, T.TupleType) or len(elem.elems) != len(stmt.names):
+                    raise CompileError(Diagnostic(
+                        self.filename, stmt.line, stmt.col, 3,
+                        f"cannot unpack `{elem}` into {len(stmt.names)} names",
+                        help="use `dict_items(d)` for the keys and values of a dict"
+                             if isinstance(it_ty, T.DictType) and len(stmt.names) == 2 else None,
+                    ))
+                targets = {}
+                for name, et in zip(stmt.names, elem.elems, strict=True):
+                    if name in targets:
+                        raise CompileError(Diagnostic(
+                            self.filename, stmt.line, stmt.col, 3,
+                            f"`{name}` appears more than once in unpacking",
+                        ))
+                    if name != "_":
+                        targets[name] = et
+            for name, et in targets.items():
+                if name in locals_ and locals_[name] != et:
+                    raise CompileError(Diagnostic(
+                        self.filename, stmt.line, stmt.col, 3,
+                        f"loop variable `{name}` is already declared as "
+                        f"`{locals_[name]}`, not `{et}`",
+                    ))
             self.result.foreach_types[id(stmt)] = elem
-            body_locals = dict(locals_)
-            body_locals[stmt.var] = elem
+            body_locals = {**locals_, **targets}
             self._loop_depth += 1
             self._check_block(fn, stmt.body, body_locals, ret_ty)
             self._loop_depth -= 1
@@ -2106,7 +2129,7 @@ class Sema:
                 call.module in locals_ if call.module is not None
                 else isinstance(locals_.get(call.callee), T.FunctionType)
             ):
-                if call.module is None and call.callee in _BUILTIN_FUNCS:
+                if call.module is None and self._is_builtin(call.callee):
                     raise CompileError(Diagnostic(
                         self.filename, expr.line, expr.col, 5,
                         f"cannot spawn the builtin `{call.callee}`",
@@ -2263,6 +2286,10 @@ class Sema:
             return self._check_user_call(fn, call, locals_)
         if call.callee in self.class_map:
             return self._check_constructor(fn, call, locals_, self.class_map[call.callee])
+        if call.callee in _SHADOWABLE:
+            if not self._is_builtin(call.callee):
+                return self._check_user_call(fn, call, locals_)
+            return self._check_pairing(fn, call, locals_)
         if call.callee in _BUILTIN_FUNCS:
             self._reject_keywords(call.args, call.callee)
         # Builtin: print accepts any printable.
@@ -3054,6 +3081,40 @@ class Sema:
         if name == "chan_recv":
             return T.option_of(ct.elem)
         return T.VOID
+
+    def _is_builtin(self, name: str) -> bool:
+        return name in _BUILTIN_FUNCS and not (
+            name in _SHADOWABLE
+            and ((self.current_module, name) in self.result.functions or name in self._from_env))
+
+    def _check_pairing(self, fn: A.FuncDef, call: A.Call, locals_: Dict[str, T.Type]) -> T.Type:
+        """enumerate(xs), zip(xs, ys, ...) and dict_items(d): lists of tuples
+        (spec 91)."""
+        name = call.callee
+        self._reject_keywords(call.args, name)
+
+        def fail(message: str) -> CompileError:
+            return CompileError(Diagnostic(self.filename, call.line, call.col, len(name), message))
+
+        if name == "zip" and len(call.args) < 2:
+            raise fail(f"zip takes at least 2 arguments, got {len(call.args)}")
+        if name != "zip" and len(call.args) != 1:
+            raise fail(f"{name} takes 1 argument, got {len(call.args)}")
+        types = [self._check_expr(fn, a, locals_) for a in call.args]
+        if name == "dict_items":
+            dt = types[0]
+            if not isinstance(dt, T.DictType):
+                raise fail(f"dict_items argument must be a Dict, found `{dt}`")
+            return T.list_of(T.TupleType([dt.key, dt.value]))
+        elems: List[T.Type] = [T.INT] if name == "enumerate" else []
+        for i, t in enumerate(types, start=1):
+            if t is T.STRING:
+                elems.append(T.STRING)
+            elif isinstance(t, T.ListType):
+                elems.append(t.elem)
+            else:
+                raise fail(f"{name} argument {i} must be a List or a string, found `{t}`")
+        return T.list_of(T.TupleType(elems))
 
     def _require_hashable(self, key: T.Type, line: int, col: int, width: int) -> None:
         bad = T.not_hashable(key)
