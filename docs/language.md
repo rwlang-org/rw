@@ -489,8 +489,15 @@ Details: [spec 37](specs/37-tuples.md)
 
 `Option[T]` is `Some(x)` or `None`; `Result[T, E]` is `Ok(x)` or `Err(e)`. `T`
 and `E` are any non-void types and may nest. The payload is taken out with
-`match` ([4.10](#410-match)) or forwarded with `?` (below). There
-is no method such as `unwrap`.
+`match` ([4.10](#410-match)) or `if case` ([4.6](#46-if--elif--else)),
+forwarded with `?` (below), or read with a function:
+
+| Function | `Some(v)`, `Ok(v)` | `None`, `Err(e)` |
+|---|---|---|
+| `unwrap_or(x, default)` | `v` | `default`, which is evaluated in both cases |
+| `unwrap(x)` | `v` | `panic("unwrap of None")` or `panic("unwrap of Err: <e>")` |
+| `expect(x, msg)` | `v` | `panic(msg)` or `panic("<msg>: <e>")` |
+| `map_err(r, f)` | `Ok(v)` | `Err(f(e))`; `r` is a `Result` |
 
 `None`, `Some(...)`, `Ok(...)`, and `Err(...)` take the expected type when
 there is one. Without one, `Some(x)` is `Option[type of x]`, `None` is
@@ -522,6 +529,8 @@ is `None` or `Err(e)`, the enclosing function (the innermost `def` or
 an `Option`; on a `Result[T, E]`, it must return a `Result[_, E]` with the
 same `E`. `?` binds like a call or a field access (`f(x)?.name`); write
 `(await fut)?` to unwrap an awaited value. It cannot appear in a `defer`.
+When the error types differ, convert first:
+`map_err(parse(s), lambda msg: AppError.Parse(msg))?`.
 
 ```rw
 def add(a: string, b: string) -> Result[int, string]:
@@ -531,7 +540,8 @@ def add(a: string, b: string) -> Result[int, string]:
 ```
 
 Details: [spec 10](specs/10-option-type.md), [spec 11](specs/11-result-type.md),
-[spec 30](specs/30-generic-option-result.md), [spec 79](specs/79-error-handling.md)
+[spec 30](specs/30-generic-option-result.md), [spec 79](specs/79-error-handling.md),
+[spec 96](specs/96-if-case-unwrap.md)
 
 ### 3.8 Callable (function values)
 
@@ -901,6 +911,22 @@ def main() -> int:
 The condition must be a `bool`. Integers and strings are never treated as
 truth values implicitly.
 
+`if case pattern = expr:` runs its block when the value of `expr` matches the
+pattern. The patterns are those of `match` ([4.10](#410-match)), and the names
+they bind exist only in that block. `elif case` works the same way.
+
+```rw
+def greeting(names: Dict[int, string], id: int) -> string:
+    if case Some(name) = dict_get(names, id):
+        return "hello, " + name
+    return "hello"
+```
+
+A pattern that always matches, such as a plain name, is an error. A further
+condition goes into a nested `if`.
+
+Details: [spec 96](specs/96-if-case-unwrap.md)
+
 ### 4.7 while
 
 ```rw
@@ -913,6 +939,15 @@ def main() -> int:
 ```
 
 There is no `while ... else`.
+
+`while case pattern = expr:` evaluates `expr` before each iteration and runs the
+body while the pattern matches ([4.6](#46-if--elif--else)):
+
+```rw
+def print_all(ch: Channel[int]) -> void:
+    while case Some(x) = chan_recv(ch):
+        print(x)
+```
 
 ### 4.8 for
 
@@ -2092,7 +2127,7 @@ inference, no `for`, and so on).
 | Fibers and scheduler | [05](specs/05-fibers.md), [06](specs/06-scheduler-mn.md), [19](specs/19-fiber-lifecycle.md), [23](specs/23-preemption.md), [24](specs/24-park-after-save.md) |
 | Strings and Bytes | [07](specs/07-string-builtins.md), [08](specs/08-bytes-type.md), [18](specs/18-string-search.md), [28](specs/28-string-builtins.md), [55](specs/55-string-extras.md), [94](specs/94-bytes-operations.md) |
 | Collections | [09](specs/09-list-type.md), [22](specs/22-generic-list.md), [29](specs/29-list-syntax.md), [31](specs/31-dict.md), [36](specs/36-dict-literals.md), [37](specs/37-tuples.md), [90](specs/90-dict-keys.md) |
-| Option / Result / match | [10](specs/10-option-type.md), [11](specs/11-result-type.md), [30](specs/30-generic-option-result.md), [38](specs/38-value-match.md), [74](specs/74-tuple-patterns.md), [75](specs/75-match-exhaustiveness.md), [77](specs/77-enums.md), [79](specs/79-error-handling.md), [87](specs/87-enum-payloads.md) |
+| Option / Result / match | [10](specs/10-option-type.md), [11](specs/11-result-type.md), [30](specs/30-generic-option-result.md), [38](specs/38-value-match.md), [74](specs/74-tuple-patterns.md), [75](specs/75-match-exhaustiveness.md), [77](specs/77-enums.md), [79](specs/79-error-handling.md), [87](specs/87-enum-payloads.md), [96](specs/96-if-case-unwrap.md) |
 | Syntax | [13](specs/13-for-range-loop.md), [14](specs/14-ternary-expr.md), [27](specs/27-compound-assignment.md), [32](specs/32-local-inference.md), [34](specs/34-fstrings.md), [35](specs/35-constants.md), [41](specs/41-default-keyword-args.md), [47](specs/47-with-defer.md), [85](specs/85-multi-line-brackets.md), [89](specs/89-in-operator.md), [91](specs/91-for-unpacking.md), [92](specs/92-format-specs.md), [93](specs/93-string-literals.md), [95](specs/95-panic-never.md) |
 | Records, function values, closures | [20](specs/20-records.md), [21](specs/21-function-values.md), [33](specs/33-methods.md), [71](specs/71-closures.md) |
 | Conversions and arithmetic | [26](specs/26-conversions.md), [42](specs/42-checked-division.md), [80](specs/80-sized-integers.md), [83](specs/83-overflow-arithmetic.md), [88](specs/88-structural-equality.md) |

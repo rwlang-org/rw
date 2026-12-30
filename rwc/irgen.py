@@ -1646,6 +1646,56 @@ class IRGen:
         b.position_at_end(ok_bb)
         return b.extract_value(v, 1)
 
+    def _emit_panic(self, msg: ir.Value, call: A.Call, ctx: "FunctionCtx") -> None:
+        b = ctx.builder
+        where = self._emit_string_literal(f"in {ctx.func_key[1]} (line {call.line})", b)
+        b.call(self._rw_panic_at, [msg, where])
+
+    def _emit_unwrap(self, call: A.Call, ctx: "FunctionCtx") -> ir.Value:
+        """unwrap, expect and unwrap_or (spec 96): the payload at index 1, or
+        a panic or the default on tag 0."""
+        b = ctx.builder
+        ty = self.sema.expr_types[id(call.args[0])]
+        v, *rest = [self._emit_expr(a, ctx) for a in call.args]
+        has_value = b.icmp_signed("!=", b.extract_value(v, 0), ir.Constant(I64, 0))
+        if call.callee == "unwrap_or":
+            return b.select(has_value, b.extract_value(v, 1), rest[0])
+        fail_bb = ctx.function.append_basic_block("unwrap.fail")
+        ok_bb = ctx.function.append_basic_block("unwrap.ok")
+        b.cbranch(has_value, ok_bb, fail_bb)
+        b.position_at_end(fail_bb)
+        is_result = isinstance(ty, T.ResultType)
+        msg = rest[0] if rest else self._emit_string_literal(f"unwrap of {'Err' if is_result else 'None'}", b)
+        if isinstance(ty, T.ResultType) and T.not_printable(ty.err) is None:
+            for part in (self._emit_string_literal(": ", b), self._emit_str(b, ty.err, b.extract_value(v, 2))):
+                msg = b.call(self._rw_str_concat, [msg, part])
+        self._emit_panic(msg, call, ctx)
+        b.unreachable()
+        b.position_at_end(ok_bb)
+        return b.extract_value(v, 1)
+
+    def _emit_map_err(self, call: A.Call, ctx: "FunctionCtx") -> ir.Value:
+        """map_err(r, f) (spec 96)."""
+        b = ctx.builder
+        v, f = [self._emit_expr(a, ctx) for a in call.args]
+        out_ty = llvm_type_of(self.sema.expr_types[id(call)])
+        zero = ir.Constant(out_ty, None)
+        ok = b.insert_value(b.insert_value(zero, ir.Constant(I64, 1), 0), b.extract_value(v, 1), 1)
+        is_ok = b.icmp_signed("!=", b.extract_value(v, 0), ir.Constant(I64, 0))
+        start = b.block
+        err_bb = ctx.function.append_basic_block("map_err.err")
+        end_bb = ctx.function.append_basic_block("map_err.end")
+        b.cbranch(is_ok, end_bb, err_bb)
+        b.position_at_end(err_bb)
+        e = self._call_fn_value(f, self.sema.expr_types[id(call.args[1])], [b.extract_value(v, 2)], b)
+        err = b.insert_value(zero, e, 2)
+        b.branch(end_bb)
+        b.position_at_end(end_bb)
+        phi = b.phi(out_ty)
+        phi.add_incoming(ok, start)
+        phi.add_incoming(err, err_bb)
+        return phi
+
     def _emit_if_expr(self, expr: A.IfExpr, ctx: "FunctionCtx") -> ir.Value:
         # `then if cond else els` lowered to cbranch + phi, mirroring the
         # short-circuit and/or emission. Both branches are sema-checked to
@@ -2184,10 +2234,14 @@ class IRGen:
             # `print` is void; produce a poison-ish placeholder is unsafe; print is only
             # used as a statement expression; return a zero i64 sentinel never used.
             return ir.Constant(I64, 0)
+        if call.callee in ("unwrap", "expect", "unwrap_or"):
+            return self._emit_unwrap(call, ctx)
+        if call.callee == "map_err":
+            return self._emit_map_err(call, ctx)
         if call.callee == "panic":
             msg = self._emit_expr(call.args[0], ctx)
-            where = self._emit_string_literal(f"in {ctx.func_key[1]} (line {call.line})", b)
-            return b.call(self._rw_panic_at, [msg, where])
+            self._emit_panic(msg, call, ctx)
+            return ir.Constant(I64, 0)
         if call.callee == "assert_eq":
             return self._emit_assert_eq(call, ctx)
         if call.callee in ("enumerate", "zip", "dict_items"):

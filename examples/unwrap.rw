@@ -1,0 +1,56 @@
+# Taking values out of Option and Result (spec 96).
+enum ConfigError:
+    Missing(string)
+    BadNumber(string)
+
+class Node:
+    value: int
+    next: Option[Node]
+
+def lookup(d: Dict[string, string], key: string) -> Result[string, ConfigError]:
+    if case Some(v) = dict_get(d, key):
+        return Ok(v)
+    return Err(ConfigError.Missing(key))
+
+def number(s: string) -> Result[int, string]:
+    match str_to_int(s):
+        case Some(n):
+            return Ok(n)
+        case None:
+            return Err(s)
+
+# `?` needs the error type of the function; map_err converts to it.
+def port(d: Dict[string, string]) -> Result[int, ConfigError]:
+    s = lookup(d, "port")?
+    return Ok(map_err(number(s), lambda bad: ConfigError.BadNumber(bad))?)
+
+def describe(o: Option[int]) -> string:
+    if case Some(0) = o:
+        return "zero"
+    elif case Some(n) = o:
+        return f"{n}"
+    else:
+        return "nothing"
+
+def main() -> int:
+    d = {"host": "localhost", "port": "8080"}
+    print(unwrap_or(dict_get(d, "user"), "guest"))
+    print(unwrap(port(d)) + 1)
+    print(expect(dict_get(d, "host"), "no host"))
+    print(port({"port": "x"}))
+    print(port({}))
+    print(unwrap_or(port({}), 80))
+
+    for o in [Some(0), Some(7), None]:
+        print(describe(o))
+
+    # Follow a linked list until `next` is None.
+    at = Some(Node(1, Some(Node(2, Some(Node(3, None))))))
+    sum = 0
+    while case Some(node) = at:
+        at = node.next
+        if node.value == 2:
+            continue
+        sum += node.value
+    print(sum)
+    return 0
