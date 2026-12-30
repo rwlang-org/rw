@@ -79,17 +79,23 @@ void rw_assert_eq_fail_bool(int8_t a, int8_t b, rw_str where) {
     exit(1);
 }
 
-/* A string as a quoted literal, escaping quotes, backslashes and controls. */
+/* One byte of a quoted literal, escaping quotes, backslashes and controls. */
+static int quoted_char(char out[8], unsigned char c) {
+    if (c == '"' || c == '\\') return snprintf(out, 8, "\\%c", c);
+    if (c == '\n') return snprintf(out, 8, "\\n");
+    if (c == '\t') return snprintf(out, 8, "\\t");
+    if (c == '\r') return snprintf(out, 8, "\\r");
+    if (c < 32 || c == 127) return snprintf(out, 8, "\\x%02x", c);
+    out[0] = (char)c;
+    return 1;
+}
+
 static void put_quoted(const char *p, int64_t n) {
     fputc('"', stderr);
     for (int64_t i = 0; i < n; i++) {
-        unsigned char c = (unsigned char)p[i];
-        if (c == '"' || c == '\\') fprintf(stderr, "\\%c", c);
-        else if (c == '\n') fputs("\\n", stderr);
-        else if (c == '\t') fputs("\\t", stderr);
-        else if (c == '\r') fputs("\\r", stderr);
-        else if (c < 32 || c == 127) fprintf(stderr, "\\x%02x", c);
-        else fputc(c, stderr);
+        char esc[8];
+        int len = quoted_char(esc, (unsigned char)p[i]);
+        fwrite(esc, 1, (size_t)len, stderr);
     }
     fputc('"', stderr);
 }
@@ -128,6 +134,94 @@ void rw_assert_eq_fail_str(rw_str a, rw_str b, rw_str where) {
         }
     }
     exit(1);
+}
+
+/* Start of the text shown around byte `at`, on a character boundary. */
+static int64_t excerpt_start(rw_str s, int64_t at) {
+    int64_t i = at > 24 ? at - 24 : 0;
+    while (i > 0 && i < s.len && ((unsigned char)s.ptr[i] & 0xC0) == 0x80) i--;
+    return i;
+}
+
+static void put_excerpt(const char *mark, rw_str s, int64_t at) {
+    int64_t from = excerpt_start(s, at), to = at + 48;
+    if (to >= s.len) to = s.len;
+    while (to > from && to < s.len && ((unsigned char)s.ptr[to] & 0xC0) == 0x80) to--;
+    fprintf(stderr, "  %s %s", mark, from > 0 ? "..." : "");
+    fwrite(s.ptr + from, 1, (size_t)(to - from), stderr);
+    fputs(to < s.len ? "...\n" : "\n", stderr);
+}
+
+void rw_assert_eq_fail_repr(rw_str a, rw_str b, rw_str where) {
+    put_where(where);
+    fputs("  left:  ", stderr);
+    fwrite(a.ptr, 1, (size_t)a.len, stderr);
+    fputs("\n  right: ", stderr);
+    fwrite(b.ptr, 1, (size_t)b.len, stderr);
+    fputc('\n', stderr);
+    /* Long values: show the text around the first difference. */
+    int64_t n = a.len < b.len ? a.len : b.len, i = 0;
+    while (i < n && a.ptr[i] == b.ptr[i]) i++;
+    if ((a.len > 72 || b.len > 72) && (i < a.len || i < b.len)) {
+        fputs("  first difference:\n", stderr);
+        put_excerpt("-", a, i);
+        put_excerpt("+", b, i);
+    }
+    exit(1);
+}
+
+/* ---------- structural == and str() (spec 88) ---------- */
+
+int8_t rw_visiting(const rw_visit *v, const void *a, const void *b) {
+    for (; v; v = v->outer) {
+        if (v->a == a && v->b == b) return 1;
+    }
+    return 0;
+}
+
+struct rw_sb {
+    char   *ptr;
+    int64_t len, cap;
+};
+
+rw_sb *rw_sb_new(void) {
+    rw_sb *sb = (rw_sb *)rw_gc_alloc(sizeof *sb);   /* zero-filled */
+    if (!sb) { fputs("rw: out of memory (str)\n", stderr); abort(); }
+    return sb;
+}
+
+static void sb_put(rw_sb *sb, const char *p, int64_t n) {
+    if (n <= 0) return;
+    if (sb->len + n > sb->cap) {
+        int64_t cap = sb->cap ? sb->cap * 2 : 64;
+        while (cap < sb->len + n) cap *= 2;
+        char *q = (char *)rw_gc_alloc_atomic((size_t)cap);
+        if (!q) { fputs("rw: out of memory (str)\n", stderr); abort(); }
+        if (sb->len) memcpy(q, sb->ptr, (size_t)sb->len);
+        sb->ptr = q;
+        sb->cap = cap;
+    }
+    memcpy(sb->ptr + sb->len, p, (size_t)n);
+    sb->len += n;
+}
+
+void rw_sb_add(rw_sb *sb, rw_str s) { sb_put(sb, s.ptr, s.len); }
+
+void rw_sb_add_quoted(rw_sb *sb, rw_str s) {
+    sb_put(sb, "\"", 1);
+    for (int64_t i = 0; i < s.len; i++) {
+        char esc[8];
+        int n = quoted_char(esc, (unsigned char)s.ptr[i]);
+        sb_put(sb, esc, n);
+    }
+    sb_put(sb, "\"", 1);
+}
+
+rw_str rw_sb_str(const rw_sb *sb) {
+    rw_str out;
+    out.len = sb->len;
+    out.ptr = sb->ptr;
+    return out;
 }
 
 /* ---------- string helper ---------- */

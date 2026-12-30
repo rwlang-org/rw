@@ -11,7 +11,8 @@ delegated to a dedicated routine in Step 8.
 
 from __future__ import annotations
 
-from typing import Dict, List, Optional, Tuple, Union
+from contextlib import contextmanager
+from typing import Dict, Iterator, List, Optional, Tuple, Union
 
 from llvmlite import ir
 
@@ -132,6 +133,9 @@ class IRGen:
         self._closure_fns: Dict[FuncKey, ir.Function] = {}
         self._pending_closures: list = []
         self._thunks: Dict[FuncKey, ir.Function] = {}
+        # `==` and str() of compound types, one function per type (spec 88).
+        self._eq_fns: Dict[T.Type, ir.Function] = {}
+        self._fmt_fns: Dict[T.Type, ir.Function] = {}
         # All (module, A.Module) pairs: entry first (module=None), then imports.
         self._all_modules: List[Tuple[Optional[str], A.Module]] = [
             (None, program.root)
@@ -297,6 +301,15 @@ class IRGen:
             m, ir.FunctionType(ir.VoidType(), [I8, I8, RW_STR_TY]), "rw_assert_eq_fail_bool")
         self._rw_assert_eq_fail_str = ir.Function(
             m, ir.FunctionType(ir.VoidType(), [RW_STR_TY, RW_STR_TY, RW_STR_TY]), "rw_assert_eq_fail_str")
+        self._rw_assert_eq_fail_repr = ir.Function(
+            m, ir.FunctionType(ir.VoidType(), [RW_STR_TY, RW_STR_TY, RW_STR_TY]), "rw_assert_eq_fail_repr")
+        # structural == and str() (spec 88)
+        self._rw_visiting = ir.Function(m, ir.FunctionType(I8, [I8P, I8P, I8P]), "rw_visiting")
+        self._rw_sb_new = ir.Function(m, ir.FunctionType(I8P, []), "rw_sb_new")
+        self._rw_sb_add = ir.Function(m, ir.FunctionType(ir.VoidType(), [I8P, RW_STR_TY]), "rw_sb_add")
+        self._rw_sb_add_quoted = ir.Function(
+            m, ir.FunctionType(ir.VoidType(), [I8P, RW_STR_TY]), "rw_sb_add_quoted")
+        self._rw_sb_str = ir.Function(m, ir.FunctionType(RW_STR_TY, [I8P]), "rw_sb_str")
         # datagrams (spec 69)
         self._datagram_ty = llvm_type_of(T.TupleType([T.BYTES, T.STRING]))
         self._rw_recv_from = ir.Function(
@@ -1571,6 +1584,9 @@ class IRGen:
         l = self._emit_expr(expr.left, ctx)
         r = self._emit_expr(expr.right, ctx)
         lty = self.sema.expr_types[id(expr.left)]
+        if op in ("==", "!=") and T.is_compound(lty):
+            same = self._emit_eq(b, lty, l, r, ir.Constant(I8P, None))
+            return b.zext(same if op == "==" else b.not_(same), I8)
         is_float = lty is T.FLOAT
         is_int = T.is_integer(lty) or isinstance(lty, T.EnumType)
         signed = isinstance(lty, T.IntType) and lty.signed
@@ -1646,10 +1662,16 @@ class IRGen:
                 return b.zext(v, llvm_type_of(dst)) if dst.bits > 8 else v
             assert isinstance(at, T.IntType)
             return self._int_cast(b, v, at, dst)
+        if call.callee == "str":
+            return self._emit_str(b, at, v)
         if call.callee == "float":
             if isinstance(at, T.IntType):
                 return (b.sitofp if at.signed else b.uitofp)(v, F64)
             return v
+        raise RuntimeError(f"unknown conversion {call.callee}")
+
+    def _emit_str(self, b: ir.IRBuilder, at: T.Type, v: ir.Value) -> ir.Value:
+        """str(v) for any printable type."""
         if at is T.U64:
             return b.call(self._rw_str_from_u64, [v])
         if isinstance(at, T.IntType):
@@ -1660,7 +1682,246 @@ class IRGen:
             is_true = b.icmp_unsigned("!=", v, ir.Constant(I8, 0))
             return b.select(is_true, self._emit_string_literal("true", b),
                             self._emit_string_literal("false", b))
-        return v
+        if at is T.STRING:
+            return v
+        sb = b.call(self._rw_sb_new, [])
+        self._emit_fmt(b, at, v, sb, ir.Constant(I8P, None))
+        return b.call(self._rw_sb_str, [sb])
+
+    # ---------- structural == and str() (spec 88) ----------
+    #
+    # Each compound type gets an internal function that compares two values,
+    # and one that appends a value's text to a string builder. Records and dicts
+    # can be changed after they are built, so one that can hold its own type may
+    # be part of a cycle: its functions link the pairs they are visiting through
+    # frames on the stack, {outer frame, a, b}, and stop at one that is already
+    # being visited.
+
+    def _emit_eq(self, b: ir.IRBuilder, ty: T.Type, l: ir.Value, r: ir.Value,
+                 active: ir.Value) -> ir.Value:
+        """`l == r` as an i1."""
+        if ty is T.FLOAT:
+            return b.fcmp_ordered("==", l, r)
+        if ty is T.STRING or ty is T.BYTES:
+            return b.icmp_unsigned("!=", b.call(self._rw_str_eq, [l, r]), ir.Constant(I8, 0))
+        if not T.is_compound(ty) or (isinstance(ty, T.EnumType) and not ty.has_data):
+            return b.icmp_unsigned("==", l, r)
+        fn = self._eq_fns.get(ty)
+        if fn is None:
+            llty = llvm_type_of(ty)
+            fn = ir.Function(self.mod, ir.FunctionType(ir.IntType(1), [llty, llty, I8P]),
+                             self.mod.get_unique_name("rw_eq"))
+            fn.linkage = "internal"
+            self._eq_fns[ty] = fn
+            self._emit_eq_body(ty, fn)
+        return b.call(fn, [l, r, active])
+
+    def _emit_fmt(self, b: ir.IRBuilder, ty: T.Type, v: ir.Value, sb: ir.Value,
+                  active: ir.Value) -> None:
+        """Append the text of `v`, as an element of a compound value."""
+        if ty is T.STRING:
+            b.call(self._rw_sb_add_quoted, [sb, v])
+            return
+        if not T.is_compound(ty):
+            b.call(self._rw_sb_add, [sb, self._emit_str(b, ty, v)])
+            return
+        fn = self._fmt_fns.get(ty)
+        if fn is None:
+            fn = ir.Function(self.mod, ir.FunctionType(ir.VoidType(), [llvm_type_of(ty), I8P, I8P]),
+                             self.mod.get_unique_name("rw_fmt"))
+            fn.linkage = "internal"
+            self._fmt_fns[ty] = fn
+            self._emit_fmt_body(ty, fn)
+        b.call(fn, [v, sb, active])
+
+    def _visit(self, b: ir.IRBuilder, ty: T.Type, l: ir.Value, r: ir.Value, active: ir.Value,
+               seen_bb: ir.Block) -> ir.Value:
+        """Branch to `seen_bb` when the pair is already being visited; else
+        return the list of active frames extended with it."""
+        if not T.contains_itself(ty):
+            return active
+        frame = self._entry_alloca(b, ir.LiteralStructType([I8P, I8P, I8P]))
+        seen = b.call(self._rw_visiting, [active, l, r])
+        fresh_bb = b.append_basic_block("fresh")
+        b.cbranch(b.icmp_unsigned("!=", seen, ir.Constant(I8, 0)), seen_bb, fresh_bb)
+        b.position_at_end(fresh_bb)
+        for i, x in enumerate((active, l, r)):
+            b.store(x, b.gep(frame, [ir.Constant(I32, 0), ir.Constant(I32, i)]))
+        return b.bitcast(frame, I8P)
+
+    @staticmethod
+    def _entry_alloca(b: ir.IRBuilder, ty: ir.Type) -> ir.AllocaInstr:
+        with b.goto_entry_block():
+            return b.alloca(ty)
+
+    @contextmanager
+    def _count_loop(self, b: ir.IRBuilder, n: ir.Value) -> Iterator[ir.Value]:
+        """Emit the body of `for i in range(n)`, given i."""
+        pre = b.block
+        cond, body, done = (b.append_basic_block(x) for x in ("each", "each.body", "each.end"))
+        b.branch(cond)
+        b.position_at_end(cond)
+        i = b.phi(I64)
+        i.add_incoming(ir.Constant(I64, 0), pre)
+        b.cbranch(b.icmp_signed("<", i, n), body, done)
+        b.position_at_end(body)
+        yield i
+        i.add_incoming(b.add(i, ir.Constant(I64, 1)), b.block)
+        b.branch(cond)
+        b.position_at_end(done)
+
+    @staticmethod
+    def _elem_ptr(b: ir.IRBuilder, lst: ir.Value, elem: T.Type, i: ir.Value) -> ir.Value:
+        """Pointer to element `i` of a list value, without a bounds check."""
+        return b.gep(b.bitcast(b.extract_value(lst, 2), llvm_type_of(elem).as_pointer()), [i])
+
+    def _dict_items(self, b: ir.IRBuilder, d: ir.Value) -> Tuple[ir.Value, ir.Value]:
+        """The keys and the values of a dict, as two list values."""
+        out = []
+        for fn in (self._rw_dict_keys, self._rw_dict_values):
+            slot = self._entry_alloca(b, RW_LIST_INT_TY)
+            b.call(fn, [slot, d])
+            out.append(b.load(slot))
+        return out[0], out[1]
+
+    def _variant_parts(self, b: ir.IRBuilder, ty: T.Type, v: ir.Value,
+                       idx: int) -> List[Tuple[T.Type, ir.Value]]:
+        """The values that variant `idx` of an Option, Result or enum holds.
+        May only be emitted where the tag is known to be `idx`."""
+        if isinstance(ty, T.OptionType):
+            return [(ty.inner, b.extract_value(v, 1))] if idx == 1 else []
+        if isinstance(ty, T.ResultType):
+            return [(ty.ok, b.extract_value(v, 1)) if idx == 1 else (ty.err, b.extract_value(v, 2))]
+        assert isinstance(ty, T.EnumType)
+        if not ty.payloads[idx]:
+            return []
+        box = b.bitcast(b.extract_value(v, 1), self._payload_type(ty, idx).as_pointer())
+        return [(t, b.load(b.gep(box, [ir.Constant(I32, 0), ir.Constant(I32, i)])))
+                for i, t in enumerate(ty.payloads[idx])]
+
+    def _fields(self, b: ir.IRBuilder, ty: T.ClassType, v: ir.Value) -> List[Tuple[str, T.Type, ir.Value]]:
+        return [(name, t, b.load(self._field_ptr(v, ty, name, b))) for name, t in ty.fields]
+
+    def _emit_eq_body(self, ty: T.Type, fn: ir.Function) -> None:
+        l, r, active = fn.args
+        b = ir.IRBuilder(fn.append_basic_block("entry"))
+        differ, same = fn.append_basic_block("differ"), fn.append_basic_block("same")
+        for bb, result in ((differ, 0), (same, 1)):
+            ir.IRBuilder(bb).ret(ir.Constant(ir.IntType(1), result))
+
+        def require(cond: ir.Value) -> None:
+            ok = fn.append_basic_block("ok")
+            b.cbranch(cond, ok, differ)
+            b.position_at_end(ok)
+
+        if isinstance(ty, T.ListType):
+            n = b.extract_value(l, 0)
+            require(b.icmp_signed("==", n, b.extract_value(r, 0)))
+            with self._count_loop(b, n) as i:
+                x, y = (b.load(self._elem_ptr(b, v, ty.elem, i)) for v in (l, r))
+                require(self._emit_eq(b, ty.elem, x, y, active))
+        elif isinstance(ty, T.DictType):
+            other = self._entry_alloca(b, llvm_type_of(ty.value))
+            require(b.icmp_signed("==", b.call(self._rw_dict_len, [l]), b.call(self._rw_dict_len, [r])))
+            active = self._visit(b, ty, l, r, active, same)
+            keys, values = self._dict_items(b, l)
+            with self._count_loop(b, b.extract_value(keys, 0)) as i:
+                key = b.bitcast(self._elem_ptr(b, keys, ty.key, i), I8P)
+                found = b.call(self._rw_dict_get, [r, key, b.bitcast(other, I8P)])
+                require(b.icmp_unsigned("!=", found, ir.Constant(I8, 0)))
+                value = b.load(self._elem_ptr(b, values, ty.value, i))
+                require(self._emit_eq(b, ty.value, value, b.load(other), active))
+        elif isinstance(ty, T.TupleType):
+            for i, t in enumerate(ty.elems):
+                require(self._emit_eq(b, t, b.extract_value(l, i), b.extract_value(r, i), active))
+        elif isinstance(ty, T.ClassType):
+            active = self._visit(b, ty, l, r, active, same)
+            for (_, t, x), (_, _, y) in zip(self._fields(b, ty, l), self._fields(b, ty, r), strict=True):
+                require(self._emit_eq(b, t, x, y, active))
+        else:
+            tag = b.extract_value(l, 0)
+            require(b.icmp_unsigned("==", tag, b.extract_value(r, 0)))
+            sw = b.switch(tag, same)
+            for idx in range(len(ty.variants) if isinstance(ty, T.EnumType) else 2):
+                case = fn.append_basic_block("variant")
+                sw.add_case(ir.Constant(I64, idx), case)
+                b.position_at_end(case)
+                for (t, x), (_, y) in zip(self._variant_parts(b, ty, l, idx),
+                                          self._variant_parts(b, ty, r, idx), strict=True):
+                    require(self._emit_eq(b, t, x, y, active))
+                b.branch(same)
+            return
+        b.branch(same)
+
+    def _emit_fmt_body(self, ty: T.Type, fn: ir.Function) -> None:
+        v, sb, active = fn.args
+        b = ir.IRBuilder(fn.append_basic_block("entry"))
+
+        def add(text: str) -> None:
+            b.call(self._rw_sb_add, [sb, self._emit_string_literal(text, b)])
+
+        def add_all(parts: List[Tuple[str, T.Type, ir.Value]]) -> None:
+            for i, (label, t, x) in enumerate(parts):
+                if i or label:
+                    add((", " if i else "") + label)
+                self._emit_fmt(b, t, x, sb, active)
+
+        def separator(i: ir.Value) -> None:
+            with b.if_then(b.icmp_signed(">", i, ir.Constant(I64, 0))):
+                add(", ")
+
+        opening, closing = {T.ListType: ("[", "]"), T.DictType: ("{", "}"),
+                            T.TupleType: ("(", ")")}.get(type(ty), ("", ""))
+        if isinstance(ty, T.ClassType):
+            opening, closing = ty.short_name + "(", ")"
+        if isinstance(ty, (T.DictType, T.ClassType)):
+            seen_bb = fn.append_basic_block("seen")
+            entry = b.block
+            b.position_at_end(seen_bb)
+            add(opening + "..." + closing)
+            b.ret_void()
+            b.position_at_end(entry)
+            active = self._visit(b, ty, v, v, active, seen_bb)
+        if opening:
+            add(opening)
+        if isinstance(ty, T.ListType):
+            with self._count_loop(b, b.extract_value(v, 0)) as i:
+                separator(i)
+                self._emit_fmt(b, ty.elem, b.load(self._elem_ptr(b, v, ty.elem, i)), sb, active)
+        elif isinstance(ty, T.DictType):
+            keys, values = self._dict_items(b, v)
+            with self._count_loop(b, b.extract_value(keys, 0)) as i:
+                separator(i)
+                self._emit_fmt(b, ty.key, b.load(self._elem_ptr(b, keys, ty.key, i)), sb, active)
+                add(": ")
+                self._emit_fmt(b, ty.value, b.load(self._elem_ptr(b, values, ty.value, i)), sb, active)
+        elif isinstance(ty, T.TupleType):
+            add_all([("", t, b.extract_value(v, i)) for i, t in enumerate(ty.elems)])
+        elif isinstance(ty, T.ClassType):
+            add_all([(name + "=", t, x) for name, t, x in self._fields(b, ty, v)])
+        else:
+            if isinstance(ty, T.EnumType):
+                names = [f"{ty.short_name}.{x}" for x in ty.variants]
+            else:
+                names = ["None", "Some"] if isinstance(ty, T.OptionType) else ["Err", "Ok"]
+            has_data = not isinstance(ty, T.EnumType) or ty.has_data
+            tag = b.extract_value(v, 0) if has_data else v
+            end = fn.append_basic_block("end")
+            sw = b.switch(tag, end)
+            for idx, name in enumerate(names):
+                case = fn.append_basic_block("variant")
+                sw.add_case(ir.Constant(I64, idx), case)
+                b.position_at_end(case)
+                parts = self._variant_parts(b, ty, v, idx) if has_data else []
+                add(name + ("(" if parts else ""))
+                add_all([("", t, x) for t, x in parts])
+                if parts:
+                    add(")")
+                b.branch(end)
+            b.position_at_end(end)
+        if closing:
+            add(closing)
+        b.ret_void()
 
     def _emit_ptr_builtin(self, call: A.Call, ctx: "FunctionCtx") -> ir.Value:
         """C pointer helpers (spec 81)."""
@@ -1731,7 +1992,7 @@ class IRGen:
             elif aty is T.STRING:
                 ctx.builder.call(self._rw_print_str, [v])
             else:
-                raise RuntimeError(f"cannot print {aty}")
+                b.call(self._rw_print_str, [self._emit_str(b, aty, v)])
             # `print` is void; produce a poison-ish placeholder is unsafe; print is only
             # used as a statement expression; return a zero i64 sentinel never used.
             return ir.Constant(I64, 0)
@@ -2099,7 +2360,11 @@ class IRGen:
         ty = self.sema.expr_types[id(call.args[0])]
         l = self._emit_expr(call.args[0], ctx)
         r = self._emit_expr(call.args[1], ctx)
-        if ty is T.FLOAT:
+        compound = T.is_compound(ty)
+        if compound:
+            eq = self._emit_eq(b, ty, l, r, ir.Constant(I8P, None))
+            fail_fn = self._rw_assert_eq_fail_repr
+        elif ty is T.FLOAT:
             eq = b.fcmp_ordered("==", l, r)
             fail_fn = self._rw_assert_eq_fail_f64
         elif ty is T.STRING:
@@ -2120,6 +2385,8 @@ class IRGen:
         ok = ctx.function.append_basic_block("assert_eq.ok")
         b.cbranch(eq, ok, fail)
         b.position_at_end(fail)
+        if compound:
+            l, r = self._emit_str(b, ty, l), self._emit_str(b, ty, r)
         where = self._emit_string_literal(f"in {ctx.func_key[1]} (line {call.line})", b)
         b.call(fail_fn, [l, r, where])
         b.unreachable()

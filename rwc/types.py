@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Set, Tuple
 
 
 class Type:
@@ -238,5 +238,64 @@ def is_numeric(t: Type) -> bool:
     return is_integer(t) or t is FLOAT
 
 
-def is_printable(t: Type) -> bool:
-    return is_integer(t) or t in (FLOAT, BOOL, STRING)
+def is_compound(t: Type) -> bool:
+    """Whether `==`, print() and str() work on `t` by its parts (spec 88)."""
+    return isinstance(t, (ListType, DictType, TupleType, OptionType, ResultType, ClassType, EnumType))
+
+
+def components(t: Type) -> List[Type]:
+    """The types of the values a compound value holds; none for a leaf."""
+    if isinstance(t, ListType):
+        return [t.elem]
+    if isinstance(t, DictType):
+        return [t.key, t.value]
+    if isinstance(t, TupleType):
+        return t.elems
+    if isinstance(t, OptionType):
+        return [t.inner]
+    if isinstance(t, ResultType):
+        return [t.ok, t.err]
+    if isinstance(t, ClassType):
+        return [f for _, f in t.fields]
+    if isinstance(t, EnumType):
+        return [p for ps in t.payloads for p in ps]
+    return []
+
+
+def _find_leaf(t: Type, accepts: Callable[[Type], bool], seen: Set[Type]) -> Optional[Type]:
+    if t in seen:
+        return None
+    seen.add(t)
+    if is_compound(t):
+        for c in components(t):
+            bad = _find_leaf(c, accepts, seen)
+            if bad is not None:
+                return bad
+        return None
+    return None if accepts(t) else t
+
+
+def not_printable(t: Type) -> Optional[Type]:
+    """The type inside `t` (or `t` itself) that print() and str() cannot
+    show, or None if there is none (spec 88)."""
+    return _find_leaf(t, lambda x: is_integer(x) or x in (FLOAT, BOOL, STRING), set())
+
+
+def not_comparable(t: Type) -> Optional[Type]:
+    """Likewise for `==` (spec 88)."""
+    return _find_leaf(
+        t, lambda x: is_integer(x) or x in (FLOAT, BOOL, STRING, BYTES) or isinstance(x, PtrType), set())
+
+
+def contains_itself(t: Type) -> bool:
+    """Whether a value of type `t` can hold another `t`, at any depth."""
+    seen: Set[Type] = set()
+    todo = list(components(t))
+    while todo:
+        c = todo.pop()
+        if c == t:
+            return True
+        if c not in seen:
+            seen.add(c)
+            todo.extend(components(c))
+    return False

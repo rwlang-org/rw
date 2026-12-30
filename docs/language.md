@@ -227,8 +227,8 @@ In `f"..."`, each `{expr}` is replaced by `str()` of the expression. `{{` and
 `}}` are a literal `{` and `}`. The text parts take the usual escapes. The
 expression may contain string literals and brackets (`f"{d["k"]}"`). There are
 no format specs (`{x:.2f}`), `!r`, or `=`. `f"a{x}b"` expands to
-`"a" + str(x) + "b"`, so the expression's type is limited to what `str()`
-accepts: `int`, `float`, `bool`, and `string`.
+`"a" + str(x) + "b"`, so the expression may have any type that `str()`
+accepts ([3.13](#313-equality-ordering-print)).
 
 **Booleans and None**
 
@@ -414,7 +414,8 @@ or more elements.
 - Elements are read only with a constant index, `t[0]` or `t[-1]`. An
   out-of-range constant is a compile error.
 - Unpacking `a, b = t` ([4.5](#45-assignment)).
-- Tuples have no `==` and cannot be printed.
+- Tuples are compared and printed element by element
+  ([3.13](#313-equality-ordering-print)).
 
 ```rw
 def divmod_(a: int, b: int) -> tuple[int, int]:
@@ -433,8 +434,8 @@ Details: [spec 37](specs/37-tuples.md)
 
 `Option[T]` is `Some(x)` or `None`; `Result[T, E]` is `Ok(x)` or `Err(e)`. `T`
 and `E` are any non-void types and may nest. The payload is taken out with
-`match` ([4.10](#410-match)) or forwarded with `?` (below). There is no `==`,
-no `print`, and no method such as `unwrap`.
+`match` ([4.10](#410-match)) or forwarded with `?` (below). There
+is no method such as `unwrap`.
 
 `None`, `Some(...)`, `Ok(...)`, and `Err(...)` take the expected type when
 there is one. Without one, `Some(x)` is `Option[type of x]`, `None` is
@@ -543,7 +544,8 @@ def main() -> int:
 - Read with `e.field`; write with `e.field = v` / `e.field += v`.
 - For methods, see [4.14](#414-records-and-methods).
 - There is no "null record". Use `Option[Point]` when one is needed.
-- Records have no `==`, `print`, or `str()`.
+- `==` compares the fields, not whether both are the same record
+  ([3.13](#313-equality-ordering-print)).
 
 Details: [spec 20](specs/20-records.md), [spec 33](specs/33-methods.md)
 
@@ -581,14 +583,34 @@ Details: [spec 67](specs/67-garbage-collection.md)
 
 | Operation | Types |
 |---|---|
-| `==`, `!=` | `int`, `float`, `bool`, `string`, `Bytes`, enums (both sides the same type) |
+| `==`, `!=` | integers, `float`, `bool`, `string`, `Bytes`, `ptr[T]`, and compound types made of them (both sides the same type) |
 | `<`, `<=`, `>`, `>=` | integers, `float`, `string` (both sides the same type; strings compare byte-wise lexicographically) |
-| `print(x)` | integers, `float`, `bool`, `string` |
-| `str(x)` | integers, `float`, `bool`, `string` |
-| `assert_eq(a, b)` | integers, `float`, `bool`, `string` |
+| `print(x)`, `str(x)`, `f"{x}"`, `assert_eq(a, b)` | integers, `float`, `bool`, `string`, and compound types made of them |
 
-Lists, dicts, tuples, Option, Result, records, and function values can be
-neither compared nor printed. Write a function when you need to.
+The compound types are `List`, `Dict`, tuples, `Option`, `Result`, enums, and
+records. They are compared by structure: two lists are equal when they have the
+same length and equal elements, two dicts when they have the same keys with
+equal values in any order, and two records when all their fields are equal. A
+type that contains a function value, a `Mutex`, a `Channel`, or a `Future` has
+neither `==` nor text, and one that contains `Bytes` has no text. The error
+names that part.
+
+```rw
+class Point:
+    x: int
+    y: int
+
+print([Point(1, 2)] == [Point(1, 2)])       # true
+print({"a": Some(1)})                       # {"a": Some(1)}
+print(f"{Point(1, 2)} {("x", 0.5)}")        # Point(x=1, y=2) ("x", 0.5)
+print(find(xs) == None)                     # None takes the type of find(xs)
+```
+
+A string inside a compound value is shown as a quoted literal. A record or dict
+that contains itself is shown as `Node(...)` or `{...}` where it repeats, and
+`==` on such values terminates. Values nested hundreds of levels deep, such as
+a long linked list, can overflow the 64 KiB stack of a spawned fiber, like any
+deep recursion.
 
 `print` writes the value and a newline to stdout. A `float` is printed with
 C's `%g` (6 significant digits), so `print(1.0 / 3.0)` shows `0.333333`.
@@ -647,8 +669,8 @@ def next(l: Light) -> Light:
 - Enum values are compared with `==` / `!=` and matched with
   `case Light.Red:` ([4.10](#410-match)). A match that names every variant
   needs no `case _:`.
-- Enums have no ordering, arithmetic, `print`, or `str()`, cannot be converted
-  to or from `int`, and cannot be `Dict` keys.
+- `print` and `str()` show `Light.Red`. Enums have no ordering or arithmetic,
+  cannot be converted to or from `int`, and cannot be `Dict` keys.
 
 **Variants with values.** A variant may carry values, given by their types.
 An enum may contain itself.
@@ -672,7 +694,7 @@ def eval(e: Expr) -> Option[int]:
 - `Expr.Num(1)` builds a value, with one positional argument per type. A
   variant without values is written without parentheses.
 - The values are taken out with `match` ([4.10](#410-match)).
-- An enum with such a variant has no `==`.
+- `==` compares the variant and its values.
 
 Details: [spec 77](specs/77-enums.md), [spec 87](specs/87-enum-payloads.md)
 
@@ -1224,7 +1246,7 @@ See [2.6](#26-literals).
 |---|---|---|
 | `int(x)`, `u8(x)`, … `u64(x)` | integers, `float`, `bool` | another integer is truncated or extended, keeping the bits; a `float` truncates toward zero; a `bool` gives 0 / 1. The result for NaN or an out-of-range `float` is unspecified |
 | `float(x)` | integers, `float` | `float` |
-| `str(x)` | integers, `float`, `bool`, `string` | decimal, the shortest round-trip text ([3.13](#313-equality-ordering-print)), `"true"` / `"false"`, the string itself |
+| `str(x)` | integers, `float`, `bool`, `string`, compound types | decimal, the shortest round-trip text, `"true"` / `"false"`, the string itself, the text in [3.13](#313-equality-ordering-print) |
 
 Converting from a string can fail, so use the functions that return an
 `Option`: `str_to_int(s)` and `str_to_float(s)`.
@@ -1588,9 +1610,9 @@ returns empty `Bytes`) and leave the cause in `last_error()`
 
 | Function | Description |
 |---|---|
-| `print(x: int \| float \| bool \| string) -> void` | write the value and a newline to stdout; a `float` uses `%g` |
+| `print(x: T) -> void` | write the value and a newline to stdout; a `float` uses `%g`. For the types `T` can be, see [3.13](#313-equality-ordering-print) |
 | `len(x: string \| Bytes \| List[T] \| Dict[K, V] \| Channel[T]) -> int` | number of bytes, elements, entries, or values buffered in a channel |
-| `assert_eq(a: T, b: T) -> void` | `T` is `int`, `float`, `bool`, or `string`. If they differ, write the location and both values to stderr and exit with status 1 |
+| `assert_eq(a: T, b: T) -> void` | `T` is a type with both `==` and `str()` ([3.13](#313-equality-ordering-print)). If they differ, write the location and both values to stderr and exit with status 1 |
 
 ### 8.2 Conversions
 
@@ -1598,7 +1620,7 @@ returns empty `Bytes`) and leave the cause in `last_error()`
 |---|---|
 | `int(x: int \| float \| bool) -> int` | a `float` truncates toward zero; a `bool` gives 0 / 1 |
 | `float(x: int \| float) -> float` | |
-| `str(x: int \| float \| bool \| string) -> string` | a `float` gives the shortest round-trip text |
+| `str(x: T) -> string` | a `float` gives the shortest round-trip text. Takes the same types as `print` |
 
 ### 8.3 Strings
 
@@ -1933,9 +1955,10 @@ def test_add() -> void:
   `os_exit(n)` with n ≠ 0, a crash, or the timeout.
 - `assert_eq` shows strings as quoted literals with escapes and, for
   multi-line values, the first line that differs. Floats compare with `==` and
-  print with 17 significant digits.
+  print with 17 significant digits. Compound values are shown as `str()` shows
+  them, and long ones are followed by the text around the first difference.
 
-Details: [spec 68](specs/68-rwc-test.md)
+Details: [spec 68](specs/68-rwc-test.md), [spec 88](specs/88-structural-equality.md)
 
 ---
 
@@ -1954,7 +1977,7 @@ inference, no `for`, and so on).
 | Option / Result / match | [10](specs/10-option-type.md), [11](specs/11-result-type.md), [30](specs/30-generic-option-result.md), [38](specs/38-value-match.md), [74](specs/74-tuple-patterns.md), [75](specs/75-match-exhaustiveness.md), [77](specs/77-enums.md), [79](specs/79-error-handling.md), [87](specs/87-enum-payloads.md) |
 | Syntax | [13](specs/13-for-range-loop.md), [14](specs/14-ternary-expr.md), [27](specs/27-compound-assignment.md), [32](specs/32-local-inference.md), [34](specs/34-fstrings.md), [35](specs/35-constants.md), [41](specs/41-default-keyword-args.md), [47](specs/47-with-defer.md), [85](specs/85-multi-line-brackets.md) |
 | Records, function values, closures | [20](specs/20-records.md), [21](specs/21-function-values.md), [33](specs/33-methods.md), [71](specs/71-closures.md) |
-| Conversions and arithmetic | [26](specs/26-conversions.md), [42](specs/42-checked-division.md), [80](specs/80-sized-integers.md), [83](specs/83-overflow-arithmetic.md) |
+| Conversions and arithmetic | [26](specs/26-conversions.md), [42](specs/42-checked-division.md), [80](specs/80-sized-integers.md), [83](specs/83-overflow-arithmetic.md), [88](specs/88-structural-equality.md) |
 | C interop | [81](specs/81-extern-c.md) |
 | Modules | [17](specs/17-namespaced-imports.md), [54](specs/54-stdlib-bufio.md) |
 | Concurrency | [39](specs/39-sleep-and-clocks.md), [44](specs/44-channels.md), [45](specs/45-await-all-any.md), [46](specs/46-mutex.md), [76](specs/76-rwlock-condvar.md), [78](specs/78-select.md), [82](specs/82-cancel-timeout.md), [86](specs/86-spawn-any-call.md) |

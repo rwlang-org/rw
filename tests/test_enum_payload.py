@@ -50,7 +50,6 @@ def _missing(ty: str, arms: list[str], prelude: str = SHAPE) -> str | None:
     ("    s = Shape.Empty()\n", "variant `Shape.Empty` carries no value"),
     ("    s = Shape.Circel(1.0)\n", "enum Shape has no variant `Circel`"),
     ("    s = Shape.Rect(w=1, h=2)\n", "does not take keyword arguments"),
-    ("    print(Shape.Empty == Shape.Empty)\n", "cannot compare `Shape` with `==`"),
     ("    spawn Shape.Circle(1.0)\n", "cannot spawn a constructor"),
 ])
 def test_construction_errors(body, msg):

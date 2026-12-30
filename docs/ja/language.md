@@ -218,8 +218,8 @@ Some None Ok Err
 `{{` と `}}` はそれぞれ `{`、`}` そのものです。テキスト部分では通常の
 エスケープが使えます。式の中に文字列リテラルや括弧を書けます
 （`f"{d["k"]}"`）。書式指定（`{x:.2f}`）や `!r`、`=` はありません。
-`f"a{x}b"` は `"a" + str(x) + "b"` に展開されるので、式の型は `str()` が
-受け付ける `int`、`float`、`bool`、`string` に限られます。
+`f"a{x}b"` は `"a" + str(x) + "b"` に展開されるので、式には `str()` が
+受け付ける型（[3.13](#313-等値順序print)）を使えます。
 
 **真偽値と None**
 
@@ -401,7 +401,7 @@ def main() -> int:
 - 要素の取得は定数インデックス `t[0]`、`t[-1]` だけです。範囲外の定数は
   コンパイルエラーです。
 - 分解代入 `a, b = t`（[4.5](#45-代入)）。
-- タプル同士の `==` や `print` はできません。
+- 比較と表示は要素ごとに行います（[3.13](#313-等値順序print)）。
 
 ```rw
 def divmod_(a: int, b: int) -> tuple[int, int]:
@@ -420,8 +420,8 @@ def main() -> int:
 
 `Option[T]` は `Some(x)` か `None`、`Result[T, E]` は `Ok(x)` か `Err(e)` です。
 `T` と `E` は `void` 以外の任意の型で、入れ子にできます。中身を取り出すには
-`match` を使うか、`?` で呼び出し元へ伝播します（後述）。`==` と `print` は使えず、
-`unwrap` のようなメソッドもありません。
+`match` を使うか、`?` で呼び出し元へ伝播します（後述）。
+`unwrap` のようなメソッドはありません。
 
 `None`、`Some(...)`、`Ok(...)`、`Err(...)` は期待型があればその型になります。
 期待型がないときは、`Some(x)` は `Option[x の型]`、`None` は `Option[int]`、
@@ -529,7 +529,8 @@ def main() -> int:
 - `e.field` で読み、`e.field = v` / `e.field += v` で書きます。
 - メソッドについては [4.14](#414-レコードとメソッド) を見てください。
 - 「値のないレコード」はありません。必要なら `Option[Point]` を使います。
-- レコードの `==`、`print`、`str()` はできません。
+- `==` は同じレコードかどうかではなく、フィールドの値を比べます
+  （[3.13](#313-等値順序print)）。
 
 詳細: [spec 20](../specs/20-records.md)、[spec 33](../specs/33-methods.md)
 
@@ -566,14 +567,33 @@ type Score = Dict[string, int]
 
 | 操作 | 使える型 |
 |---|---|
-| `==`, `!=` | `int`, `float`, `bool`, `string`, `Bytes`, 列挙型（両辺が同じ型） |
+| `==`, `!=` | 整数型, `float`, `bool`, `string`, `Bytes`, `ptr[T]` と、それらからなる複合型（両辺が同じ型） |
 | `<`, `<=`, `>`, `>=` | 整数型, `float`, `string`（両辺が同じ型。文字列はバイトの辞書順） |
-| `print(x)` | 整数型, `float`, `bool`, `string` |
-| `str(x)` | 整数型, `float`, `bool`, `string` |
-| `assert_eq(a, b)` | 整数型, `float`, `bool`, `string` |
+| `print(x)`, `str(x)`, `f"{x}"`, `assert_eq(a, b)` | 整数型, `float`, `bool`, `string` と、それらからなる複合型 |
 
-リスト、辞書、タプル、Option、Result、レコード、関数値は比較も表示も
-できません。必要なら自分で関数を書きます。
+複合型は `List`、`Dict`、タプル、`Option`、`Result`、列挙型、レコードです。
+比較は構造で行います。リストは長さと各要素が等しいとき、辞書は同じキーに
+等しい値があるとき（順序は問いません）、レコードはすべてのフィールドが
+等しいときに等しくなります。関数値、`Mutex`、`Channel`、`Future` を含む型は
+比較も表示もできず、`Bytes` を含む型は表示できません。エラーには、原因の型が
+示されます。
+
+```rw
+class Point:
+    x: int
+    y: int
+
+print([Point(1, 2)] == [Point(1, 2)])       # true
+print({"a": Some(1)})                       # {"a": Some(1)}
+print(f"{Point(1, 2)} {("x", 0.5)}")        # Point(x=1, y=2) ("x", 0.5)
+print(find(xs) == None)                     # None は find(xs) の型になる
+```
+
+複合型の中の文字列は、引用符付きのリテラルとして表示します。自分自身を含む
+レコードや辞書は、繰り返しの箇所を `Node(...)` や `{...}` と表示し、`==` も
+必ず終わります。長い連結リストのように数百段も入れ子になった値では、`spawn`
+したファイバーの 64 KiB のスタックが溢れることがあります。これは深い再帰
+一般と同じ制限です。
 
 `print` は値と改行を標準出力に書きます。`float` の表示は C の `%g`（有効
 数字 6 桁）なので、`print(1.0 / 3.0)` は `0.333333` です。`str(float)` は
@@ -629,8 +649,8 @@ def next(l: Light) -> Light:
 - 値は `==` / `!=` で比較し、`case Light.Red:` で照合します
   （[4.10](#410-match)）。全バリアントを書いた `match` には `case _:` が
   要りません。
-- 順序比較、算術、`print`、`str()` はなく、`int` との相互変換もできず、
-  `Dict` のキーにもできません。
+- `print` と `str()` は `Light.Red` と表示します。順序比較と算術はなく、
+  `int` との相互変換もできず、`Dict` のキーにもできません。
 
 **値を持つバリアント**: バリアントには、型を並べて値を持たせられます。
 列挙型が自分自身を含むこともできます。
@@ -654,7 +674,7 @@ def eval(e: Expr) -> Option[int]:
 - `Expr.Num(1)` のように、型ごとに位置引数を 1 つ渡して値を作ります。値を
   持たないバリアントは括弧を付けずに書きます。
 - 値は `match` で取り出します（[4.10](#410-match)）。
-- 値を持つバリアントがある列挙型では `==` を使えません。
+- `==` はバリアントとその値を比べます。
 
 詳細: [spec 77](../specs/77-enums.md)、[spec 87](../specs/87-enum-payloads.md)
 
@@ -1193,7 +1213,7 @@ def main() -> int:
 |---|---|---|
 | `int(x)`、`u8(x)`、… `u64(x)` | 整数型, `float`, `bool` | 他の整数型はビット列を保って切り詰めまたは拡張、`float` は 0 方向に切り捨て、`bool` は 0 / 1。NaN や範囲外の `float` の結果は未規定 |
 | `float(x)` | 整数型, `float` | `float` |
-| `str(x)` | 整数型, `float`, `bool`, `string` | 10 進表記、最短の往復表記（[3.13](#313-等値順序print)）、`"true"` / `"false"`、そのまま |
+| `str(x)` | 整数型, `float`, `bool`, `string`, 複合型 | 10 進表記、最短の往復表記、`"true"` / `"false"`、そのまま、[3.13](#313-等値順序print) の表記 |
 
 文字列からの変換は失敗しうるので `Option` を返す関数を使います:
 `str_to_int(s)`、`str_to_float(s)`。
@@ -1552,9 +1572,9 @@ I/O 系の関数が返す「ハンドル」は `int` です。現在は OS の f
 
 | 関数 | 説明 |
 |---|---|
-| `print(x: int \| float \| bool \| string) -> void` | 値と改行を標準出力に書く。`float` は `%g` |
+| `print(x: T) -> void` | 値と改行を標準出力に書く。`float` は `%g`。`T` に使える型は [3.13](#313-等値順序print) |
 | `len(x: string \| Bytes \| List[T] \| Dict[K, V] \| Channel[T]) -> int` | バイト数、要素数、エントリ数、チャネルのバッファ中の値の数 |
-| `assert_eq(a: T, b: T) -> void` | `T` は `int`、`float`、`bool`、`string`。異なれば位置と両辺を標準エラー出力に書いて終了ステータス 1 で終わる |
+| `assert_eq(a: T, b: T) -> void` | `T` は `==` と `str()` の両方が使える型（[3.13](#313-等値順序print)）。異なれば位置と両辺を標準エラー出力に書いて終了ステータス 1 で終わる |
 
 ### 8.2 型変換
 
@@ -1562,7 +1582,7 @@ I/O 系の関数が返す「ハンドル」は `int` です。現在は OS の f
 |---|---|
 | `int(x: int \| float \| bool) -> int` | `float` は 0 方向に切り捨て、`bool` は 0 / 1 |
 | `float(x: int \| float) -> float` | |
-| `str(x: int \| float \| bool \| string) -> string` | `float` は最短の往復表記 |
+| `str(x: T) -> string` | `float` は最短の往復表記。使える型は `print` と同じ |
 
 ### 8.3 文字列
 
@@ -1893,7 +1913,8 @@ def test_add() -> void:
   `assert_eq` の失敗、実行時チェック、`os_exit(n)`（n ≠ 0）、クラッシュ、
   タイムアウトで失敗です。
 - `assert_eq` は文字列をエスケープ付きの引用形式で表示し、複数行なら最初に
-  異なる行も示します。`float` は `==` で比較し、17 桁で表示します。
+  異なる行も示します。`float` は `==` で比較し、17 桁で表示します。複合型は
+  `str()` と同じ形で表示し、長いときは最初に異なる箇所の前後も示します。
 
 詳細: [spec 68](../specs/68-rwc-test.md)
 
@@ -1914,7 +1935,7 @@ def test_add() -> void:
 | Option / Result / match | [10](../specs/10-option-type.md), [11](../specs/11-result-type.md), [30](../specs/30-generic-option-result.md), [38](../specs/38-value-match.md), [74](../specs/74-tuple-patterns.md), [75](../specs/75-match-exhaustiveness.md), [77](../specs/77-enums.md), [79](../specs/79-error-handling.md), [87](../specs/87-enum-payloads.md) |
 | 構文 | [13](../specs/13-for-range-loop.md), [14](../specs/14-ternary-expr.md), [27](../specs/27-compound-assignment.md), [32](../specs/32-local-inference.md), [34](../specs/34-fstrings.md), [35](../specs/35-constants.md), [41](../specs/41-default-keyword-args.md), [47](../specs/47-with-defer.md), [85](../specs/85-multi-line-brackets.md) |
 | レコード・関数値・クロージャ | [20](../specs/20-records.md), [21](../specs/21-function-values.md), [33](../specs/33-methods.md), [71](../specs/71-closures.md) |
-| 変換と演算 | [26](../specs/26-conversions.md), [42](../specs/42-checked-division.md), [80](../specs/80-sized-integers.md), [83](../specs/83-overflow-arithmetic.md) |
+| 変換と演算 | [26](../specs/26-conversions.md), [42](../specs/42-checked-division.md), [80](../specs/80-sized-integers.md), [83](../specs/83-overflow-arithmetic.md), [88](../specs/88-structural-equality.md) |
 | C との連携 | [81](../specs/81-extern-c.md) |
 | モジュール | [17](../specs/17-namespaced-imports.md), [54](../specs/54-stdlib-bufio.md) |
 | 並行処理 | [39](../specs/39-sleep-and-clocks.md), [44](../specs/44-channels.md), [45](../specs/45-await-all-any.md), [46](../specs/46-mutex.md), [76](../specs/76-rwlock-condvar.md), [78](../specs/78-select.md), [82](../specs/82-cancel-timeout.md), [86](../specs/86-spawn-any-call.md) |

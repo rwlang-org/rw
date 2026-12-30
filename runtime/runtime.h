@@ -30,6 +30,22 @@ void rw_assert_eq_fail_u64 (int64_t a, int64_t b, rw_str where);
 void rw_assert_eq_fail_f64 (double a, double b, rw_str where);
 void rw_assert_eq_fail_bool(int8_t a, int8_t b, rw_str where);
 void rw_assert_eq_fail_str (rw_str a, rw_str b, rw_str where);
+void rw_assert_eq_fail_repr(rw_str a, rw_str b, rw_str where);  /* str() of compound values */
+
+/* Structural == and str() (spec 88). A frame lives on the stack of the
+ * generated function that is visiting the values a and b. */
+typedef struct rw_visit {
+    const struct rw_visit *outer;
+    const void            *a, *b;
+} rw_visit;
+int8_t rw_visiting(const rw_visit *v, const void *a, const void *b);
+
+/* String builder: amortized O(1) per appended byte. */
+typedef struct rw_sb rw_sb;
+rw_sb *rw_sb_new       (void);
+void   rw_sb_add       (rw_sb *sb, rw_str s);
+void   rw_sb_add_quoted(rw_sb *sb, rw_str s);   /* as a literal: "a\n" */
+rw_str rw_sb_str       (const rw_sb *sb);
 
 /* string helper */
 rw_str rw_str_from_cstr(const char *cstr, int64_t len);  /* wraps, no copy */

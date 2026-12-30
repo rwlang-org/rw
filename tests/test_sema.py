@@ -444,17 +444,6 @@ def test_len_list_int_returns_int():
 
 # ---- List[int] negative cases ----
 
-def test_print_list_int_is_type_error():
-    src = (
-        "def main() -> int:\n"
-        "    l: List[int] = list_new()\n"
-        "    print(l)\n"
-        "    return 0\n"
-    )
-    e = err(src)
-    assert "print" in e.diagnostic.message
-
-
 def test_list_int_plus_list_int_is_type_error():
     src = (
         "def main() -> int:\n"
@@ -465,21 +454,6 @@ def test_list_int_plus_list_int_is_type_error():
     )
     e = err(src)
     assert "+" in e.diagnostic.message
-
-
-def test_list_int_eq_list_int_is_type_error():
-    src = (
-        "def main() -> int:\n"
-        "    a: List[int] = list_new()\n"
-        "    b: List[int] = list_new()\n"
-        "    if a == b:\n"
-        "        return 0\n"
-        "    return 1\n"
-    )
-    e = err(src)
-    # equality falls through to the generic "no comparison for this
-    # type" path; we just check it's flagged on `==`.
-    assert "==" in e.diagnostic.message or "compare" in e.diagnostic.message
 
 
 def test_list_push_wrong_value_type():
@@ -665,31 +639,6 @@ def test_match_on_int_is_type_error():
     assert "match target must be an Option, found `int`" in e.diagnostic.message
 
 
-def test_print_option_is_type_error():
-    src = (
-        "def main() -> int:\n"
-        "    o: Option[int] = Some(1)\n"
-        "    print(o)\n"
-        "    return 0\n"
-    )
-    e = err(src)
-    assert "print" in e.diagnostic.message
-
-
-def test_option_eq_is_type_error():
-    # Option[int] is intentionally not on the == whitelist
-    src = (
-        "def main() -> int:\n"
-        "    a: Option[int] = Some(1)\n"
-        "    b: Option[int] = None\n"
-        "    if a == b:\n"
-        "        return 0\n"
-        "    return 1\n"
-    )
-    e = err(src)
-    assert "compare" in e.diagnostic.message or "==" in e.diagnostic.message
-
-
 # ---- Result[int, int] type annotation + parser ----
 
 def test_result_int_int_type_annotation_parses():
@@ -838,30 +787,6 @@ def test_match_result_on_int_is_type_error():
     )
     e = err(src)
     assert "match target must be a Result, found `int`" in e.diagnostic.message
-
-
-def test_print_result_is_type_error():
-    src = (
-        "def main() -> int:\n"
-        "    r: Result[int, int] = Ok(1)\n"
-        "    print(r)\n"
-        "    return 0\n"
-    )
-    e = err(src)
-    assert "print" in e.diagnostic.message
-
-
-def test_result_eq_is_type_error():
-    src = (
-        "def main() -> int:\n"
-        "    a: Result[int, int] = Ok(1)\n"
-        "    b: Result[int, int] = Err(0)\n"
-        "    if a == b:\n"
-        "        return 0\n"
-        "    return 1\n"
-    )
-    e = err(src)
-    assert "compare" in e.diagnostic.message or "==" in e.diagnostic.message
 
 
 def test_ok_eq_some_is_type_error():
@@ -1586,7 +1511,7 @@ def _rec(body: str, extra: str = "") -> CompileError:
         ("    p.nope = 1\n", "P has no field `nope`"),
         ('    p.x = "a"\n', "cannot assign `string` to field `x`"),
         ("    n: int = 3\n    print(n.x)\n", "`int` has no fields"),
-        ("    print(p == p)\n", "cannot compare `P`"),
+        ("    print(p < p)\n", "`<` requires int or float on both sides"),
     ],
 )
 def test_record_errors(body, msg):
@@ -1802,7 +1727,7 @@ def test_generic_list_ok():
          "list_push second argument must be string"),
         ("    s: List[string] = list_new()\n    n: int = list_at(s, 0)\n", "type mismatch"),
         ("    s: List[string] = list_new()\n    i: List[int] = s\n", "type mismatch"),
-        ("    s: List[string] = list_new()\n    print(s == s)\n", "cannot compare"),
+        ("    s: List[Mutex] = list_new()\n    print(s == s)\n", "cannot compare"),
         ("    s: List[string] = list_new()\n    o: Option[int] = list_at_opt(s, 0)\n",
          "list_at_opt first argument must be List[int]"),
         ("    v: List[void] = list_new()\n", "List element type cannot be void"),
@@ -1831,7 +1756,7 @@ def test_conversions_ok():
     [
         ('int("1")', "int argument must be an integer, float or bool"),
         ("float(true)", "float argument must be an integer or float"),
-        ("str(bytes_from_str(\"a\"))", "str argument must be an integer, float, bool or string"),
+        ("str(bytes_from_str(\"a\"))", "str does not support `Bytes`"),
         ("int(1, 2)", "int takes 1 argument"),
         ('"a" < 1', "requires int or float on both sides, or two strings"),
     ],

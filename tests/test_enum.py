@@ -80,7 +80,6 @@ def test_enum_in_tuple_pattern():
     ("    x = Color.Red < Color.Blue\n",
      "`<` requires int or float on both sides, or two strings, found `Color` and `Color`"),
     ("    x = Color.Red == 0\n", "`==` requires same type, found `Color` and `int`"),
-    ("    print(Color.Red)\n", "print does not support `Color`"),
     ("    match Color.Red:\n        case Color.Red:\n            print(1)\n"
      "        case Color.Red:\n            print(2)\n", "duplicate pattern Color.Red"),
     ("    match 1:\n        case Color.Red:\n            print(1)\n",
