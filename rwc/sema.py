@@ -3170,8 +3170,8 @@ class Sema:
 
     def _check_select(self, fn: A.FuncDef, stmt: A.SelectStmt,
                       locals_: Dict[str, T.Type], ret_ty: T.Type) -> bool:
-        """select over channel receives (spec 78). Exactly one arm runs, so
-        it returns when every arm does."""
+        """select over channel operations (specs 78 and 103). Exactly one arm
+        runs, so it returns when every arm does."""
         all_return = True
         for arm in stmt.arms:
             arm_locals = dict(locals_)
@@ -3180,8 +3180,16 @@ class Sema:
                 if not isinstance(ct, T.ChannelType):
                     raise CompileError(Diagnostic(
                         self.filename, arm.line, arm.col, 4,
-                        f"chan_recv in a select needs a Channel, found `{ct}`",
+                        f"{'chan_recv' if arm.value is None else 'chan_send'} in a select needs a Channel, "
+                        f"found `{ct}`",
                     ))
+                if arm.value is not None:
+                    vt = self._check_expr_expect(fn, arm.value, locals_, ct.elem)
+                    if vt != ct.elem:
+                        raise CompileError(Diagnostic(
+                            self.filename, arm.line, arm.col, 4,
+                            f"chan_send argument 2 must be {ct.elem}, found `{vt}`",
+                        ))
                 if arm.bind is not None:
                     if arm.bind in locals_:
                         raise CompileError(Diagnostic(
@@ -3189,6 +3197,13 @@ class Sema:
                             f"variable `{arm.bind}` already declared",
                         ))
                     arm_locals[arm.bind] = T.option_of(ct.elem)
+            elif arm.timeout is not None:
+                tt = self._check_expr_expect(fn, arm.timeout, locals_, T.INT)
+                if tt is not T.INT:
+                    raise CompileError(Diagnostic(
+                        self.filename, arm.line, arm.col, 4,
+                        f"a select timeout must be int milliseconds, found `{tt}`",
+                    ))
             all_return = self._check_block(fn, arm.body, arm_locals, ret_ty) and all_return
         return all_return
 

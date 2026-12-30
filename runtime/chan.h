@@ -14,11 +14,14 @@ int8_t   rw_chan_recv (rw_chan *c, void *value_out);     /* 0 once closed and em
 void     rw_chan_close(rw_chan *c);
 int64_t  rw_chan_len  (rw_chan *c);                      /* buffered values */
 
-/* select over receives (spec 78): wait until one of the n channels can
- * deliver (a value, or "closed"), receive from it into outs[i] with its
- * Option tag in oks[i], and return i. With has_default, return -1 at once
- * when none is ready. Ready channels are tried from a random start. */
-int64_t  rw_chan_select(rw_chan **chs, int64_t n, void **outs, int8_t *oks, int8_t has_default);
+/* select (specs 78 and 103): wait until one of the n cases can go ahead, do
+ * it, and return its index. Case i sends *vals[i] if sends[i] is set (aborts
+ * if the channel is closed). Otherwise it receives (a value, or "closed")
+ * into *vals[i], with the Option tag in oks[i]. Ready cases are tried from a
+ * random start. When none is ready, return -1 at once with has_default, or -2
+ * after timeout_ms milliseconds if has_timeout is set. */
+int64_t  rw_chan_select(rw_chan **chs, int64_t n, void **vals, int8_t *oks, const int8_t *sends,
+                        int8_t has_default, int8_t has_timeout, int64_t timeout_ms);
 
 #endif
 

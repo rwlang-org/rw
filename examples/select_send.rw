@@ -1,0 +1,79 @@
+# select with sends and timeouts (spec 103).
+
+# Passes numbers on, holding at most `limit` of them: it receives while there
+# is room and offers the oldest one at the same time.
+def queue(src: Channel[int], dst: Channel[int], limit: int) -> int:
+    held: List[int] = []
+    most = 0
+    while true:
+        if len(held) == 0:
+            match chan_recv(src):
+                case Some(n):
+                    held = [n]
+                case None:
+                    chan_close(dst)
+                    return most
+        elif len(held) == limit:
+            chan_send(dst, held[0])
+            held = held[1:]
+        else:
+            select:
+                case chan_send(dst, held[0]):
+                    held = held[1:]
+                case chan_recv(src) as v:
+                    match v:
+                        case Some(n):
+                            held = list_push(held, n)
+                        case None:
+                            for n in held:
+                                chan_send(dst, n)
+                            chan_close(dst)
+                            return most
+        if len(held) > most:
+            most = len(held)
+
+def count(src: Channel[int], n: int) -> void:
+    for i in range(n):
+        chan_send(src, i)
+    chan_close(src)
+
+def try_send(ch: Channel[string], s: string) -> bool:
+    select:
+        case chan_send(ch, s):
+            return true
+        case _:
+            return false
+
+def recv_within(ch: Channel[string], ms: int) -> Option[string]:
+    select:
+        case chan_recv(ch) as s:
+            return s
+        case timeout(ms):
+            return None
+
+def late(ch: Channel[string], ms: int) -> void:
+    sleep(ms)
+    chan_send(ch, "late")
+
+def main() -> int:
+    src: Channel[int] = chan_new(0)
+    dst: Channel[int] = chan_new(0)
+    q = spawn queue(src, dst, 4)
+    spawn count(src, 1000)
+    total = 0
+    for n in dst:
+        total += n
+    most = await q
+    print(f"{total} {most >= 1 and most <= 4}")
+
+    ch: Channel[string] = chan_new(1)
+    print(try_send(ch, "one"))
+    print(try_send(ch, "two"))
+    print(recv_within(ch, 0))
+    print(recv_within(ch, 10))
+    f = spawn late(ch, 20)
+    print(recv_within(ch, 5000))
+    await f
+    in_fiber = spawn recv_within(ch, 10)
+    print(await in_fiber)
+    return 0

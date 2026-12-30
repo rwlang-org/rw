@@ -213,7 +213,8 @@ class IRGen:
         self._rw_chan_send = ir.Function(m, ir.FunctionType(ir.VoidType(), [I8P, I8P]), "rw_chan_send")
         self._rw_chan_recv = ir.Function(m, ir.FunctionType(I8, [I8P, I8P]), "rw_chan_recv")
         self._rw_chan_select = ir.Function(
-            m, ir.FunctionType(I64, [I8P.as_pointer(), I64, I8P.as_pointer(), I8P, I8]), "rw_chan_select")
+            m, ir.FunctionType(I64, [I8P.as_pointer(), I64, I8P.as_pointer(), I8P, I8P, I8, I8, I64]),
+            "rw_chan_select")
         self._rw_chan_close = ir.Function(m, ir.FunctionType(ir.VoidType(), [I8P]), "rw_chan_close")
         self._rw_chan_len = ir.Function(m, ir.FunctionType(I64, [I8P]), "rw_chan_len")
         # Mutex (spec 46)
@@ -931,30 +932,40 @@ class IRGen:
             require(b.icmp_signed("==", v, pv))
 
     def _emit_select(self, stmt: A.SelectStmt, ctx: "FunctionCtx") -> None:
-        """Hand every channel and a receive slot per case to rw_chan_select,
-        then run the arm whose index it returns (-1: the default arm)."""
+        """Hand every channel and a slot per case (to receive into, or with the
+        value to send) to rw_chan_select, then run the arm whose index it
+        returns (-1: the default arm, -2: the timeout)."""
         b = ctx.builder
         cases = [a for a in stmt.arms if a.chan is not None]
-        default = next((a for a in stmt.arms if a.chan is None), None)
+        default = next((a for a in stmt.arms if a.is_default), None)
+        timeout = None
         n = len(cases)
         chs = ctx.alloca(ir.ArrayType(I8P, n))
         outs = ctx.alloca(ir.ArrayType(I8P, n))
         oks = ctx.alloca(ir.ArrayType(I8, n))
+        sends = ctx.alloca(ir.ArrayType(I8, n))
+        b.store(ir.Constant(ir.ArrayType(I8, n), [int(a.value is not None) for a in cases]), sends)
         zero = ir.Constant(I32, 0)
         slots = []
-        for i, arm in enumerate(cases):
-            assert arm.chan is not None
+        for arm in stmt.arms:   # operands are evaluated in source order
+            if arm.timeout is not None:
+                timeout = (arm, self._emit_expr(arm.timeout, ctx))
+            if arm.chan is None:
+                continue
+            i = len(slots)
             ct = self.sema.expr_types[id(arm.chan)]
             assert isinstance(ct, T.ChannelType)
             idx = ir.Constant(I32, i)
             b.store(self._emit_expr(arm.chan, ctx), b.gep(chs, [zero, idx]))
             slot = ctx.alloca(llvm_type_of(ct.elem))
-            b.store(ir.Constant(llvm_type_of(ct.elem), None), slot)
+            b.store(ir.Constant(llvm_type_of(ct.elem), None) if arm.value is None
+                    else self._emit_expr(arm.value, ctx), slot)
             b.store(b.bitcast(slot, I8P), b.gep(outs, [zero, idx]))
             slots.append((slot, ct))
         won = b.call(self._rw_chan_select, [
             b.gep(chs, [zero, zero]), ir.Constant(I64, n), b.gep(outs, [zero, zero]),
-            b.gep(oks, [zero, zero]), ir.Constant(I8, 1 if default else 0),
+            b.gep(oks, [zero, zero]), b.gep(sends, [zero, zero]), ir.Constant(I8, 1 if default else 0),
+            ir.Constant(I8, 1 if timeout else 0), timeout[1] if timeout else ir.Constant(I64, 0),
         ])
         end_bb = ctx.function.append_basic_block("select.end")
         default_bb = ctx.function.append_basic_block("select.default")
@@ -963,12 +974,20 @@ class IRGen:
             bb = ctx.function.append_basic_block("select.case")
             sw.add_case(ir.Constant(I64, i), bb)
             b.position_at_end(bb)
+            if arm.value is not None:
+                self._emit_arm(None, arm.body, None, None, ctx, end_bb)
+                continue
             ok = b.load(b.gep(oks, [zero, ir.Constant(I32, i)]))
             opt_ty = T.option_of(ct.elem)
             opt = ir.Constant(llvm_type_of(opt_ty), None)
             opt = b.insert_value(opt, b.zext(ok, I64), 0)
             opt = b.insert_value(opt, b.load(slot), 1)
             self._emit_arm(arm.bind, arm.body, opt, opt_ty, ctx, end_bb)
+        if timeout is not None:
+            bb = ctx.function.append_basic_block("select.timeout")
+            sw.add_case(ir.Constant(I64, -2), bb)
+            b.position_at_end(bb)
+            self._emit_arm(None, timeout[0].body, None, None, ctx, end_bb)
         b.position_at_end(default_bb)
         if default is not None:
             self._emit_arm(None, default.body, None, None, ctx, end_bb)

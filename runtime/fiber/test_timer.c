@@ -36,6 +36,32 @@ static int64_t many(void *arg) {
     return 0;
 }
 
+#define CANCELS 2000
+static rw_timer g_timers[CANCELS];
+static _Atomic int g_fired[CANCELS];
+
+static void fire(void *arg, uint64_t tag) {
+    (void)tag;
+    atomic_fetch_add(&g_fired[(intptr_t)arg], 1);
+}
+
+/* Cancelling from the middle of the heap: a timer fires exactly once, unless
+ * rw_timer_cancel returned 1. */
+static void test_cancel(void) {
+    int64_t now = rw_mono_ns();
+    int cancelled[CANCELS] = {0};
+    for (int i = 0; i < CANCELS; i++) {
+        int64_t ms = 1 + (int64_t)i * 7919 % 60;
+        rw_timer_start(&g_timers[i], now + ms * 1000000, fire, (void *)(intptr_t)i);
+    }
+    for (int i = 0; i < CANCELS; i += 2) cancelled[i] = rw_timer_cancel(&g_timers[i]);
+    rw_sleep_ms(150);
+    for (int i = 0; i < CANCELS; i++) {
+        assert(atomic_load(&g_fired[i]) == !cancelled[i]);
+        assert(rw_timer_cancel(&g_timers[i]) == 0);
+    }
+}
+
 int main(void) {
     /* One worker: woken fibers then run in the order the timer fires them,
      * so the ordering check below does not depend on how promptly a busy CI
@@ -60,6 +86,7 @@ int main(void) {
     double ms = (rw_mono_ns() - t0) / 1e6;
     assert(ms < 5000);
     assert(rw_time_ms() > 1700000000000LL);  /* after 2023: a real wall clock */
+    test_cancel();
     rw_timer_shutdown();
     rw_sched_shutdown();
     printf("test_timer: OK (%d sleepers in %.0f ms)\n", N, ms);
