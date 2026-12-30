@@ -258,6 +258,15 @@ def _needs_context(e: A.Expr) -> bool:
     return isinstance(e, (A.ListLit, A.DictLit, A.TupleLit, A.NoneExpr, A.SomeExpr, A.OkExpr, A.ErrExpr))
 
 
+def _member_type(container: T.Type) -> Optional[T.Type]:
+    """The type of `x` in `x in container`, or None if it has no members."""
+    if isinstance(container, T.ListType):
+        return container.elem
+    if isinstance(container, T.DictType):
+        return container.key
+    return T.STRING if container is T.STRING else None
+
+
 def _because(ty: T.Type, part: T.Type) -> str:
     """Names the part of `ty` that an operation does not support."""
     return "" if part == ty else f": it contains `{part}`"
@@ -1075,6 +1084,32 @@ class Sema:
             return self._check_expr_expect(fn, left, locals_, rt), rt
         return self._check_operands(fn, left, right, locals_)
 
+    def _check_in(self, fn: A.FuncDef, expr: A.BinOp, locals_: Dict[str, T.Type]) -> T.Type:
+        """`x in c` and `x not in c` (spec 89): an element of a List, a key of
+        a Dict, or a substring."""
+        def fail(message: str, hint: Optional[str] = None) -> CompileError:
+            return CompileError(Diagnostic(self.filename, expr.line, expr.col, len(expr.op), message, help=hint))
+
+        if isinstance(expr.right, A.ListLit) and not _is_int_literal(expr.left) and not _needs_context(expr.left):
+            # `x in [1, 2]`: the literal's elements take the type of x.
+            lt = self._check_expr(fn, expr.left, locals_)
+            ct = self._check_expr_expect(fn, expr.right, locals_, T.list_of(lt))
+        else:
+            ct = self._check_expr(fn, expr.right, locals_)
+            want = _member_type(ct)
+            lt = (self._check_expr(fn, expr.left, locals_) if want is None
+                  else self._check_expr_expect(fn, expr.left, locals_, want))
+        want = _member_type(ct)
+        if want is None:
+            raise fail(f"`{expr.op}` needs a List, a Dict or a string on the right, found `{ct}`")
+        if lt != want:
+            raise fail(f"`{expr.op}` on `{ct}` needs `{want}` on the left, found `{lt}`",
+                       conversion_hint(want, lt))
+        bad = T.not_comparable(want)
+        if bad is not None:
+            raise fail(f"`{expr.op}` cannot compare `{want}`" + _because(want, bad))
+        return T.BOOL
+
     def _require_printable(self, ty: T.Type, problem: str, call: A.Call) -> None:
         bad = T.not_printable(ty)
         if bad is not None:
@@ -1828,6 +1863,8 @@ class Sema:
                                           f"internal: unknown unary op {expr.op}"))
         if isinstance(expr, A.BinOp):
             op = expr.op
+            if op in ("in", "not in"):
+                return self._check_in(fn, expr, locals_)
             lt, rt = (self._check_eq_operands if op in ("==", "!=") else self._check_operands)(
                 fn, expr.left, expr.right, locals_)
             if op == "+" and lt is T.STRING and rt is T.STRING:

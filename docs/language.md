@@ -1156,7 +1156,7 @@ Lower rows bind tighter.
 | 3 | `or` | left |
 | 4 | `and` | left |
 | 5 | `not` | prefix |
-| 6 | `==` `!=` `<` `<=` `>` `>=` | none (one per expression) |
+| 6 | `==` `!=` `<` `<=` `>` `>=` `in` `not in` | none (one per expression) |
 | 7 | `\|` | left |
 | 8 | `^` | left |
 | 9 | `&` | left |
@@ -1186,6 +1186,21 @@ Details: [spec 42](specs/42-checked-division.md)
 
 The result is a `bool`. The allowed types are in the table in
 [3.13](#313-equality-ordering-print); both sides must have the same type.
+
+`x in c` tests membership, and `x not in c` is its negation:
+
+| `c` | True when |
+|---|---|
+| `List[T]` | an element is equal to `x`. `T` must have `==`. The list is searched from the front |
+| `Dict[K, V]` | `x` is a key |
+| `string` | `x` is a substring; `""` is in every string |
+
+```rw
+if ext not in ["png", "jpg"] and "/" in path:
+    return None
+```
+
+Details: [spec 89](specs/89-in-operator.md)
 
 ### 5.4 Bitwise operators
 
@@ -1634,7 +1649,7 @@ All indices and lengths count bytes. "Whitespace" is ASCII whitespace
 | `str_slice(s: string, start: int, end: int) -> string` | bytes `[start, end)`. Both bounds are clamped to `[0, len(s)]`; `start >= end` gives `""`. Negative values do not count from the end |
 | `str_starts_with(s: string, prefix: string) -> bool` | |
 | `str_ends_with(s: string, suffix: string) -> bool` | |
-| `str_contains(s: string, sub: string) -> bool` | `str_find(s, sub) >= 0` |
+| `str_contains(s: string, sub: string) -> bool` | same as `sub in s` |
 | `str_split(s: string, sep: string) -> List[string]` | the pieces between occurrences of `sep`; `"a,,b"` gives `["a", "", "b"]`; an empty `sep` gives `[s]` |
 | `str_join(parts: List[string], sep: string) -> string` | the parts joined with `sep` between them |
 | `str_strip(s: string) -> string` | without leading and trailing whitespace |
@@ -1676,7 +1691,7 @@ Details: [spec 18](specs/18-string-search.md), [spec 28](specs/28-string-builtin
 |---|---|
 | `dict_new() -> Dict[K, V]` | an empty dict; the type comes from the expected type (an error without one) |
 | `dict_get(d: Dict[K, V], k: K) -> Option[V]` | the value, or `None` |
-| `dict_has(d: Dict[K, V], k: K) -> bool` | |
+| `dict_has(d: Dict[K, V], k: K) -> bool` | same as `k in d` |
 | `dict_remove(d: Dict[K, V], k: K) -> bool` | remove the key; `true` if it was present |
 | `dict_keys(d: Dict[K, V]) -> List[K]` | the keys in insertion order |
 | `dict_values(d: Dict[K, V]) -> List[V]` | the values in insertion order |
@@ -1975,7 +1990,7 @@ inference, no `for`, and so on).
 | Strings and Bytes | [07](specs/07-string-builtins.md), [08](specs/08-bytes-type.md), [18](specs/18-string-search.md), [28](specs/28-string-builtins.md), [55](specs/55-string-extras.md) |
 | Collections | [09](specs/09-list-type.md), [22](specs/22-generic-list.md), [29](specs/29-list-syntax.md), [31](specs/31-dict.md), [36](specs/36-dict-literals.md), [37](specs/37-tuples.md) |
 | Option / Result / match | [10](specs/10-option-type.md), [11](specs/11-result-type.md), [30](specs/30-generic-option-result.md), [38](specs/38-value-match.md), [74](specs/74-tuple-patterns.md), [75](specs/75-match-exhaustiveness.md), [77](specs/77-enums.md), [79](specs/79-error-handling.md), [87](specs/87-enum-payloads.md) |
-| Syntax | [13](specs/13-for-range-loop.md), [14](specs/14-ternary-expr.md), [27](specs/27-compound-assignment.md), [32](specs/32-local-inference.md), [34](specs/34-fstrings.md), [35](specs/35-constants.md), [41](specs/41-default-keyword-args.md), [47](specs/47-with-defer.md), [85](specs/85-multi-line-brackets.md) |
+| Syntax | [13](specs/13-for-range-loop.md), [14](specs/14-ternary-expr.md), [27](specs/27-compound-assignment.md), [32](specs/32-local-inference.md), [34](specs/34-fstrings.md), [35](specs/35-constants.md), [41](specs/41-default-keyword-args.md), [47](specs/47-with-defer.md), [85](specs/85-multi-line-brackets.md), [89](specs/89-in-operator.md) |
 | Records, function values, closures | [20](specs/20-records.md), [21](specs/21-function-values.md), [33](specs/33-methods.md), [71](specs/71-closures.md) |
 | Conversions and arithmetic | [26](specs/26-conversions.md), [42](specs/42-checked-division.md), [80](specs/80-sized-integers.md), [83](specs/83-overflow-arithmetic.md), [88](specs/88-structural-equality.md) |
 | C interop | [81](specs/81-extern-c.md) |
