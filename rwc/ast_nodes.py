@@ -557,18 +557,25 @@ class ValueMatch:
 
 @dataclass
 class SelectArm:
-    """One `case` of a select (spec 78): `case chan_recv(chan) [as bind]:`,
-    or the default `case _:` when chan is None."""
+    """One `case` of a select (specs 78 and 103): `chan_recv(chan) [as bind]`,
+    `chan_send(chan, value)` if value is set, `timeout(ms)` if timeout is set,
+    or the default `_`."""
     chan: Optional[Expr]
     bind: Optional[str]
     body: List["Stmt"]
     line: int
     col: int
+    value: Optional[Expr] = None
+    timeout: Optional[Expr] = None
+
+    @property
+    def is_default(self) -> bool:
+        return self.chan is None and self.timeout is None
 
 
 @dataclass
 class SelectStmt:
-    """`select:` over channel receives (spec 78)."""
+    """`select:` over channel operations (specs 78 and 103)."""
     arms: List[SelectArm]
     line: int
     col: int

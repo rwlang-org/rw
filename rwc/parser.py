@@ -843,8 +843,8 @@ class Parser:
         return A.MatchStmt(m.target, style, None, None, None, *found["Ok"], *found["Err"], m.line, m.col)
 
     def parse_select(self) -> A.SelectStmt:
-        """`select:` with `case chan_recv(e) [as name]:` arms and an optional
-        final `case _:` (spec 78)."""
+        """`select:` with arms `case chan_recv(e) [as name]:`, `case chan_send(e, v):`,
+        `case timeout(ms):`, and an optional final `case _:` (specs 78 and 103)."""
         kw = self.eat(TokenKind.IDENT)
         self.eat(TokenKind.COLON)
         self.eat(TokenKind.NEWLINE)
@@ -855,12 +855,14 @@ class Parser:
                 self.i += 1
                 continue
             case_tok = self.eat(TokenKind.KW_CASE, "`case` arm in select body")
-            if arms and arms[-1].chan is None:
+            if arms and arms[-1].is_default:
                 raise ParserError("`case _:` must be the last arm of a select",
                                   case_tok.line, case_tok.col, 4)
             t = self.cur
             chan: Optional[A.Expr] = None
             bind: Optional[str] = None
+            value: Optional[A.Expr] = None
+            timeout: Optional[A.Expr] = None
             if t.kind == TokenKind.IDENT and t.value == "_":
                 self.i += 1
             elif t.kind == TokenKind.IDENT and t.value == "chan_recv" and self.peek(1).kind == TokenKind.LPAREN:
@@ -869,16 +871,32 @@ class Parser:
                 self.eat(TokenKind.RPAREN, "')' after the channel")
                 if self.match(TokenKind.KW_AS):
                     bind = self.eat(TokenKind.IDENT, "name after 'as'").value
+            elif t.kind == TokenKind.IDENT and t.value == "chan_send" and self.peek(1).kind == TokenKind.LPAREN:
+                self.i += 2
+                chan = self.parse_expr()
+                self.eat(TokenKind.COMMA, "',' and the value to send")
+                value = self.parse_expr()
+                self.eat(TokenKind.RPAREN, "')' after the value")
+            elif t.kind == TokenKind.IDENT and t.value == "timeout" and self.peek(1).kind == TokenKind.LPAREN:
+                if any(a.timeout is not None for a in arms):
+                    raise ParserError("a select has at most one `timeout` case", t.line, t.col, len(t.value))
+                self.i += 2
+                timeout = self.parse_expr()
+                self.eat(TokenKind.RPAREN, "')' after the timeout")
             else:
-                raise ParserError("a select case must be `chan_recv(ch) as name` or `_`",
+                raise ParserError("a select case must be `chan_recv(ch) as name`, `chan_send(ch, v)`, "
+                                  "`timeout(ms)` or `_`",
                                   t.line, t.col, max(1, len(t.value)))
             self.eat(TokenKind.COLON, "':' after select case")
             self.eat(TokenKind.NEWLINE)
             body = self.parse_block()
-            arms.append(A.SelectArm(chan, bind, body, case_tok.line, case_tok.col))
+            arms.append(A.SelectArm(chan, bind, body, case_tok.line, case_tok.col, value, timeout))
         self.eat(TokenKind.DEDENT)
         if not any(a.chan is not None for a in arms):
-            raise ParserError("a select needs at least one `chan_recv` case", kw.line, kw.col, 6)
+            raise ParserError("a select needs at least one `chan_recv` or `chan_send` case", kw.line, kw.col, 6)
+        if arms[-1].is_default and any(a.timeout is not None for a in arms):
+            raise ParserError("a select with `case _:` never waits, so it cannot have a `timeout` case",
+                              kw.line, kw.col, 6)
         return A.SelectStmt(arms, kw.line, kw.col)
 
     # Compound assignment operator token -> the binary operator (spec 27).

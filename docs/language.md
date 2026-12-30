@@ -1633,10 +1633,10 @@ def main() -> int:
 - `for v in ch:` receives until the channel is closed and empty. `len(ch)` is
   the number of buffered values.
 - A blocked fiber parks, and its worker runs others. The main thread can send
-  and receive too. There is no send / receive with a timeout.
+  and receive too. For a limit on the wait, use `select` with `timeout`.
 
-`select` waits on several channels at once and runs the arm of the first one
-that can deliver:
+`select` waits for several channel operations at once, does the first one that can
+go ahead, and runs its arm:
 
 ```rw
 def worker(jobs: Channel[int], quit: Channel[int]) -> int:
@@ -1654,19 +1654,40 @@ def worker(jobs: Channel[int], quit: Channel[int]) -> int:
     return done
 ```
 
-- Each arm is `case chan_recv(ch) as name:`, where `name` is an
-  `Option[T]` exactly as `chan_recv(ch)` would return (`None` once the
-  channel is closed and drained). `as name` may be left out.
+- `case chan_recv(ch) as name:` receives. `name` is an `Option[T]` exactly as
+  `chan_recv(ch)` would return (`None` once the channel is closed and drained).
+  `as name` may be left out.
+- `case chan_send(ch, v):` sends `v`. If another arm runs, nothing was sent. Like
+  `chan_send`, it is a run-time error on a closed channel.
+- `case timeout(ms):` runs when no other arm could for `ms` milliseconds. With
+  `ms <= 0` the select does not wait. There is at most one.
 - An optional last `case _:` runs when no channel is ready; with it the
-  select never waits.
-- When several channels are ready, one is chosen at random. The channels may
-  have different element types.
+  select never waits. It excludes `timeout`.
+- When several cases are ready, one is chosen at random, whether it sends or
+  receives. The channels may have different element types.
+- The channels, values, and the timeout of all arms are evaluated first, in order.
 - A closed channel is always ready, so a loop that keeps selecting on it
   sees `None` again each time.
 - `select` is not a keyword; only a line that is exactly `select:` starts the
-  statement. There are no send cases.
+  statement.
 
-Details: [spec 44](specs/44-channels.md), [spec 78](specs/78-select.md)
+```rw
+def send_within(ch: Channel[int], v: int, ms: int) -> bool:
+    select:
+        case chan_send(ch, v):
+            return true
+        case timeout(ms):
+            return false
+
+def main() -> int:
+    ch: Channel[int] = chan_new(1)
+    print(send_within(ch, 1, 10))    # true
+    print(send_within(ch, 2, 10))    # false: the buffer is full
+    return 0
+```
+
+Details: [spec 44](specs/44-channels.md), [spec 78](specs/78-select.md),
+[spec 103](specs/103-select-send-timeout.md)
 
 ### 6.4 Mutex, RWLock, and CondVar
 
@@ -2242,7 +2263,7 @@ inference, no `for`, and so on).
 | Conversions and arithmetic | [26](specs/26-conversions.md), [42](specs/42-checked-division.md), [80](specs/80-sized-integers.md), [83](specs/83-overflow-arithmetic.md), [88](specs/88-structural-equality.md) |
 | C interop | [81](specs/81-extern-c.md) |
 | Modules | [17](specs/17-namespaced-imports.md), [54](specs/54-stdlib-bufio.md), [100](specs/100-alias-imports.md) |
-| Concurrency | [39](specs/39-sleep-and-clocks.md), [44](specs/44-channels.md), [45](specs/45-await-all-any.md), [46](specs/46-mutex.md), [76](specs/76-rwlock-condvar.md), [78](specs/78-select.md), [82](specs/82-cancel-timeout.md), [86](specs/86-spawn-any-call.md) |
+| Concurrency | [39](specs/39-sleep-and-clocks.md), [44](specs/44-channels.md), [45](specs/45-await-all-any.md), [46](specs/46-mutex.md), [76](specs/76-rwlock-condvar.md), [78](specs/78-select.md), [82](specs/82-cancel-timeout.md), [86](specs/86-spawn-any-call.md), [103](specs/103-select-send-timeout.md) |
 | I/O and networking | [12](specs/12-netpoller-tcp.md), [15](specs/15-file-io.md), [16](specs/16-async-file-io.md), [25](specs/25-blocking-fd-offload.md), [50](specs/50-dial-listen-open.md), [51](specs/51-io-errors.md), [52](specs/52-write-all.md), [53](specs/53-io-timeouts.md), [56](specs/56-socket-options.md), [69](specs/69-udp.md) |
 | OS, processes, file system | [40](specs/40-os-api.md), [43](specs/43-random.md), [57](specs/57-signals-graceful-shutdown.md), [59](specs/59-fs-path.md), [61](specs/61-process.md) |
 | Standard library and web | [58](specs/58-json.md), [60](specs/60-log.md), [62](specs/62-url-web-requests.md), [63](specs/63-web-static-middleware.md), [64](specs/64-web-keepalive.md), [65](specs/65-web-chunked-requests.md), [66](specs/66-template.md) |

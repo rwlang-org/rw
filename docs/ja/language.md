@@ -1592,10 +1592,11 @@ def main() -> int:
 - `for v in ch:` は閉じられて空になるまで受信します。`len(ch)` はバッファ
   中の値の数です。
 - ブロックするとファイバーは待機状態になり、ワーカーは他を実行します。
-  メインスレッドからも送受信できます。タイムアウト付きの送受信はありません。
+  メインスレッドからも送受信できます。待つ時間を限るには、`select` で
+  `timeout` を使います。
 
-`select` は複数のチャネルを同時に待ち、最初に受信できたチャネルの腕を
-実行します。
+`select` は複数の送受信を同時に待ち、最初に可能になったものを 1 つだけ行って、
+その腕を実行します。
 
 ```rw
 def worker(jobs: Channel[int], quit: Channel[int]) -> int:
@@ -1613,19 +1614,39 @@ def worker(jobs: Channel[int], quit: Channel[int]) -> int:
     return done
 ```
 
-- 各腕は `case chan_recv(ch) as name:` と書きます。`name` は
-  `chan_recv(ch)` が返すのと同じ `Option[T]` で、チャネルが閉じて空になると
-  `None` です。`as name` は省略できます。
-- 最後に `case _:` を置くと、受信できるチャネルがないときにその腕を実行
-  します。この場合 `select` は待ちません。
-- 複数のチャネルが受信できるときは、ランダムに 1 つ選びます。要素の型が
-  異なるチャネルを混ぜてもかまいません。
+- `case chan_recv(ch) as name:` は受信します。`name` は `chan_recv(ch)` が
+  返すのと同じ `Option[T]` で、チャネルが閉じて空になると `None` です。
+  `as name` は省略できます。
+- `case chan_send(ch, v):` は `v` を送信します。別の腕が実行されたときは、何も
+  送信されていません。閉じたチャネルでは `chan_send` と同じく実行時エラーです。
+- `case timeout(ms):` は、`ms` ミリ秒の間ほかの腕がどれも実行できなかったときに
+  実行します。`ms <= 0` なら待ちません。書けるのは 1 つまでです。
+- 最後に `case _:` を置くと、実行できる送受信がないときにその腕を実行
+  します。この場合 `select` は待たないので、`timeout` とは併用できません。
+- 複数の腕が実行できるときは、送信と受信の区別なくランダムに 1 つ選びます。
+  要素の型が異なるチャネルを混ぜてもかまいません。
+- すべての腕のチャネル、値、タイムアウトを、最初に上から順に評価します。
 - 閉じたチャネルは常に受信できる状態なので、ループで選び続けると毎回
   `None` が返ります。
 - `select` はキーワードではなく、`select:` だけの行が文の始まりになります。
-  送信の腕はありません。
 
-詳細: [spec 44](../specs/44-channels.md)、[spec 78](../specs/78-select.md)
+```rw
+def send_within(ch: Channel[int], v: int, ms: int) -> bool:
+    select:
+        case chan_send(ch, v):
+            return true
+        case timeout(ms):
+            return false
+
+def main() -> int:
+    ch: Channel[int] = chan_new(1)
+    print(send_within(ch, 1, 10))    # true
+    print(send_within(ch, 2, 10))    # false: バッファが満杯
+    return 0
+```
+
+詳細: [spec 44](../specs/44-channels.md)、[spec 78](../specs/78-select.md)、
+[spec 103](../specs/103-select-send-timeout.md)
 
 ### 6.4 Mutex、RWLock、CondVar
 
@@ -2196,7 +2217,7 @@ def test_add() -> void:
 | 変換と演算 | [26](../specs/26-conversions.md), [42](../specs/42-checked-division.md), [80](../specs/80-sized-integers.md), [83](../specs/83-overflow-arithmetic.md), [88](../specs/88-structural-equality.md) |
 | C との連携 | [81](../specs/81-extern-c.md) |
 | モジュール | [17](../specs/17-namespaced-imports.md), [54](../specs/54-stdlib-bufio.md), [100](../specs/100-alias-imports.md) |
-| 並行処理 | [39](../specs/39-sleep-and-clocks.md), [44](../specs/44-channels.md), [45](../specs/45-await-all-any.md), [46](../specs/46-mutex.md), [76](../specs/76-rwlock-condvar.md), [78](../specs/78-select.md), [82](../specs/82-cancel-timeout.md), [86](../specs/86-spawn-any-call.md) |
+| 並行処理 | [39](../specs/39-sleep-and-clocks.md), [44](../specs/44-channels.md), [45](../specs/45-await-all-any.md), [46](../specs/46-mutex.md), [76](../specs/76-rwlock-condvar.md), [78](../specs/78-select.md), [82](../specs/82-cancel-timeout.md), [86](../specs/86-spawn-any-call.md), [103](../specs/103-select-send-timeout.md) |
 | I/O とネットワーク | [12](../specs/12-netpoller-tcp.md), [15](../specs/15-file-io.md), [16](../specs/16-async-file-io.md), [25](../specs/25-blocking-fd-offload.md), [50](../specs/50-dial-listen-open.md), [51](../specs/51-io-errors.md), [52](../specs/52-write-all.md), [53](../specs/53-io-timeouts.md), [56](../specs/56-socket-options.md), [69](../specs/69-udp.md) |
 | OS・プロセス・ファイルシステム | [40](../specs/40-os-api.md), [43](../specs/43-random.md), [57](../specs/57-signals-graceful-shutdown.md), [59](../specs/59-fs-path.md), [61](../specs/61-process.md) |
 | 標準ライブラリ・Web | [58](../specs/58-json.md), [60](../specs/60-log.md), [62](../specs/62-url-web-requests.md), [63](../specs/63-web-static-middleware.md), [64](../specs/64-web-keepalive.md), [65](../specs/65-web-chunked-requests.md), [66](../specs/66-template.md) |
