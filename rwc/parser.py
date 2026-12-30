@@ -734,7 +734,40 @@ class Parser:
             return A.ForEach(names, iterable, body, kw.line, kw.col)
         if len(names) > 1:
             raise ParserError("range() gives one value at a time; it cannot be unpacked", kw.line, kw.col)
-        # range header: the identifier `range` followed by ( args )
+        start, stop, step = self._parse_range(kw)
+        self.eat(TokenKind.COLON, "':' after for header")
+        self.eat(TokenKind.NEWLINE)
+        body = self.parse_block()
+        return A.For(var_tok.value, start, stop, step, body, kw.line, kw.col)
+
+    def _parse_comprehension(self, elem: A.Expr, lb: Token) -> A.ListComp:
+        """`for a, b in iterable [if cond]]` after the element (spec 102)."""
+        kw = self.eat(TokenKind.KW_FOR)
+        names = [self.eat(TokenKind.IDENT, "loop variable name").value]
+        while self.match(TokenKind.COMMA):
+            names.append(self.eat(TokenKind.IDENT, "loop variable name").value)
+        self.eat(TokenKind.KW_IN, "'in' after for variable")
+        iterable: A.Expr
+        if (self.cur.kind == TokenKind.IDENT and self.cur.value == "range"
+                and self.peek(1).kind == TokenKind.LPAREN):
+            if len(names) > 1:
+                raise ParserError("range() gives one value at a time; it cannot be unpacked", kw.line, kw.col)
+            iterable = A.RangeExpr(*self._parse_range(kw), kw.line, kw.col)
+        else:
+            iterable = self.parse_or()   # not a ternary: `if` starts the filter
+        cond = self.parse_or() if self.match(TokenKind.KW_IF) else None
+        if self.cur.kind == TokenKind.KW_FOR:
+            raise ParserError("a comprehension has one `for`; use a loop for more",
+                              self.cur.line, self.cur.col, 3)
+        if self.cur.kind == TokenKind.KW_IF:
+            raise ParserError("a comprehension has one `if`; join the conditions with `and`",
+                              self.cur.line, self.cur.col, 2)
+        self.eat(TokenKind.RBRACK, "']' to close the comprehension")
+        loop = A.ForEach(names, iterable, [A.CompAppend(elem, cond, lb.line, lb.col)], kw.line, kw.col)
+        return A.ListComp(elem, cond, loop, lb.line, lb.col)
+
+    def _parse_range(self, kw: Token) -> "tuple[A.Expr, A.Expr, A.Expr]":
+        """`range(...)` in a `for`, as (start, stop, step)."""
         self.i += 1  # consume `range`
         self.eat(TokenKind.LPAREN, "'(' after range")
         args: List[A.Expr] = []
@@ -759,10 +792,7 @@ class Parser:
             step: A.Expr = args[2]
         else:
             step = A.IntLit(1, kw.line, kw.col)
-        self.eat(TokenKind.COLON, "':' after for header")
-        self.eat(TokenKind.NEWLINE)
-        body = self.parse_block()
-        return A.For(var_tok.value, start, stop, step, body, kw.line, kw.col)
+        return start, stop, step
 
     def parse_match(self) -> A.Stmt:
         kw = self.eat(TokenKind.KW_MATCH)
@@ -1431,6 +1461,9 @@ class Parser:
                     keys.append(self.parse_expr())
                     self.eat(TokenKind.COLON, "':' between a dict key and its value")
                     values.append(self.parse_expr())
+                    if self.cur.kind == TokenKind.KW_FOR:
+                        raise ParserError("there are no dict comprehensions; fill the dict in a loop",
+                                          self.cur.line, self.cur.col, 3)
                     if not self._next_item(TokenKind.RBRACE):
                         break
             self.eat(TokenKind.RBRACE, "'}' to close the dict")
@@ -1441,6 +1474,8 @@ class Parser:
             elems: List[A.Expr] = []
             if self.cur.kind != TokenKind.RBRACK:
                 elems.append(self.parse_expr())
+                if self.cur.kind == TokenKind.KW_FOR:
+                    return self._parse_comprehension(elems[0], t)
                 while self._next_item(TokenKind.RBRACK):
                     elems.append(self.parse_expr())
             self.eat(TokenKind.RBRACK, "']' to close the list")

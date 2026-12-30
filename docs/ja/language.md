@@ -406,8 +406,29 @@ def main() -> int:
     return 0
 ```
 
+**内包表記**
+
+`[e for x in xs]` は各 `x` に対する `e` を並べた新しいリストです。
+`[e for x in xs if cond]` は `cond` が真のものだけを並べます。
+
+```rw
+def main() -> int:
+    ages = {"ann": 31, "bob": 17}
+    print([n * n for n in range(1, 4)])                        # [1, 4, 9]
+    print([name for name, age in dict_items(ages) if age > 18]) # ["ann"]
+    return 0
+```
+
+- `in` の後には、`range(...)` を含めて `for` が受け付けるもの
+  （[4.8](#48-for)）をすべて書けます。
+- 変数は角括弧の中だけで有効で、外側にある同じ名前の変数を隠します。
+- `for` は 1 つ、`if` は 1 つまでです。入れ子のリストは、内包表記を要素にして
+  `[[x * y for x in xs] for y in ys]` と書きます。
+- リストをその場で伸ばすので、ループで `list_push` を呼ぶよりずっと速くなります。
+- dict の内包表記はありません。
+
 詳細: [spec 09](../specs/09-list-type.md)、[spec 22](../specs/22-generic-list.md)、
-[spec 29](../specs/29-list-syntax.md)
+[spec 29](../specs/29-list-syntax.md)、[spec 102](../specs/102-list-comprehensions.md)
 
 ### 3.5 Dict[K, V]
 
@@ -2168,7 +2189,7 @@ def test_add() -> void:
 | 全体・MVP | [01](../specs/01-overview.md), [02](../specs/02-syntax-and-types.md), [03](../specs/03-runtime-and-irgen.md), [04](../specs/04-diagnostics-and-testing.md) |
 | ファイバーとスケジューラ | [05](../specs/05-fibers.md), [06](../specs/06-scheduler-mn.md), [19](../specs/19-fiber-lifecycle.md), [23](../specs/23-preemption.md), [24](../specs/24-park-after-save.md) |
 | 文字列と Bytes | [07](../specs/07-string-builtins.md), [08](../specs/08-bytes-type.md), [18](../specs/18-string-search.md), [28](../specs/28-string-builtins.md), [55](../specs/55-string-extras.md), [94](../specs/94-bytes-operations.md) |
-| コレクション | [09](../specs/09-list-type.md), [22](../specs/22-generic-list.md), [29](../specs/29-list-syntax.md), [31](../specs/31-dict.md), [36](../specs/36-dict-literals.md), [37](../specs/37-tuples.md), [90](../specs/90-dict-keys.md) |
+| コレクション | [09](../specs/09-list-type.md), [22](../specs/22-generic-list.md), [29](../specs/29-list-syntax.md), [31](../specs/31-dict.md), [36](../specs/36-dict-literals.md), [37](../specs/37-tuples.md), [90](../specs/90-dict-keys.md), [102](../specs/102-list-comprehensions.md) |
 | Option / Result / match | [10](../specs/10-option-type.md), [11](../specs/11-result-type.md), [30](../specs/30-generic-option-result.md), [38](../specs/38-value-match.md), [74](../specs/74-tuple-patterns.md), [75](../specs/75-match-exhaustiveness.md), [77](../specs/77-enums.md), [79](../specs/79-error-handling.md), [87](../specs/87-enum-payloads.md), [96](../specs/96-if-case-unwrap.md) |
 | 構文 | [13](../specs/13-for-range-loop.md), [14](../specs/14-ternary-expr.md), [27](../specs/27-compound-assignment.md), [32](../specs/32-local-inference.md), [34](../specs/34-fstrings.md), [35](../specs/35-constants.md), [41](../specs/41-default-keyword-args.md), [47](../specs/47-with-defer.md), [85](../specs/85-multi-line-brackets.md), [89](../specs/89-in-operator.md), [91](../specs/91-for-unpacking.md), [92](../specs/92-format-specs.md), [93](../specs/93-string-literals.md), [95](../specs/95-panic-never.md), [97](../specs/97-constant-expressions.md), [99](../specs/99-iterators.md), [101](../specs/101-small-syntax.md) |
 | レコード・関数値・クロージャ | [20](../specs/20-records.md), [21](../specs/21-function-values.md), [33](../specs/33-methods.md), [71](../specs/71-closures.md), [98](../specs/98-record-extras.md) |

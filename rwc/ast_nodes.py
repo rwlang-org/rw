@@ -252,6 +252,27 @@ class ListLit:
 
 
 @dataclass
+class RangeExpr:
+    """`range(start, stop, step)` as the iterable of a comprehension (spec 102)."""
+    start: "Expr"
+    stop: "Expr"
+    step: "Expr"
+    line: int
+    col: int
+
+
+@dataclass
+class ListComp:
+    """`[elem for names in iterable if cond]` (spec 102). The body of `loop` is
+    one CompAppend."""
+    elem: "Expr"
+    cond: Optional["Expr"]
+    loop: "ForEach"
+    line: int
+    col: int
+
+
+@dataclass
 class KeywordArg:
     """`name=value` in a call's argument list (spec 41). Sema replaces the
     call's arguments with the bound positional list before type checking."""
@@ -356,7 +377,7 @@ Expr = Union[
     SomeExpr, NoneExpr,
     OkExpr, ErrExpr,
     FieldAccess, CallValue, ListLit, Index, Slice, DictLit, TupleLit, KeywordArg, Lambda, FormatExpr,
-    ConstValue,
+    ConstValue, RangeExpr, ListComp,
 ]
 
 
@@ -456,6 +477,16 @@ class ForEach:
     names: List[str]
     iterable: Expr
     body: List["Stmt"]
+    line: int
+    col: int
+
+
+@dataclass
+class CompAppend:
+    """Append `elem` to the list the innermost comprehension builds, if `cond`
+    holds (spec 102). Only the parser makes these."""
+    elem: Expr
+    cond: Optional[Expr]
     line: int
     col: int
 
@@ -603,6 +634,7 @@ class LocalFunc:
 Stmt = Union[
     VarDecl, Assign, ExprStmt, Return, If, While, For, MatchStmt, Break, Continue, Assert,
     FieldAssign, ForEach, IndexAssign, TupleAssign, ValueMatch, SelectStmt, Defer, With, LocalFunc,
+    CompAppend,
 ]
 
 

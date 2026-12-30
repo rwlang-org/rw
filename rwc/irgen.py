@@ -382,6 +382,8 @@ class IRGen:
             m, ir.FunctionType(ir.VoidType(), [list_ptr]), "rw_list_new")
         self._rw_list_push = ir.Function(
             m, ir.FunctionType(ir.VoidType(), [list_ptr, list_ptr, I8P, I64]), "rw_list_push")
+        self._rw_list_append = ir.Function(
+            m, ir.FunctionType(ir.VoidType(), [list_ptr, I8P, I64, I8]), "rw_list_append")
         self._rw_list_at = ir.Function(
             m, ir.FunctionType(ir.VoidType(), [I8P, list_ptr, I64, I64]), "rw_list_at")
         # Dict[K, V] (spec 31): keys and values by pointer.
@@ -625,6 +627,9 @@ class IRGen:
             slot = ctx.locals[stmt.name]
             val = self._emit_expr(stmt.value, ctx)
             b.store(val, slot)
+            return
+        if isinstance(stmt, A.CompAppend):
+            self._emit_comp_append(stmt, ctx)
             return
         if isinstance(stmt, A.ForEach):
             self._emit_foreach(stmt, ctx)
@@ -1372,8 +1377,11 @@ class IRGen:
         """for var in <list|string>: an index loop over a value evaluated
         once; `continue` goes to the increment."""
         b = ctx.builder
-        it_ty = self.sema.expr_types[id(stmt.iterable)]
+        it_ty = self.sema.expr_types.get(id(stmt.iterable))
         elem_ty = self.sema.foreach_types[id(stmt)]
+        if isinstance(stmt.iterable, A.RangeExpr):
+            self._emit_range_foreach(stmt, stmt.iterable, ctx)
+            return
         it_val = self._emit_expr(stmt.iterable, ctx)
         if isinstance(it_ty, T.ChannelType):
             self._emit_chan_foreach(stmt, ctx, it_val, it_ty)
@@ -1498,6 +1506,56 @@ class IRGen:
             b.branch(cond_bb)
         b.position_at_end(end_bb)
 
+    def _emit_range_foreach(self, stmt: A.ForEach, rng: A.RangeExpr, ctx: "FunctionCtx") -> None:
+        """`for x in range(...)` in a comprehension (spec 102)."""
+        b = ctx.builder
+        start, stop, step = (self._emit_expr(e, ctx) for e in (rng.start, rng.stop, rng.step))
+        slot = ctx.alloca(I64)
+        b.store(start, slot)
+        cond_bb, body_bb, update_bb, end_bb = (
+            ctx.function.append_basic_block(f"range.{n}") for n in ("cond", "body", "update", "end"))
+        b.branch(cond_bb)
+        b.position_at_end(cond_bb)
+        self._emit_safepoint(ctx)
+        i = b.load(slot)
+        zero = ir.Constant(I64, 0)
+        up = b.and_(b.icmp_signed(">", step, zero), b.icmp_signed("<", i, stop))
+        down = b.and_(b.icmp_signed("<", step, zero), b.icmp_signed(">", i, stop))
+        b.cbranch(b.or_(up, down), body_bb, end_bb)
+        b.position_at_end(body_bb)
+        self._emit_foreach_body(stmt, i, T.INT, (update_bb, end_bb), ctx)
+        if not b.block.is_terminated:
+            b.branch(update_bb)
+        b.position_at_end(update_bb)
+        b.store(b.add(i, step), slot)
+        b.branch(cond_bb)
+        b.position_at_end(end_bb)
+
+    def _emit_list_comp(self, expr: A.ListComp, ctx: "FunctionCtx") -> ir.Value:
+        """The loop of a comprehension, appending to a list no one else sees."""
+        out = ctx.alloca(RW_LIST_INT_TY)
+        ctx.builder.store(ir.Constant(RW_LIST_INT_TY, None), out)
+        ctx.comp_lists.append(out)
+        self._emit_foreach(expr.loop, ctx)
+        ctx.comp_lists.pop()
+        return ctx.builder.load(out)
+
+    def _emit_comp_append(self, stmt: A.CompAppend, ctx: "FunctionCtx") -> None:
+        b = ctx.builder
+        next_bb = None
+        if stmt.cond is not None:
+            keep_bb, next_bb = (ctx.function.append_basic_block(f"comp.{n}") for n in ("keep", "next"))
+            b.cbranch(b.icmp_unsigned("!=", self._emit_expr(stmt.cond, ctx), ir.Constant(I8, 0)), keep_bb, next_bb)
+            b.position_at_end(keep_bb)
+        ty = self.sema.expr_types[id(stmt.elem)]
+        out = ctx.comp_lists[-1]
+        elem = self._spill(ctx, self._emit_expr(stmt.elem, ctx), ty)
+        atomic = T.is_integer(ty) or ty is T.FLOAT or ty is T.BOOL
+        b.call(self._rw_list_append, [out, elem, self._sizeof(llvm_type_of(ty), b), ir.Constant(I8, int(atomic))])
+        if next_bb is not None:
+            b.branch(next_bb)
+            b.position_at_end(next_bb)
+
     def _emit_next_foreach(self, stmt: A.ForEach, ctx: "FunctionCtx", rec: ir.Value,
                            cls: T.ClassType) -> None:
         """for x in <record>: call its `next` until that gives None (spec 99)."""
@@ -1593,6 +1651,8 @@ class IRGen:
             return b.extract_value(self._emit_expr(expr.obj, ctx), self.sema.tuple_index[id(expr)])
         if isinstance(expr, A.ListLit):
             return self._emit_list_lit(expr, ctx)
+        if isinstance(expr, A.ListComp):
+            return self._emit_list_comp(expr, ctx)
         if isinstance(expr, A.DictLit):
             # rw_dict_new, then one rw_dict_set per entry (spec 36).
             dt = self.sema.expr_types[id(expr)]
@@ -2892,6 +2952,8 @@ class FunctionCtx:
         # or ("with", (value, type), depth), where depth is len(loop_stack)
         # when pushed. Emitted before return / break / continue leaves them.
         self.cleanups: list = []
+        # The lists under construction by comprehensions (spec 102), innermost last.
+        self.comp_lists: List[ir.AllocaInstr] = []
 
     def alloca(self, ty: ir.Type, name: str = "") -> ir.AllocaInstr:
         """Allocate a stack slot at the start of the entry block. An alloca
