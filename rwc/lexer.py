@@ -15,6 +15,8 @@ Errors are raised as LexerError carrying file/line/col for diagnostics.
 
 from __future__ import annotations
 
+import os
+import re
 from dataclasses import dataclass
 from typing import List, Optional, Tuple
 from enum import Enum, auto
@@ -186,6 +188,44 @@ class Token:
         return f"Token({self.kind.name}, {self.value!r}, {self.line}:{self.col})"
 
 
+_HEX_ESCAPE = re.compile(r"\\x([0-9a-fA-F]{2})")
+_UNICODE_ESCAPE = re.compile(r"\\u\{([0-9a-fA-F]{1,6})\}")
+
+
+def _dedent(items: List[Tuple[str, str, int, int]]) -> List[Tuple[str, str, int, int]]:
+    """The items of a triple-quoted literal without the indentation of the source
+    (spec 93). When the text starts on the line after the opening quotes, that
+    line break goes, and so does the indentation common to all lines that are
+    not blank and to the closing quotes. Only blanks written as such count, not
+    escapes."""
+    def is_src(item: Tuple[str, str, int, int], chars: str) -> bool:
+        return item[0] == "src" and item[1] in chars
+
+    if not items or not is_src(items[0], "\n"):
+        return items
+    lines: List[List[Tuple[str, str, int, int]]] = [[]]
+    for item in items[1:]:
+        lines[-1].append(item)
+        if is_src(item, "\n"):
+            lines.append([])
+    margin: Optional[str] = None
+    for n, ln in enumerate(lines):
+        k = 0
+        while k < len(ln) and is_src(ln[k], " \t"):
+            k += 1
+        blank = k == len(ln) or is_src(ln[k], "\n")
+        if blank and n < len(lines) - 1:
+            lines[n] = ln[k:]
+            continue
+        indent = "".join(text for _, text, _, _ in ln[:k])
+        margin = indent if margin is None else os.path.commonprefix([margin, indent])
+        if blank:
+            lines[n] = ln[:0]   # only the closing quotes
+    width = len(margin or "")
+    return [item for ln in lines
+            for item in (ln[width:] if ln and not is_src(ln[0], "\n") else ln)]
+
+
 class LexerError(Exception):
     def __init__(self, message: str, line: int, col: int, length: int = 1) -> None:
         super().__init__(message)
@@ -323,14 +363,12 @@ class Lexer:
                 self._advance()
                 continue
             start_line, start_col = self.line, self.col
-            if ch == "f" and self._peek(1) == '"':
-                self._read_fstring(start_line, start_col)
+            if ch == '"' or (ch in "fr" and self._peek(1) == '"'):
+                self._read_string(start_line, start_col)
             elif ch.isalpha() or ch == "_":
                 self._read_ident(start_line, start_col)
             elif ch.isdigit():
                 self._read_number(start_line, start_col)
-            elif ch == '"':
-                self._read_string(start_line, start_col)
             else:
                 self._track_bracket(ch, start_line, start_col)
                 self._read_operator(start_line, start_col)
@@ -462,135 +500,133 @@ class Lexer:
 
     _ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "\\": "\\", '"': '"', "0": "\0"}
 
-    def _read_fstring(self, line: int, col: int) -> None:
-        """f"text {expr} text" (spec 34). `{{` and `}}` are literal braces.
-        Inside `{...}`, nested brackets and string literals are skipped over,
-        so `f"{d["a"]}"` works."""
-        self._advance()  # f
-        self._advance()  # opening quote
+    def _read_string(self, line: int, col: int) -> None:
+        """A string literal: `"..."` on one line or in triple quotes over
+        several, with an optional prefix `f` (spec 34) or `r` (spec 93)."""
+        prefix = "" if self.source[self.i] == '"' else self._advance()
+        triple = self.source.startswith('"""', self.i)
+        quote = '"""' if triple else '"'
+        self._skip(len(quote))
+        # What the literal is made of: ("src", char) as written, ("esc", char)
+        # from an escape, and ("expr" | "spec", source) of an f-string.
+        items: List[Tuple[str, str, int, int]] = []
+        while not self.source.startswith(quote, self.i):
+            if self.i >= len(self.source) or (self.source[self.i] == "\n" and not triple):
+                raise LexerError("unterminated f-string" if prefix == "f" else "unterminated string literal",
+                                 line, col, len(prefix + quote))
+            c, at = self.source[self.i], (self.line, self.col)
+            if c == "\\" and prefix != "r":
+                items.append(("esc", self._read_escape(), *at))
+            elif prefix == "f" and c in "{}" and self._peek(1) == c:
+                self._skip(2)
+                items.append(("src", c, *at))
+            elif prefix == "f" and c == "}":
+                raise LexerError("single '}' in f-string (use '}}')", *at, 1)
+            elif prefix == "f" and c == "{":
+                items.extend(self._read_placeholder())
+            else:
+                items.append(("src", self._advance(), *at))
+        self._skip(len(quote))
+        if triple:
+            items = _dedent(items)
+        if prefix != "f":
+            self.tokens.append(Token(TokenKind.STRING, "".join(text for _, text, _, _ in items), line, col))
+            return
         parts: List[Tuple[str, str, int, int]] = []
-        lit: list[str] = []
-        lit_line, lit_col = self.line, self.col
-
-        def flush() -> None:
-            if lit:
-                parts.append(("lit", "".join(lit), lit_line, lit_col))
-                lit.clear()
-
-        while True:
-            if self.i >= len(self.source) or self.source[self.i] == "\n":
-                raise LexerError("unterminated f-string", line, col, 2)
-            c = self.source[self.i]
-            if c == '"':
-                self._advance()
-                break
-            if c == "{" and self._peek(1) == "{":
-                lit.append("{")
-                self._advance()
-                self._advance()
-                continue
-            if c == "}" and self._peek(1) == "}":
-                lit.append("}")
-                self._advance()
-                self._advance()
-                continue
-            if c == "}":
-                raise LexerError("single '}' in f-string (use '}}')", self.line, self.col, 1)
-            if c == "{":
-                flush()
-                self._advance()
-                e_line, e_col = self.line, self.col
-                depth = 0
-                src: list[str] = []
-                spec: Optional[Tuple[str, str, int, int]] = None
-                while True:
-                    if self.i >= len(self.source) or self.source[self.i] == "\n":
-                        raise LexerError("unterminated '{' in f-string", e_line, e_col - 1, 1)
-                    d = self.source[self.i]
-                    if d == "}" and depth == 0:
-                        self._advance()
-                        break
-                    if d == ":" and depth == 0:
-                        self._advance()
-                        s_line, s_col, start = self.line, self.col, self.i
-                        while self.i < len(self.source) and self.source[self.i] not in '"\n}':
-                            if self.source[self.i] == "{":
-                                raise LexerError("a format spec cannot contain `{`", self.line, self.col, 1)
-                            self._advance()
-                        spec = ("spec", self.source[start:self.i], s_line, s_col)
-                        continue   # at `}`, or an unterminated `{`
-                    if spec is not None:   # stopped at a quote
-                        raise LexerError("unterminated '{' in f-string", e_line, e_col - 1, 1)
-                    if d in "([{":
-                        depth += 1
-                    elif d in ")]}":
-                        depth -= 1
-                    elif d == '"':
-                        # Copy a nested string literal verbatim.
-                        src.append(d)
-                        self._advance()
-                        while self.i < len(self.source) and self.source[self.i] not in '"\n':
-                            if self.source[self.i] == "\\":
-                                src.append(self.source[self.i])
-                                self._advance()
-                            src.append(self.source[self.i])
-                            self._advance()
-                        if self.i >= len(self.source) or self.source[self.i] != '"':
-                            # Most likely a missing `}` before the closing quote.
-                            raise LexerError("unterminated '{' in f-string", e_line, e_col - 1, 1)
-                    src.append(self.source[self.i])
-                    self._advance()
-                text = "".join(src)
-                if not text.strip():
-                    raise LexerError("empty expression in f-string", e_line, e_col - 1, 2)
-                parts.append(("expr", text, e_line, e_col))
-                if spec is not None:
-                    parts.append(spec)
-                lit_line, lit_col = self.line, self.col
-                continue
-            if c == "\\":
-                self._advance()
-                esc = self.source[self.i] if self.i < len(self.source) else ""
-                if esc not in self._ESCAPES:
-                    raise LexerError(f"unknown escape sequence: \\{esc}", self.line, self.col - 1, 2)
-                lit.append(self._ESCAPES[esc])
-                self._advance()
-                continue
-            if not lit:
-                lit_line, lit_col = self.line, self.col
-            lit.append(c)
-            self._advance()
-        flush()
+        for kind, text, t_line, t_col in items:
+            if kind in ("expr", "spec"):
+                parts.append((kind, text, t_line, t_col))
+            elif parts and parts[-1][0] == "lit":
+                parts[-1] = ("lit", parts[-1][1] + text, *parts[-1][2:])
+            else:
+                parts.append(("lit", text, t_line, t_col))
         self.tokens.append(Token(TokenKind.FSTRING, "", line, col, parts=parts))
 
-    def _read_string(self, line: int, col: int) -> None:
-        # Consume opening quote
+    def _skip(self, n: int) -> None:
+        for _ in range(n):
+            self._advance()
+
+    def _read_escape(self) -> str:
+        """The character an escape stands for, with the cursor at the `\\`."""
+        line, col, start = self.line, self.col, self.i
         self._advance()
-        chars: list[str] = []
+        esc = self.source[self.i] if self.i < len(self.source) else ""
+        if esc in self._ESCAPES and esc:
+            self._advance()
+            return self._ESCAPES[esc]
+        if esc == "x":
+            m = _HEX_ESCAPE.match(self.source, start)
+            if m is None:
+                raise LexerError("`\\x` needs two hexadecimal digits", line, col, 2)
+            code = int(m[1], 16)
+            if code > 0x7F:
+                raise LexerError(f"`{m[0]}` is not ASCII; write the character as `\\u{{{code:x}}}`", line, col, 4)
+        elif esc == "u":
+            m = _UNICODE_ESCAPE.match(self.source, start)
+            if m is None:
+                raise LexerError("`\\u` needs 1 to 6 hexadecimal digits in braces, like `\\u{1F600}`", line, col, 2)
+            code = int(m[1], 16)
+            if code > 0x10FFFF or 0xD800 <= code <= 0xDFFF:
+                raise LexerError(f"`{m[0]}` is not a Unicode character", line, col, len(m[0]))
+        else:
+            raise LexerError(f"unknown escape sequence: \\{esc}" if esc != "\n"
+                             else "a line cannot end with `\\` in a string", line, col, 2 if esc != "\n" else 1)
+        self._skip(len(m[0]) - 1)
+        return chr(code)
+
+    def _read_placeholder(self) -> List[Tuple[str, str, int, int]]:
+        """`{expr}` or `{expr:spec}` of an f-string, with the cursor at `{`.
+        Nested brackets and string literals are skipped over, so
+        `f"{d["a"]}"` works."""
+        def unterminated() -> LexerError:
+            return LexerError("unterminated '{' in f-string", e_line, e_col - 1, 1)
+
+        self._advance()
+        e_line, e_col = self.line, self.col
+        depth = 0
+        src: list[str] = []
+        spec: Optional[Tuple[str, str, int, int]] = None
         while True:
             if self.i >= len(self.source) or self.source[self.i] == "\n":
-                raise LexerError("unterminated string literal", line, col, 1)
-            c = self.source[self.i]
-            if c == '"':
+                raise unterminated()
+            d = self.source[self.i]
+            if d == "}" and depth == 0:
                 self._advance()
                 break
-            if c == "\\":
+            if d == ":" and depth == 0:
                 self._advance()
-                if self.i >= len(self.source):
-                    raise LexerError("unterminated string literal", line, col, 1)
-                esc = self.source[self.i]
+                s_line, s_col, start = self.line, self.col, self.i
+                while self.i < len(self.source) and self.source[self.i] not in '"\n}':
+                    if self.source[self.i] == "{":
+                        raise LexerError("a format spec cannot contain `{`", self.line, self.col, 1)
+                    self._advance()
+                spec = ("spec", self.source[start:self.i], s_line, s_col)
+                continue   # at `}`, or an unterminated `{`
+            if spec is not None:   # stopped at a quote
+                raise unterminated()
+            if d in "([{":
+                depth += 1
+            elif d in ")]}":
+                depth -= 1
+            elif d == '"':
+                # Copy a nested string literal verbatim.
+                src.append(d)
                 self._advance()
-                mapping = {"n": "\n", "t": "\t", "r": "\r", "\\": "\\", '"': '"', "0": "\0"}
-                if esc in mapping:
-                    chars.append(mapping[esc])
-                else:
-                    raise LexerError(
-                        f"unknown escape sequence: \\{esc}", self.line, self.col - 1, 2
-                    )
-            else:
-                chars.append(c)
-                self._advance()
-        self.tokens.append(Token(TokenKind.STRING, "".join(chars), line, col))
+                while self.i < len(self.source) and self.source[self.i] not in '"\n':
+                    if self.source[self.i] == "\\":
+                        src.append(self.source[self.i])
+                        self._advance()
+                    src.append(self.source[self.i])
+                    self._advance()
+                if self.i >= len(self.source) or self.source[self.i] != '"':
+                    # Most likely a missing `}` before the closing quote.
+                    raise unterminated()
+            src.append(self.source[self.i])
+            self._advance()
+        text = "".join(src)
+        if not text.strip():
+            raise LexerError("empty expression in f-string", e_line, e_col - 1, 2)
+        return [("expr", text, e_line, e_col)] + ([spec] if spec is not None else [])
 
     def _read_operator(self, line: int, col: int) -> None:
         ch = self.source[self.i]

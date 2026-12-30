@@ -1,0 +1,34 @@
+# Escapes, raw strings and multi-line strings (spec 93).
+def usage(name: string) -> string:
+    return f"""
+        Usage: {name} [options]
+
+          -h    show this text
+          -v    {"print more"}\tand {{braces}}
+        """
+
+def main() -> int:
+    print("\x41\x7e \u{e9} \u{65e5}\u{672c} \u{1F600}")
+    print(len("\x1b[0m"))
+    print(r"C:\new\table \d+ {x}")
+
+    print("[" + usage("rw") + "]")
+    print("""one
+  two "quoted" and ""doubled""
+three""")
+
+    # The closing quotes on the last line of text: no line break at the end.
+    print("""
+        a
+          b
+        c""" + "|")
+    # The closing quotes further left keep the difference.
+    print("""
+        a
+      """ + "|")
+    print(r"""
+        \d+ "x"
+        \n
+        """)
+    print("""""" == "")
+    return 0

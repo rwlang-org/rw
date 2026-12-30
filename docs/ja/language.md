@@ -199,9 +199,9 @@ Some None Ok Err
 
 **文字列**（`string`）
 
-二重引用符で囲みます。単一引用符、三重引用符、raw 文字列はありません。
-文字列は 1 行で閉じなければなりません。使えるエスケープは次の 6 つだけで、
-それ以外はエラーです。
+二重引用符で囲みます。単一引用符の文字列はありません。三重引用符（後述）を
+使わない限り、文字列は 1 行で閉じなければなりません。使えるエスケープは
+次のものだけで、それ以外はエラーです。
 
 | エスケープ | 意味 |
 |---|---|
@@ -211,6 +211,26 @@ Some None Ok Err
 | `\\` | バックスラッシュ |
 | `\"` | 二重引用符 |
 | `\0` | NUL バイト |
+| `\x1b` | そのコードの ASCII 文字。16 進数 2 桁で `7f` まで |
+| `\u{1F600}` | そのコードの Unicode 文字（UTF-8）。16 進数 1〜6 桁 |
+
+`r"..."` は raw 文字列で、バックスラッシュも普通の文字です。`r"\d"` は
+2 文字になります。`"` は含められません。
+
+`"""..."""` は複数行にわたって書け、`"` も含められます。開始の引用符の次の行
+から書き始めると、その改行とソースの字下げは取り除かれます。
+
+```rw
+def usage() -> string:
+    return """
+        Usage: rw FILE
+          -h  help
+        """                 # "Usage: rw FILE\n  -h  help\n"
+```
+
+取り除くのは、空行を除くすべての行と、終わりの引用符の行に共通する字下げです。
+末尾に改行を付けたくないときは、終わりの引用符を最後の文字のすぐ後に書きます。
+接頭辞も使えます（`r"""..."""`、`f"""..."""`）。
 
 **f-string**
 
@@ -243,7 +263,8 @@ Some None Ok Err
 `true`、`false`（小文字）。`None` は `Option[T]` の値のない側です
 （[3.7](#37-optiont-と-resultt-e)）。
 
-詳細: [spec 34](../specs/34-fstrings.md)、[spec 92](../specs/92-format-specs.md)
+詳細: [spec 34](../specs/34-fstrings.md)、[spec 92](../specs/92-format-specs.md)、
+[spec 93](../specs/93-string-literals.md)
 
 ### 2.7 演算子と区切り記号
 
@@ -1989,7 +2010,7 @@ def test_add() -> void:
 | 文字列と Bytes | [07](../specs/07-string-builtins.md), [08](../specs/08-bytes-type.md), [18](../specs/18-string-search.md), [28](../specs/28-string-builtins.md), [55](../specs/55-string-extras.md) |
 | コレクション | [09](../specs/09-list-type.md), [22](../specs/22-generic-list.md), [29](../specs/29-list-syntax.md), [31](../specs/31-dict.md), [36](../specs/36-dict-literals.md), [37](../specs/37-tuples.md), [90](../specs/90-dict-keys.md) |
 | Option / Result / match | [10](../specs/10-option-type.md), [11](../specs/11-result-type.md), [30](../specs/30-generic-option-result.md), [38](../specs/38-value-match.md), [74](../specs/74-tuple-patterns.md), [75](../specs/75-match-exhaustiveness.md), [77](../specs/77-enums.md), [79](../specs/79-error-handling.md), [87](../specs/87-enum-payloads.md) |
-| 構文 | [13](../specs/13-for-range-loop.md), [14](../specs/14-ternary-expr.md), [27](../specs/27-compound-assignment.md), [32](../specs/32-local-inference.md), [34](../specs/34-fstrings.md), [35](../specs/35-constants.md), [41](../specs/41-default-keyword-args.md), [47](../specs/47-with-defer.md), [85](../specs/85-multi-line-brackets.md), [89](../specs/89-in-operator.md), [91](../specs/91-for-unpacking.md), [92](../specs/92-format-specs.md) |
+| 構文 | [13](../specs/13-for-range-loop.md), [14](../specs/14-ternary-expr.md), [27](../specs/27-compound-assignment.md), [32](../specs/32-local-inference.md), [34](../specs/34-fstrings.md), [35](../specs/35-constants.md), [41](../specs/41-default-keyword-args.md), [47](../specs/47-with-defer.md), [85](../specs/85-multi-line-brackets.md), [89](../specs/89-in-operator.md), [91](../specs/91-for-unpacking.md), [92](../specs/92-format-specs.md), [93](../specs/93-string-literals.md) |
 | レコード・関数値・クロージャ | [20](../specs/20-records.md), [21](../specs/21-function-values.md), [33](../specs/33-methods.md), [71](../specs/71-closures.md) |
 | 変換と演算 | [26](../specs/26-conversions.md), [42](../specs/42-checked-division.md), [80](../specs/80-sized-integers.md), [83](../specs/83-overflow-arithmetic.md), [88](../specs/88-structural-equality.md) |
 | C との連携 | [81](../specs/81-extern-c.md) |

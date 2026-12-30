@@ -1,0 +1,20 @@
+A~ é 日本 😀
+4
+C:\new\table \d+ {x}
+[Usage: rw [options]
+
+  -h    show this text
+  -v    print more	and {braces}
+]
+one
+  two "quoted" and ""doubled""
+three
+a
+  b
+c|
+  a
+|
+\d+ "x"
+\n
+
+true

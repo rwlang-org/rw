@@ -208,9 +208,9 @@ both sides (`.5` and `5.` are not allowed). With an exponent, the literal is a
 
 **Strings** (`string`)
 
-Enclosed in double quotes. There are no single-quoted, triple-quoted, or raw
-strings. A string must end on the line where it starts. Only these six escapes
-exist; any other is an error.
+Enclosed in double quotes; there are no single-quoted strings. A string must
+end on the line where it starts, unless it uses triple quotes (below). Only
+these escapes exist; any other is an error.
 
 | Escape | Meaning |
 |---|---|
@@ -220,6 +220,28 @@ exist; any other is an error.
 | `\\` | backslash |
 | `\"` | double quote |
 | `\0` | NUL byte |
+| `\x1b` | the ASCII character with this code: two hexadecimal digits, up to `7f` |
+| `\u{1F600}` | the Unicode character with this code, as UTF-8: 1 to 6 hexadecimal digits |
+
+`r"..."` is a raw string: a backslash is an ordinary character, so `r"\d"` has two
+characters. It cannot contain `"`.
+
+`"""..."""` may span lines and contain `"`. When the text starts on the line
+after the opening quotes, that line break and the indentation of the source are
+removed:
+
+```rw
+def usage() -> string:
+    return """
+        Usage: rw FILE
+          -h  help
+        """                 # "Usage: rw FILE\n  -h  help\n"
+```
+
+The indentation removed is what all the lines have in common, including the line
+of the closing quotes and leaving out blank lines. Put the closing quotes right after the text
+to have no line break at the end. The prefixes work here too: `r"""..."""`,
+`f"""..."""`.
 
 **f-strings**
 
@@ -253,7 +275,8 @@ contain `{expr}`.
 `true` and `false` (lowercase). `None` is the empty side of `Option[T]`
 ([3.7](#37-optiont-and-resultt-e)).
 
-Details: [spec 34](specs/34-fstrings.md), [spec 92](specs/92-format-specs.md)
+Details: [spec 34](specs/34-fstrings.md), [spec 92](specs/92-format-specs.md),
+[spec 93](specs/93-string-literals.md)
 
 ### 2.7 Operators and punctuation
 
@@ -2032,7 +2055,7 @@ inference, no `for`, and so on).
 | Strings and Bytes | [07](specs/07-string-builtins.md), [08](specs/08-bytes-type.md), [18](specs/18-string-search.md), [28](specs/28-string-builtins.md), [55](specs/55-string-extras.md) |
 | Collections | [09](specs/09-list-type.md), [22](specs/22-generic-list.md), [29](specs/29-list-syntax.md), [31](specs/31-dict.md), [36](specs/36-dict-literals.md), [37](specs/37-tuples.md), [90](specs/90-dict-keys.md) |
 | Option / Result / match | [10](specs/10-option-type.md), [11](specs/11-result-type.md), [30](specs/30-generic-option-result.md), [38](specs/38-value-match.md), [74](specs/74-tuple-patterns.md), [75](specs/75-match-exhaustiveness.md), [77](specs/77-enums.md), [79](specs/79-error-handling.md), [87](specs/87-enum-payloads.md) |
-| Syntax | [13](specs/13-for-range-loop.md), [14](specs/14-ternary-expr.md), [27](specs/27-compound-assignment.md), [32](specs/32-local-inference.md), [34](specs/34-fstrings.md), [35](specs/35-constants.md), [41](specs/41-default-keyword-args.md), [47](specs/47-with-defer.md), [85](specs/85-multi-line-brackets.md), [89](specs/89-in-operator.md), [91](specs/91-for-unpacking.md), [92](specs/92-format-specs.md) |
+| Syntax | [13](specs/13-for-range-loop.md), [14](specs/14-ternary-expr.md), [27](specs/27-compound-assignment.md), [32](specs/32-local-inference.md), [34](specs/34-fstrings.md), [35](specs/35-constants.md), [41](specs/41-default-keyword-args.md), [47](specs/47-with-defer.md), [85](specs/85-multi-line-brackets.md), [89](specs/89-in-operator.md), [91](specs/91-for-unpacking.md), [92](specs/92-format-specs.md), [93](specs/93-string-literals.md) |
 | Records, function values, closures | [20](specs/20-records.md), [21](specs/21-function-values.md), [33](specs/33-methods.md), [71](specs/71-closures.md) |
 | Conversions and arithmetic | [26](specs/26-conversions.md), [42](specs/42-checked-division.md), [80](specs/80-sized-integers.md), [83](specs/83-overflow-arithmetic.md), [88](specs/88-structural-equality.md) |
 | C interop | [81](specs/81-extern-c.md) |
