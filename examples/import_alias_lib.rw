@@ -1,0 +1,16 @@
+class Request:
+    path: string
+
+class Response:
+    status: int
+    body: string
+
+type Handler = Callable[[Request], Response]
+type Routes = Dict[string, Handler]
+
+def serve(routes: Routes, path: string) -> string:
+    if path not in routes:
+        return "404 no " + path
+    h = routes[path]
+    res = h(Request(path))
+    return f"{res.status} {res.body}"

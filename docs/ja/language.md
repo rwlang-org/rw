@@ -609,8 +609,12 @@ type Handler = Callable[[string], string]
 type Score = Dict[string, int]
 ```
 
-エイリアスはそのモジュールの中だけで有効で、import できません。前方参照は
-できず、後のエイリアスから前のエイリアスを参照することはできます。
+前方参照はできず、後のエイリアスから前のエイリアスを参照することはできます。
+別のモジュールからは `m.Handler` か `from m import Handler` で使います
+（[7.1](#71-import-の書き方)）。エイリアスを構成する型まで import する必要は
+ありません。エイリアスは型の名前にすぎず、`Handler(...)` で値は作れません。
+
+詳細: [spec 100](../specs/100-alias-imports.md)
 
 ### 3.12 値の意味論と参照の意味論
 
@@ -1709,11 +1713,11 @@ from geo import Vec, area as circle_area, PI
 ```
 
 - `import m` はモジュール `m` を読み込み、`m.f(...)`、`m.Class(...)`、
-  型 `m.Class`、定数 `m.NAME`、関数値 `m.f` を使えるようにします。
+  型 `m.Class` と `m.Alias`、定数 `m.NAME`、関数値 `m.f` を使えるようにします。
 - `import m as a` は修飾子を `a` にします。同じ修飾子を 2 回使うとエラーです。
-- `from m import x [as y], ...` は関数、クラス、列挙型、定数を修飾なしの名前で取り
-  込みます。型エイリアスは取り込めません。取り込んだ名前が同じモジュールの
-  関数・クラス・組み込み関数・他の取り込み名と衝突するとエラーです。
+- `from m import x [as y], ...` は関数、クラス、列挙型、型エイリアス、定数を
+  修飾なしの名前で取り込みます。取り込んだ名前が同じモジュールの
+  関数・型・組み込み関数・他の取り込み名と衝突するとエラーです。
 - `import` はモジュールの先頭、`def` / `type` / `class` / `enum` / 定数より前に書きます。
 - 名前空間はモジュールごとに分かれ、別のモジュールに同じ名前の関数が
   あっても衝突しません。
@@ -2146,7 +2150,7 @@ def test_add() -> void:
 | レコード・関数値・クロージャ | [20](../specs/20-records.md), [21](../specs/21-function-values.md), [33](../specs/33-methods.md), [71](../specs/71-closures.md), [98](../specs/98-record-extras.md) |
 | 変換と演算 | [26](../specs/26-conversions.md), [42](../specs/42-checked-division.md), [80](../specs/80-sized-integers.md), [83](../specs/83-overflow-arithmetic.md), [88](../specs/88-structural-equality.md) |
 | C との連携 | [81](../specs/81-extern-c.md) |
-| モジュール | [17](../specs/17-namespaced-imports.md), [54](../specs/54-stdlib-bufio.md) |
+| モジュール | [17](../specs/17-namespaced-imports.md), [54](../specs/54-stdlib-bufio.md), [100](../specs/100-alias-imports.md) |
 | 並行処理 | [39](../specs/39-sleep-and-clocks.md), [44](../specs/44-channels.md), [45](../specs/45-await-all-any.md), [46](../specs/46-mutex.md), [76](../specs/76-rwlock-condvar.md), [78](../specs/78-select.md), [82](../specs/82-cancel-timeout.md), [86](../specs/86-spawn-any-call.md) |
 | I/O とネットワーク | [12](../specs/12-netpoller-tcp.md), [15](../specs/15-file-io.md), [16](../specs/16-async-file-io.md), [25](../specs/25-blocking-fd-offload.md), [50](../specs/50-dial-listen-open.md), [51](../specs/51-io-errors.md), [52](../specs/52-write-all.md), [53](../specs/53-io-timeouts.md), [56](../specs/56-socket-options.md), [69](../specs/69-udp.md) |
 | OS・プロセス・ファイルシステム | [40](../specs/40-os-api.md), [43](../specs/43-random.md), [57](../specs/57-signals-graceful-shutdown.md), [59](../specs/59-fs-path.md), [61](../specs/61-process.md) |
