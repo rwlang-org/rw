@@ -252,6 +252,17 @@ def _is_int_literal(e: A.Expr) -> bool:
     return False
 
 
+def _needs_context(e: A.Expr) -> bool:
+    """A literal of a compound type, which may not determine its own type
+    (`[]`, `None`, `Ok(1)`): `==` types it from the other side (spec 88)."""
+    return isinstance(e, (A.ListLit, A.DictLit, A.TupleLit, A.NoneExpr, A.SomeExpr, A.OkExpr, A.ErrExpr))
+
+
+def _because(ty: T.Type, part: T.Type) -> str:
+    """Names the part of `ty` that an operation does not support."""
+    return "" if part == ty else f": it contains `{part}`"
+
+
 _DICT_BUILTINS = frozenset({
     "dict_new", "dict_get", "dict_has", "dict_remove", "dict_keys", "dict_values",
 })
@@ -260,8 +271,6 @@ _DICT_BUILTINS = frozenset({
 _ALL_INTS: Tuple[T.Type, ...] = tuple(dict.fromkeys(T.INT_TYPE_NAMES.values()))
 _CONVERSIONS: Dict[str, Tuple[Tuple[T.Type, ...], T.Type, str]] = {
     "float": (_ALL_INTS + (T.FLOAT,), T.FLOAT, "an integer or float"),
-    "str": (_ALL_INTS + (T.FLOAT, T.BOOL, T.STRING), T.STRING,
-            "an integer, float, bool or string"),
 }
 # `int(x)`, `u8(x)`, ...: between integer types the value is truncated or
 # extended (wrapping like Rust's `as`); from float it truncates toward zero
@@ -1054,6 +1063,26 @@ class Sema:
         lt = self._check_expr(fn, left, locals_)
         return lt, self._check_expr(fn, right, locals_)
 
+    def _check_eq_operands(self, fn: A.FuncDef, left: A.Expr, right: A.Expr,
+                           locals_: Dict[str, T.Type]) -> Tuple[T.Type, T.Type]:
+        """The operands of `==` / `!=`: `[]`, `None`, `Ok(x)`, ... take the
+        type of the other side (spec 88)."""
+        if _needs_context(right):
+            lt = self._check_expr(fn, left, locals_)
+            return lt, self._check_expr_expect(fn, right, locals_, lt)
+        if _needs_context(left):
+            rt = self._check_expr(fn, right, locals_)
+            return self._check_expr_expect(fn, left, locals_, rt), rt
+        return self._check_operands(fn, left, right, locals_)
+
+    def _require_printable(self, ty: T.Type, problem: str, call: A.Call) -> None:
+        bad = T.not_printable(ty)
+        if bad is not None:
+            raise CompileError(Diagnostic(
+                self.filename, call.line, call.col, len(call.callee),
+                f"{problem} `{ty}`" + _because(ty, bad),
+            ))
+
     def _check_overflow_arith(self, fn: A.FuncDef, call: A.Call, locals_: Dict[str, T.Type]) -> T.Type:
         """checked_add(a, b) -> Option[T], saturating_add(a, b) -> T, and the
         same for sub and mul, for every integer type T (spec 83)."""
@@ -1799,7 +1828,8 @@ class Sema:
                                           f"internal: unknown unary op {expr.op}"))
         if isinstance(expr, A.BinOp):
             op = expr.op
-            lt, rt = self._check_operands(fn, expr.left, expr.right, locals_)
+            lt, rt = (self._check_eq_operands if op in ("==", "!=") else self._check_operands)(
+                fn, expr.left, expr.right, locals_)
             if op == "+" and lt is T.STRING and rt is T.STRING:
                 return T.STRING
             if op in ("+", "-", "*", "/", "%"):
@@ -1831,12 +1861,11 @@ class Sema:
                         self.filename, expr.line, expr.col, len(op),
                         f"`{op}` requires same type, found `{lt}` and `{rt}`",
                     ))
-                if (not T.is_integer(lt) and lt not in (T.FLOAT, T.BOOL, T.STRING, T.BYTES)
-                        and not (isinstance(lt, T.EnumType) and not lt.has_data)
-                        and not isinstance(lt, T.PtrType)):
+                bad = T.not_comparable(lt)
+                if bad is not None:
                     raise CompileError(Diagnostic(
                         self.filename, expr.line, expr.col, len(op),
-                        f"cannot compare `{lt}` with `{op}`",
+                        f"cannot compare `{lt}` with `{op}`" + _because(lt, bad),
                     ))
                 return T.BOOL
             if op in ("<", "<=", ">", ">="):
@@ -2196,27 +2225,34 @@ class Sema:
                     f"print takes exactly 1 argument, got {len(call.args)}",
                 ))
             at = self._check_expr(fn, call.args[0], locals_)
-            if not T.is_printable(at):
-                raise CompileError(Diagnostic(
-                    self.filename, call.line, call.col, 5,
-                    f"print does not support `{at}`",
-                ))
+            self._require_printable(at, "print does not support", call)
             return T.VOID
+        # Builtin: str(x) -> string, for what print accepts (specs 26 and 88).
+        if call.callee == "str":
+            if len(call.args) != 1:
+                raise CompileError(Diagnostic(
+                    self.filename, call.line, call.col, 3,
+                    f"str takes 1 argument, got {len(call.args)}",
+                ))
+            at = self._check_expr(fn, call.args[0], locals_)
+            self._require_printable(at, "str does not support", call)
+            return T.STRING
         # Builtin: len(string|Bytes|List[int]) -> int.
-        # Builtin: assert_eq(a, b) for int / float / bool / string (spec 68).
+        # Builtin: assert_eq(a, b) for values with `==` and str() (specs 68 and 88).
         if call.callee == "assert_eq":
             if len(call.args) != 2:
                 raise CompileError(Diagnostic(
                     self.filename, call.line, call.col, len(call.callee),
                     f"assert_eq takes 2 arguments, got {len(call.args)}",
                 ))
-            lt = self._check_expr(fn, call.args[0], locals_)
-            rt = self._check_expr_expect(fn, call.args[1], locals_, lt)
-            if not T.is_printable(lt):
-                raise CompileError(Diagnostic(
-                    self.filename, call.line, call.col, len(call.callee),
-                    f"assert_eq compares integer, float, bool or string values, found `{lt}`",
-                ))
+            if _needs_context(call.args[0]) and not _needs_context(call.args[1]):
+                rt = self._check_expr(fn, call.args[1], locals_)
+                lt = self._check_expr_expect(fn, call.args[0], locals_, rt)
+            else:
+                lt = self._check_expr(fn, call.args[0], locals_)
+                rt = self._check_expr_expect(fn, call.args[1], locals_, lt)
+            # Both values are shown on failure, so they must be printable too.
+            self._require_printable(lt, "assert_eq does not support", call)
             if rt != lt:
                 raise CompileError(Diagnostic(
                     self.filename, call.line, call.col, len(call.callee),
