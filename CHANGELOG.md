@@ -1,5 +1,27 @@
 # Changelog
 
+## [v0.1.1](https://github.com/rwlang-org/rw/compare/v0.1.0...v0.1.1) - 2026-12-30
+
+- feat: multi-line expressions inside brackets and trailing commas by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/282
+- feat: spawn any function, method, or function value by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/283
+- feat: enum payloads and nested patterns by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/284
+- rwc: 複合型の構造的な == と print / str() / assert_eq (#266) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/286
+- rwc: in / not in 演算子 (#268) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/287
+- rwc: Dict のキーに enum・タプル・bool・サイズ付き整数 (#267) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/288
+- rwc: for でのアンパックと enumerate / zip / dict_items (#269) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/289
+- rwc: f-string の書式指定 {x:.2f} (#271) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/290
+- feat: triple-quoted and raw strings, \x and \u escapes (#272) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/291
+- feat: Bytes literals, indexing, slicing, + and text (#273) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/292
+- feat: panic, -> Never, and while true in the return check (#277) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/293
+- feat: if case, while case, unwrap, expect, unwrap_or and map_err (#274) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/294
+- feat: constant expressions, and constants of immutable types (#275) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/295
+- feat: field defaults, static methods, and methods as values (#276) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/296
+- feat: for over records with next (#270) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/297
+- feat: import type aliases (#280) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/299
+- feat: pass, <<= and >>= (#281) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/300
+- feat: list comprehensions (#279) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/301
+- feat: sends and timeouts in select (#278) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/302
+
 ## [v0.1.0](https://github.com/rwlang-org/rw/compare/v0.0.15...v0.1.0) - 2026-12-27
 
 - The first minor release of rw: a statically typed, Python-flavored language with fibers, channels, and `select`, compiled to native code. The code is the same as v0.0.15.
