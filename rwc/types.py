@@ -278,7 +278,7 @@ def _find_leaf(t: Type, accepts: Callable[[Type], bool], seen: Set[Type]) -> Opt
 def not_printable(t: Type) -> Optional[Type]:
     """The type inside `t` (or `t` itself) that print() and str() cannot
     show, or None if there is none (spec 88)."""
-    return _find_leaf(t, lambda x: is_integer(x) or x in (FLOAT, BOOL, STRING), set())
+    return _find_leaf(t, lambda x: is_integer(x) or x in (FLOAT, BOOL, STRING, BYTES), set())
 
 
 def not_comparable(t: Type) -> Optional[Type]:

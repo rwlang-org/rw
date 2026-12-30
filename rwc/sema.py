@@ -226,11 +226,13 @@ _BUILTIN_FUNCS: frozenset[str] = frozenset({
     "assert_eq",
     "recv_from", "send_to",
     "enumerate", "zip", "dict_items",
+    "bytes_from_list", "list_from_bytes",
 })
 
 # Builtins that give way to a function of the program with the same name, so
 # that adding them did not change programs that already had one (spec 91).
-_SHADOWABLE = frozenset({"enumerate", "zip", "dict_items"})
+_PAIRING = ("enumerate", "zip", "dict_items")
+_SHADOWABLE = frozenset({*_PAIRING, "bytes_from_list", "list_from_bytes"})
 
 # Overflow-aware arithmetic (spec 83): checked_* gives an Option, saturating_*
 # the nearest value of the type.
@@ -269,6 +271,8 @@ def _member_type(container: T.Type) -> Optional[T.Type]:
         return container.elem
     if isinstance(container, T.DictType):
         return container.key
+    if container is T.BYTES:
+        return T.U8
     return T.STRING if container is T.STRING else None
 
 
@@ -301,6 +305,9 @@ _SIMPLE_BUILTIN_SIGS: Dict[str, Tuple[Tuple[T.Type, ...], T.Type]] = {
     "str_from_cstr": ((_PTR_U8,), T.STRING),
     "bytes_ptr": ((T.BYTES,), _PTR_U8),
     "bytes_from_ptr": ((_PTR_U8, T.INT), T.BYTES),
+    # spec 94
+    "bytes_from_list": ((T.list_of(T.U8),), T.BYTES),
+    "list_from_bytes": ((T.BYTES,), T.list_of(T.U8)),
     "str_find": ((T.STRING, T.STRING), T.INT),
     "str_slice": ((T.STRING, T.INT, T.INT), T.STRING),
     "str_starts_with": ((T.STRING, T.STRING), T.BOOL),
@@ -1118,7 +1125,7 @@ class Sema:
                   else self._check_expr_expect(fn, expr.left, locals_, want))
         want = _member_type(ct)
         if want is None:
-            raise fail(f"`{expr.op}` needs a List, a Dict or a string on the right, found `{ct}`")
+            raise fail(f"`{expr.op}` needs a List, a Dict, a string or Bytes on the right, found `{ct}`")
         if lt != want:
             raise fail(f"`{expr.op}` on `{ct}` needs `{want}` on the left, found `{lt}`",
                        conversion_hint(want, lt))
@@ -1524,10 +1531,10 @@ class Sema:
 
         if isinstance(stmt, A.IndexAssign):
             obj_ty = self._check_expr(fn, stmt.obj, locals_)
-            if isinstance(obj_ty, T.ListType) or obj_ty is T.STRING:
+            if isinstance(obj_ty, T.ListType) or obj_ty in (T.STRING, T.BYTES):
                 raise CompileError(Diagnostic(
                     self.filename, stmt.line, stmt.col, 1,
-                    "lists and strings are immutable: cannot assign through an index",
+                    "lists, strings and Bytes are immutable: cannot assign through an index",
                 ))
             if not isinstance(obj_ty, T.DictType):
                 raise CompileError(Diagnostic(self.filename, stmt.line, stmt.col, 1,
@@ -1610,6 +1617,8 @@ class Sema:
                 elem = it_ty.elem  # receives until the channel is closed
             elif it_ty is T.STRING:
                 elem = T.STRING
+            elif it_ty is T.BYTES:
+                elem = T.U8
             else:
                 raise CompileError(Diagnostic(
                     self.filename, stmt.line, stmt.col, 3,
@@ -1812,6 +1821,8 @@ class Sema:
             return T.BOOL
         if isinstance(expr, A.StringLit):
             return T.STRING
+        if isinstance(expr, A.BytesLit):
+            return T.BYTES
         if isinstance(expr, A.Name):
             if expr.name in locals_:
                 self._note_use(expr.name)
@@ -1902,8 +1913,8 @@ class Sema:
                 return self._check_in(fn, expr, locals_)
             lt, rt = (self._check_eq_operands if op in ("==", "!=") else self._check_operands)(
                 fn, expr.left, expr.right, locals_)
-            if op == "+" and lt is T.STRING and rt is T.STRING:
-                return T.STRING
+            if op == "+" and lt == rt and lt in (T.STRING, T.BYTES):
+                return lt
             if op in ("+", "-", "*", "/", "%"):
                 if lt != rt:
                     raise CompileError(Diagnostic(
@@ -2065,16 +2076,18 @@ class Sema:
             if isinstance(obj_ty, T.DictType):
                 self._check_dict_key(fn, obj_ty, expr.index, locals_, expr.line, expr.col)
                 return obj_ty.value
-            if not (isinstance(obj_ty, T.ListType) or obj_ty is T.STRING):
+            if not (isinstance(obj_ty, T.ListType) or obj_ty in (T.STRING, T.BYTES)):
                 raise CompileError(Diagnostic(self.filename, expr.line, expr.col, 1,
                                               f"cannot index `{obj_ty}`"))
             if self._check_expr(fn, expr.index, locals_) is not T.INT:
                 raise CompileError(Diagnostic(self.filename, expr.line, expr.col, 1,
                                               "index must be int"))
+            if obj_ty is T.BYTES:
+                return T.U8
             return obj_ty.elem if isinstance(obj_ty, T.ListType) else T.STRING
         if isinstance(expr, A.Slice):
             obj_ty = self._check_expr(fn, expr.obj, locals_)
-            if not (isinstance(obj_ty, T.ListType) or obj_ty is T.STRING):
+            if not (isinstance(obj_ty, T.ListType) or obj_ty in (T.STRING, T.BYTES)):
                 raise CompileError(Diagnostic(self.filename, expr.line, expr.col, 1,
                                               f"cannot slice `{obj_ty}`"))
             for bound in (expr.start, expr.stop):
@@ -2288,9 +2301,9 @@ class Sema:
             return self._check_user_call(fn, call, locals_)
         if call.callee in self.class_map:
             return self._check_constructor(fn, call, locals_, self.class_map[call.callee])
-        if call.callee in _SHADOWABLE:
-            if not self._is_builtin(call.callee):
-                return self._check_user_call(fn, call, locals_)
+        if call.callee in _SHADOWABLE and not self._is_builtin(call.callee):
+            return self._check_user_call(fn, call, locals_)
+        if call.callee in _PAIRING:
             return self._check_pairing(fn, call, locals_)
         if call.callee in _BUILTIN_FUNCS:
             self._reject_keywords(call.args, call.callee)
@@ -3131,12 +3144,12 @@ class Sema:
             return T.list_of(T.TupleType([dt.key, dt.value]))
         elems: List[T.Type] = [T.INT] if name == "enumerate" else []
         for i, t in enumerate(types, start=1):
-            if t is T.STRING:
-                elems.append(T.STRING)
+            if t is T.STRING or t is T.BYTES:
+                elems.append(T.STRING if t is T.STRING else T.U8)
             elif isinstance(t, T.ListType):
                 elems.append(t.elem)
             else:
-                raise fail(f"{name} argument {i} must be a List or a string, found `{t}`")
+                raise fail(f"{name} argument {i} must be a List, a string or Bytes, found `{t}`")
         return T.list_of(T.TupleType(elems))
 
     def _require_hashable(self, key: T.Type, line: int, col: int, width: int) -> None:

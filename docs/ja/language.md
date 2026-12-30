@@ -258,13 +258,20 @@ def usage() -> string:
 `f"{name:<10}|"` は `name` を 10 文字に揃えます。式の型に合わない指定は
 コンパイルエラーです。書式は固定の文字列で、中に `{式}` は書けません。
 
+**バイト列**（`Bytes`）
+
+`b"..."` はバイト列です。ASCII 文字と、`\u{...}` を除く文字列のエスケープを
+書けます。`\xNN` は `ff` まで使えます（`b"\x89PNG\r\n"`）。`b"""..."""` は
+`"""..."""` と同じ規則です。定数、デフォルト値、`match` のパターンには
+使えません。
+
 **真偽値と None**
 
 `true`、`false`（小文字）。`None` は `Option[T]` の値のない側です
 （[3.7](#37-optiont-と-resultt-e)）。
 
 詳細: [spec 34](../specs/34-fstrings.md)、[spec 92](../specs/92-format-specs.md)、
-[spec 93](../specs/93-string-literals.md)
+[spec 93](../specs/93-string-literals.md)、[spec 94](../specs/94-bytes-operations.md)
 
 ### 2.7 演算子と区切り記号
 
@@ -290,7 +297,7 @@ def usage() -> string:
 | `float` | `3.14` | 倍精度浮動小数点数。値 |
 | `bool` | `true` | 値 |
 | `string` | `"hi"` | 不変のバイト列。値 |
-| `Bytes` | `bytes_from_str("hi")` | 不変のバイト列。値 |
+| `Bytes` | `b"hi"` | 不変のバイト列。値 |
 | `List[T]` | `[1, 2, 3]` | 不変のリスト。値 |
 | `Dict[K, V]` | `{"a": 1}` | 挿入順を保つハッシュ表。参照 |
 | `tuple[T1, ..., Tn]` | `("ann", 31)` | 2 要素以上の組。値 |
@@ -360,12 +367,15 @@ ASCII だけが対象です。
 
 - `string`: `+` で連結、`==` / `!=` で比較、`<` などでバイトの辞書順比較、
   `s[i]`（1 バイトの `string`）、`s[a:b]`、`for c in s`（1 バイトずつ）。
-- `Bytes`: I/O 用のバイト列です。`==` / `!=` と `len` だけが使え、
-  インデックスやスライスはありません。`bytes_from_str` / `str_from_bytes` で
-  `string` と相互に変換します。
+- `Bytes`: I/O やバイナリデータ用のバイト列です。要素は `u8` で、`b[i]`、
+  `for x in b`、`x in b` は数値を扱います。`+`、`==` / `!=`、`len`、`b[a:b]` は
+  文字列と同じで、`<` はありません。表示は `b"ab\x00"` のようなリテラルの形
+  です。`bytes_from_str` / `str_from_bytes` で `string` と、
+  `bytes_from_list` / `list_from_bytes` で `List[u8]` と相互に変換します。
 
 詳細: [spec 07](../specs/07-string-builtins.md)、[spec 08](../specs/08-bytes-type.md)、
-[spec 18](../specs/18-string-search.md)、[spec 28](../specs/28-string-builtins.md)
+[spec 18](../specs/18-string-search.md)、[spec 28](../specs/28-string-builtins.md)、
+[spec 94](../specs/94-bytes-operations.md)
 
 ### 3.4 List[T]
 
@@ -609,14 +619,13 @@ type Score = Dict[string, int]
 |---|---|
 | `==`, `!=` | 整数型, `float`, `bool`, `string`, `Bytes`, `ptr[T]` と、それらからなる複合型（両辺が同じ型） |
 | `<`, `<=`, `>`, `>=` | 整数型, `float`, `string`（両辺が同じ型。文字列はバイトの辞書順） |
-| `print(x)`, `str(x)`, `f"{x}"`, `assert_eq(a, b)` | 整数型, `float`, `bool`, `string` と、それらからなる複合型 |
+| `print(x)`, `str(x)`, `f"{x}"`, `assert_eq(a, b)` | 整数型, `float`, `bool`, `string`, `Bytes` と、それらからなる複合型 |
 
 複合型は `List`、`Dict`、タプル、`Option`、`Result`、列挙型、レコードです。
 比較は構造で行います。リストは長さと各要素が等しいとき、辞書は同じキーに
 等しい値があるとき（順序は問いません）、レコードはすべてのフィールドが
 等しいときに等しくなります。関数値、`Mutex`、`Channel`、`Future` を含む型は
-比較も表示もできず、`Bytes` を含む型は表示できません。エラーには、原因の型が
-示されます。
+比較も表示もできません。エラーには、原因の型が示されます。
 
 ```rw
 class Point:
@@ -889,6 +898,7 @@ def main() -> int:
 |---|---|
 | `List[T]` | `T` |
 | `string` | 1 バイトの `string` |
+| `Bytes` | `u8` |
 | `Dict[K, V]` | `K`（挿入順） |
 | `Channel[T]` | `T`（閉じられて空になるまで受信） |
 
@@ -1202,7 +1212,7 @@ def main() -> int:
 | 演算子 | オペランド | 結果 |
 |---|---|---|
 | `+` `-` `*` `/` `%` | 同じ整数型同士、または `float` 同士 | オペランドの型 |
-| `+` | `string` 同士 | 連結した `string` |
+| `+` | `string` 同士、または `Bytes` 同士 | 連結した値 |
 | 単項 `-` | 符号付き整数型または `float` | 同じ型 |
 
 整数演算の詳細は [3.2](#32-intfloatbool) を見てください。
@@ -1221,6 +1231,7 @@ def main() -> int:
 | `List[T]` | `x` と等しい要素がある。`T` は `==` を使える型に限る。先頭から順に探す |
 | `Dict[K, V]` | `x` がキーにある |
 | `string` | `x` が部分文字列である。`""` はどの文字列にも含まれる |
+| `Bytes` | `u8` の値 `x` のバイトがある |
 
 ```rw
 if ext not in ["png", "jpg"] and "/" in path:
@@ -1256,14 +1267,15 @@ if ext not in ["png", "jpg"] and "/" in path:
 |---|---|---|
 | `xs[i]` | `List[T]` | `T`。負の `i` は末尾から。範囲外は実行時エラー |
 | `s[i]` | `string` | 1 バイトの `string`。負の `i` は末尾から。範囲外は実行時エラー |
+| `b[i]` | `Bytes` | `u8`。負の `i` は末尾から。範囲外は実行時エラー |
 | `d[k]` | `Dict[K, V]` | `V`。キーがなければ実行時エラー |
 | `t[n]` | タプル | n 番目の要素。`n` は整数リテラル（負も可） |
 | `xs[a:b]` | `List[T]` | 新しい `List[T]` |
 | `s[a:b]` | `string` | `string`（コピーしない） |
+| `b[a:b]` | `Bytes` | `Bytes`（コピーしない） |
 
 スライスの境界はどちらも省略でき、負の値は末尾から数え、範囲外は
 `[0, len]` に丸められます（Python と同じ）。ステップ（`[::2]`）はありません。
-`Bytes` にはインデックスもスライスもありません。
 
 ### 5.8 呼び出し
 
@@ -1696,6 +1708,8 @@ I/O 系の関数が返す「ハンドル」は `int` です。現在は OS の f
 |---|---|
 | `bytes_from_str(s: string) -> Bytes` | 同じバイト列の `Bytes` |
 | `str_from_bytes(b: Bytes) -> string` | 同じバイト列の `string`（UTF-8 の検査はしない） |
+| `bytes_from_list(xs: List[u8]) -> Bytes` | 要素を並べた `Bytes` |
+| `list_from_bytes(b: Bytes) -> List[u8]` | 各バイトのリスト |
 
 ### 8.5 リスト
 
@@ -1705,8 +1719,8 @@ I/O 系の関数が返す「ハンドル」は `int` です。現在は OS の f
 | `list_push(xs: List[T], v: T) -> List[T]` | `v` を末尾に加えた新しいリスト。`xs` は変わらない |
 | `list_at(xs: List[T], i: int) -> T` | `i` 番目の要素。`i < 0` または範囲外は実行時エラー（負のインデックスは使えない） |
 | `list_at_opt(xs: List[int], i: int) -> Option[int]` | 範囲外なら `None`。`List[int]` 専用 |
-| `enumerate(xs: List[T] \| string) -> List[tuple[int, T]]` | 各要素と 0 からの添字。`string` の要素は 1 バイトの文字列 |
-| `zip(xs, ys, ...) -> List[tuple[...]]` | 2 つ以上のリストか文字列の、同じ位置の要素。最も短いものに合わせる |
+| `enumerate(xs: List[T] \| string \| Bytes) -> List[tuple[int, T]]` | 各要素と 0 からの添字。`string` の要素は 1 バイトの文字列、`Bytes` の要素は `u8` |
+| `zip(xs, ys, ...) -> List[tuple[...]]` | 2 つ以上のリスト、文字列、`Bytes` の、同じ位置の要素。最も短いものに合わせる |
 
 ### 8.6 辞書
 
@@ -2007,7 +2021,7 @@ def test_add() -> void:
 |---|---|
 | 全体・MVP | [01](../specs/01-overview.md), [02](../specs/02-syntax-and-types.md), [03](../specs/03-runtime-and-irgen.md), [04](../specs/04-diagnostics-and-testing.md) |
 | ファイバーとスケジューラ | [05](../specs/05-fibers.md), [06](../specs/06-scheduler-mn.md), [19](../specs/19-fiber-lifecycle.md), [23](../specs/23-preemption.md), [24](../specs/24-park-after-save.md) |
-| 文字列と Bytes | [07](../specs/07-string-builtins.md), [08](../specs/08-bytes-type.md), [18](../specs/18-string-search.md), [28](../specs/28-string-builtins.md), [55](../specs/55-string-extras.md) |
+| 文字列と Bytes | [07](../specs/07-string-builtins.md), [08](../specs/08-bytes-type.md), [18](../specs/18-string-search.md), [28](../specs/28-string-builtins.md), [55](../specs/55-string-extras.md), [94](../specs/94-bytes-operations.md) |
 | コレクション | [09](../specs/09-list-type.md), [22](../specs/22-generic-list.md), [29](../specs/29-list-syntax.md), [31](../specs/31-dict.md), [36](../specs/36-dict-literals.md), [37](../specs/37-tuples.md), [90](../specs/90-dict-keys.md) |
 | Option / Result / match | [10](../specs/10-option-type.md), [11](../specs/11-result-type.md), [30](../specs/30-generic-option-result.md), [38](../specs/38-value-match.md), [74](../specs/74-tuple-patterns.md), [75](../specs/75-match-exhaustiveness.md), [77](../specs/77-enums.md), [79](../specs/79-error-handling.md), [87](../specs/87-enum-payloads.md) |
 | 構文 | [13](../specs/13-for-range-loop.md), [14](../specs/14-ternary-expr.md), [27](../specs/27-compound-assignment.md), [32](../specs/32-local-inference.md), [34](../specs/34-fstrings.md), [35](../specs/35-constants.md), [41](../specs/41-default-keyword-args.md), [47](../specs/47-with-defer.md), [85](../specs/85-multi-line-brackets.md), [89](../specs/89-in-operator.md), [91](../specs/91-for-unpacking.md), [92](../specs/92-format-specs.md), [93](../specs/93-string-literals.md) |

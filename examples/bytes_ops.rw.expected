@@ -1,0 +1,13 @@
+b"\x07\x00\x04hi\x00\xff"
+Some((7, b"hi\x00\xff"))
+None
+255
+219
+true
+PNG
+true
+[97, 98, 99]
+b"abcd"
+true
+0: 01
+1: 02

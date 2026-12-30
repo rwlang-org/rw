@@ -47,6 +47,10 @@ void   rw_sb_add       (rw_sb *sb, rw_str s);
 void   rw_sb_add_quoted(rw_sb *sb, rw_str s);   /* as a literal: "a\n" */
 rw_str rw_sb_str       (const rw_sb *sb);
 
+/* Bytes (spec 94): one byte, and the text b"...". */
+uint8_t rw_bytes_at  (rw_str b, int64_t i);
+rw_str  rw_bytes_repr(rw_str b);
+
 /* Format specs in f-strings (spec 92). `base` is 2, 8, 16, or -16 for upper
  * case; `type` is 'f' or 'e'. rw_fmt_pad adds a '+' to a number without a
  * sign, then pads to `width` characters: with zeros after the sign, or with

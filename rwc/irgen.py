@@ -314,6 +314,9 @@ class IRGen:
         self._rw_sb_add_quoted = ir.Function(
             m, ir.FunctionType(ir.VoidType(), [I8P, RW_STR_TY]), "rw_sb_add_quoted")
         self._rw_sb_str = ir.Function(m, ir.FunctionType(RW_STR_TY, [I8P]), "rw_sb_str")
+        # Bytes (spec 94)
+        self._rw_bytes_at = ir.Function(m, ir.FunctionType(I8, [RW_STR_TY, I64]), "rw_bytes_at")
+        self._rw_bytes_repr = ir.Function(m, ir.FunctionType(RW_STR_TY, [RW_STR_TY]), "rw_bytes_repr")
         # format specs (spec 92)
         self._rw_fmt_radix = ir.Function(m, ir.FunctionType(RW_STR_TY, [I64, I8, I64]), "rw_fmt_radix")
         self._rw_fmt_float = ir.Function(m, ir.FunctionType(RW_STR_TY, [F64, I8, I64]), "rw_fmt_float")
@@ -1337,6 +1340,8 @@ class IRGen:
             return b.load(val_slot)
         if obj_ty is T.STRING:
             return b.call(self._rw_str_index, [obj, idx])
+        if obj_ty is T.BYTES:
+            return b.call(self._rw_bytes_at, [obj, idx])
         assert isinstance(obj_ty, T.ListType)
         slot = ctx.alloca(RW_LIST_INT_TY)
         b.store(obj, slot)
@@ -1351,7 +1356,7 @@ class IRGen:
         start = self._emit_expr(expr.start, ctx) if expr.start is not None else self._SLICE_NONE
         stop = self._emit_expr(expr.stop, ctx) if expr.stop is not None else self._SLICE_NONE
         obj_ty = self.sema.expr_types[id(expr.obj)]
-        if obj_ty is T.STRING:
+        if obj_ty is T.STRING or obj_ty is T.BYTES:
             return b.call(self._rw_str_slice_py, [obj, start, stop])
         assert isinstance(obj_ty, T.ListType)
         in_slot = ctx.alloca(RW_LIST_INT_TY)
@@ -1377,7 +1382,7 @@ class IRGen:
             it_ty = T.list_of(it_ty.key)
         it_slot = ctx.alloca(llvm_type_of(it_ty))
         b.store(it_val, it_slot)
-        if it_ty is T.STRING:
+        if it_ty is T.STRING or it_ty is T.BYTES:
             n = b.call(self._rw_str_len, [it_val])
         else:
             n = b.call(self._rw_list_int_len, [it_slot])
@@ -1397,6 +1402,8 @@ class IRGen:
         b.position_at_end(body_bb)
         if it_ty is T.STRING:
             elem = b.call(self._rw_str_index, [b.load(it_slot), i])
+        elif it_ty is T.BYTES:
+            elem = b.load(b.gep(b.extract_value(it_val, 1), [i]))
         else:
             assert isinstance(it_ty, T.ListType)
             elem = self._list_get(ctx, it_slot, it_ty, i)
@@ -1455,6 +1462,7 @@ class IRGen:
             parts = [i] if call.callee == "enumerate" else []
             for t, v in sources:
                 parts.append(b.call(self._rw_str_index, [v, i]) if t is T.STRING
+                             else b.load(b.gep(b.extract_value(v, 1), [i])) if t is T.BYTES
                              else b.load(self._elem_ptr(b, v, t.elem, i)))
             tup: ir.Value = ir.Constant(tuple_ll, ir.Undefined)
             for k, p in enumerate(parts):
@@ -1534,6 +1542,8 @@ class IRGen:
             return ir.Constant(F64, expr.value)
         if isinstance(expr, A.BoolLit):
             return ir.Constant(I8, 1 if expr.value else 0)
+        if isinstance(expr, A.BytesLit):
+            return self._emit_string_literal(expr.value, ctx.builder)
         if isinstance(expr, A.StringLit):
             return self._emit_string_literal(expr.value, b)
         if isinstance(expr, A.TupleLit):
@@ -1732,7 +1742,7 @@ class IRGen:
                     "/": b.fdiv, "%": b.frem,
                 }
                 return table[op](l, r)
-            if is_str and op == "+":
+            if is_strlike and op == "+":
                 return b.call(self._rw_str_concat, [l, r])
             raise RuntimeError(f"arith op {op} on {lty}")
 
@@ -1779,6 +1789,10 @@ class IRGen:
         b = ctx.builder
         if container_ty is T.STRING:
             return b.icmp_signed(">=", b.call(self._rw_str_find, [container, x]), ir.Constant(I64, 0))
+        if container_ty is T.BYTES:
+            one = b.insert_value(ir.Constant(RW_STR_TY, [ir.Constant(I64, 1), ir.Constant(I8P, None)]),
+                                 self._spill(ctx, x, ty), 1)
+            return b.icmp_signed(">=", b.call(self._rw_str_find, [container, one]), ir.Constant(I64, 0))
         if isinstance(container_ty, T.DictType):
             has = b.call(self._rw_dict_has, [container, self._spill(ctx, x, ty)])
             return b.icmp_unsigned("!=", has, ir.Constant(I8, 0))
@@ -1855,6 +1869,8 @@ class IRGen:
                             self._emit_string_literal("false", b))
         if at is T.STRING:
             return v
+        if at is T.BYTES:
+            return b.call(self._rw_bytes_repr, [v])
         sb = b.call(self._rw_sb_new, [])
         self._emit_fmt(b, at, v, sb, ir.Constant(I8P, None))
         return b.call(self._rw_sb_str, [sb])
@@ -2192,6 +2208,19 @@ class IRGen:
             # Both are noops at the IR level: the value carries the
             # same {len, ptr} layout, only the sema type changes.
             return self._emit_expr(call.args[0], ctx)
+        if call.callee in ("bytes_from_list", "list_from_bytes"):
+            # Both are immutable, so they can share the bytes (spec 94). With
+            # cap == len, a push copies them.
+            v = self._emit_expr(call.args[0], ctx)
+            n = b.extract_value(v, 0)
+            if call.callee == "bytes_from_list":
+                fields = [n, b.bitcast(b.extract_value(v, 2), I8P)]
+            else:
+                fields = [n, n, b.bitcast(b.extract_value(v, 1), I64.as_pointer())]
+            out: ir.Value = ir.Constant(llvm_type_of(self.sema.expr_types[id(call)]), ir.Undefined)
+            for i, x in enumerate(fields):
+                out = b.insert_value(out, x, i)
+            return out
         if call.callee in ("chan_new", "chan_send", "chan_recv", "chan_close"):
             return self._emit_chan_builtin(call, ctx)
         if call.callee in ("await_all", "await_any"):
@@ -2540,6 +2569,10 @@ class IRGen:
         elif ty is T.FLOAT:
             eq = b.fcmp_ordered("==", l, r)
             fail_fn = self._rw_assert_eq_fail_f64
+        elif ty is T.BYTES:
+            compound = True
+            eq = self._emit_eq(b, ty, l, r, ir.Constant(I8P, None))
+            fail_fn = self._rw_assert_eq_fail_repr
         elif ty is T.STRING:
             eq = b.icmp_unsigned("!=", b.call(self._rw_str_eq, [l, r]), ir.Constant(I8, 0))
             fail_fn = self._rw_assert_eq_fail_str
@@ -2669,8 +2702,8 @@ class IRGen:
             else:
                 ctx.builder.unreachable()
 
-    def _emit_string_literal(self, s: str, b: ir.IRBuilder) -> ir.Value:
-        data = s.encode("utf-8")
+    def _emit_string_literal(self, s: Union[str, bytes], b: ir.IRBuilder) -> ir.Value:
+        data = s.encode("utf-8") if isinstance(s, str) else s
         arr_ty = ir.ArrayType(I8, len(data))
         name = f".str.{self._string_const_counter}"
         self._string_const_counter += 1

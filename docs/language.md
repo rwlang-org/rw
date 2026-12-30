@@ -270,13 +270,20 @@ A `:` after the expression starts a format spec,
 type of the expression is a compile error. The spec is fixed text; it cannot
 contain `{expr}`.
 
+**Bytes** (`Bytes`)
+
+`b"..."` holds bytes. It takes ASCII characters and the escapes of a string
+except `\u{...}`, and `\xNN` goes up to `ff`: `b"\x89PNG\r\n"`. `b"""..."""` works
+like `"""..."""`. A `Bytes` literal cannot be used as a constant, a default
+value, or a pattern.
+
 **Booleans and None**
 
 `true` and `false` (lowercase). `None` is the empty side of `Option[T]`
 ([3.7](#37-optiont-and-resultt-e)).
 
 Details: [spec 34](specs/34-fstrings.md), [spec 92](specs/92-format-specs.md),
-[spec 93](specs/93-string-literals.md)
+[spec 93](specs/93-string-literals.md), [spec 94](specs/94-bytes-operations.md)
 
 ### 2.7 Operators and punctuation
 
@@ -302,7 +309,7 @@ There is no `**`, `//`, `<<=`, `>>=`, `++`, `--`, or `!`.
 | `float` | `3.14` | double-precision float; value |
 | `bool` | `true` | value |
 | `string` | `"hi"` | immutable byte string; value |
-| `Bytes` | `bytes_from_str("hi")` | immutable byte string; value |
+| `Bytes` | `b"hi"` | immutable byte string; value |
 | `List[T]` | `[1, 2, 3]` | immutable list; value |
 | `Dict[K, V]` | `{"a": 1}` | insertion-ordered hash table; reference |
 | `tuple[T1, ..., Tn]` | `("ann", 31)` | tuple of two or more elements; value |
@@ -374,11 +381,15 @@ whitespace handling only treat ASCII specially.
 - `string`: concatenation with `+`, `==` / `!=`, byte-wise lexicographic
   `<` and friends, `s[i]` (a one-byte `string`), `s[a:b]`, `for c in s` (one
   byte at a time).
-- `Bytes`: byte strings for I/O. Only `==` / `!=` and `len` work; there is no
-  indexing or slicing. Convert with `bytes_from_str` / `str_from_bytes`.
+- `Bytes`: byte strings for I/O and binary data. An element is a `u8`: `b[i]`,
+  `for x in b`, and `x in b` work with numbers. `+`, `==` / `!=`, `len`, and
+  `b[a:b]` work as for strings; there is no `<`. The text of a `Bytes` is its
+  literal, such as `b"ab\x00"`. Convert with `bytes_from_str` /
+  `str_from_bytes` and `bytes_from_list` / `list_from_bytes`.
 
 Details: [spec 07](specs/07-string-builtins.md), [spec 08](specs/08-bytes-type.md),
-[spec 18](specs/18-string-search.md), [spec 28](specs/28-string-builtins.md)
+[spec 18](specs/18-string-search.md), [spec 28](specs/28-string-builtins.md),
+[spec 94](specs/94-bytes-operations.md)
 
 ### 3.4 List[T]
 
@@ -628,15 +639,14 @@ Details: [spec 67](specs/67-garbage-collection.md)
 |---|---|
 | `==`, `!=` | integers, `float`, `bool`, `string`, `Bytes`, `ptr[T]`, and compound types made of them (both sides the same type) |
 | `<`, `<=`, `>`, `>=` | integers, `float`, `string` (both sides the same type; strings compare byte-wise lexicographically) |
-| `print(x)`, `str(x)`, `f"{x}"`, `assert_eq(a, b)` | integers, `float`, `bool`, `string`, and compound types made of them |
+| `print(x)`, `str(x)`, `f"{x}"`, `assert_eq(a, b)` | integers, `float`, `bool`, `string`, `Bytes`, and compound types made of them |
 
 The compound types are `List`, `Dict`, tuples, `Option`, `Result`, enums, and
 records. They are compared by structure: two lists are equal when they have the
 same length and equal elements, two dicts when they have the same keys with
 equal values in any order, and two records when all their fields are equal. A
 type that contains a function value, a `Mutex`, a `Channel`, or a `Future` has
-neither `==` nor text, and one that contains `Bytes` has no text. The error
-names that part.
+neither `==` nor text. The error names that part.
 
 ```rw
 class Point:
@@ -923,6 +933,7 @@ def main() -> int:
 |---|---|
 | `List[T]` | `T` |
 | `string` | one-byte `string` |
+| `Bytes` | `u8` |
 | `Dict[K, V]` | `K` (insertion order) |
 | `Channel[T]` | `T` (receives until the channel is closed and empty) |
 
@@ -1237,7 +1248,7 @@ syntax error; write `a < b and b < c`.
 | Operator | Operands | Result |
 |---|---|---|
 | `+` `-` `*` `/` `%` | two integers of the same type, or two `float`s | the operand type |
-| `+` | two `string`s | the concatenated `string` |
+| `+` | two `string`s, or two `Bytes` | the concatenated value |
 | unary `-` | a signed integer or `float` | the same type |
 
 For the details of integer arithmetic, see [3.2](#32-int-float-bool).
@@ -1256,6 +1267,7 @@ The result is a `bool`. The allowed types are in the table in
 | `List[T]` | an element is equal to `x`. `T` must have `==`. The list is searched from the front |
 | `Dict[K, V]` | `x` is a key |
 | `string` | `x` is a substring; `""` is in every string |
+| `Bytes` | the byte `x`, a `u8`, occurs in it |
 
 ```rw
 if ext not in ["png", "jpg"] and "/" in path:
@@ -1291,14 +1303,16 @@ Details: [spec 14](specs/14-ternary-expr.md)
 |---|---|---|
 | `xs[i]` | `List[T]` | `T`. A negative `i` counts from the end. Out of range is a run-time error |
 | `s[i]` | `string` | a one-byte `string`. A negative `i` counts from the end. Out of range is a run-time error |
+| `b[i]` | `Bytes` | a `u8`. A negative `i` counts from the end. Out of range is a run-time error |
 | `d[k]` | `Dict[K, V]` | `V`. A missing key is a run-time error |
 | `t[n]` | tuple | element n. `n` is an integer literal (negative allowed) |
 | `xs[a:b]` | `List[T]` | a new `List[T]` |
 | `s[a:b]` | `string` | a `string` (no copy) |
+| `b[a:b]` | `Bytes` | a `Bytes` (no copy) |
 
 Either slice bound may be omitted; negative bounds count from the end, and
 out-of-range bounds are clamped to `[0, len]` (as in Python). There is no step
-(`[::2]`). `Bytes` has neither indexing nor slicing.
+(`[::2]`).
 
 ### 5.8 Calls
 
@@ -1737,6 +1751,8 @@ Details: [spec 18](specs/18-string-search.md), [spec 28](specs/28-string-builtin
 |---|---|
 | `bytes_from_str(s: string) -> Bytes` | `Bytes` with the same bytes |
 | `str_from_bytes(b: Bytes) -> string` | a `string` with the same bytes (no UTF-8 check) |
+| `bytes_from_list(xs: List[u8]) -> Bytes` | the elements as `Bytes` |
+| `list_from_bytes(b: Bytes) -> List[u8]` | the bytes as a list |
 
 ### 8.5 Lists
 
@@ -1746,8 +1762,8 @@ Details: [spec 18](specs/18-string-search.md), [spec 28](specs/28-string-builtin
 | `list_push(xs: List[T], v: T) -> List[T]` | a new list with `v` at the end; `xs` is unchanged |
 | `list_at(xs: List[T], i: int) -> T` | element `i`; `i < 0` or out of range is a run-time error (no negative indices) |
 | `list_at_opt(xs: List[int], i: int) -> Option[int]` | `None` when out of range; `List[int]` only |
-| `enumerate(xs: List[T] \| string) -> List[tuple[int, T]]` | each element with its index from 0; the elements of a `string` are one-byte strings |
-| `zip(xs, ys, ...) -> List[tuple[...]]` | the elements at the same index of two or more lists or strings, up to the shortest |
+| `enumerate(xs: List[T] \| string \| Bytes) -> List[tuple[int, T]]` | each element with its index from 0; the elements of a `string` are one-byte strings, those of `Bytes` are `u8` |
+| `zip(xs, ys, ...) -> List[tuple[...]]` | the elements at the same index of two or more lists, strings, or `Bytes`, up to the shortest |
 
 ### 8.6 Dicts
 
@@ -2052,7 +2068,7 @@ inference, no `for`, and so on).
 |---|---|
 | Overview and MVP | [01](specs/01-overview.md), [02](specs/02-syntax-and-types.md), [03](specs/03-runtime-and-irgen.md), [04](specs/04-diagnostics-and-testing.md) |
 | Fibers and scheduler | [05](specs/05-fibers.md), [06](specs/06-scheduler-mn.md), [19](specs/19-fiber-lifecycle.md), [23](specs/23-preemption.md), [24](specs/24-park-after-save.md) |
-| Strings and Bytes | [07](specs/07-string-builtins.md), [08](specs/08-bytes-type.md), [18](specs/18-string-search.md), [28](specs/28-string-builtins.md), [55](specs/55-string-extras.md) |
+| Strings and Bytes | [07](specs/07-string-builtins.md), [08](specs/08-bytes-type.md), [18](specs/18-string-search.md), [28](specs/28-string-builtins.md), [55](specs/55-string-extras.md), [94](specs/94-bytes-operations.md) |
 | Collections | [09](specs/09-list-type.md), [22](specs/22-generic-list.md), [29](specs/29-list-syntax.md), [31](specs/31-dict.md), [36](specs/36-dict-literals.md), [37](specs/37-tuples.md), [90](specs/90-dict-keys.md) |
 | Option / Result / match | [10](specs/10-option-type.md), [11](specs/11-result-type.md), [30](specs/30-generic-option-result.md), [38](specs/38-value-match.md), [74](specs/74-tuple-patterns.md), [75](specs/75-match-exhaustiveness.md), [77](specs/77-enums.md), [79](specs/79-error-handling.md), [87](specs/87-enum-payloads.md) |
 | Syntax | [13](specs/13-for-range-loop.md), [14](specs/14-ternary-expr.md), [27](specs/27-compound-assignment.md), [32](specs/32-local-inference.md), [34](specs/34-fstrings.md), [35](specs/35-constants.md), [41](specs/41-default-keyword-args.md), [47](specs/47-with-defer.md), [85](specs/85-multi-line-brackets.md), [89](specs/89-in-operator.md), [91](specs/91-for-unpacking.md), [92](specs/92-format-specs.md), [93](specs/93-string-literals.md) |

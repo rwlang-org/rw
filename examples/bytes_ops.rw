@@ -1,0 +1,42 @@
+# Bytes: literals, indexing, slicing, `+` and iteration (spec 94).
+# A length-prefixed frame: a type byte, a 16-bit big-endian length, a payload.
+def frame(kind: u8, payload: Bytes) -> Bytes:
+    n = len(payload)
+    return bytes_from_list([kind, u8(n >> 8), u8(n)]) + payload
+
+def parse(b: Bytes) -> Option[tuple[u8, Bytes]]:
+    if len(b) < 3:
+        return None
+    n = int(b[1]) << 8 | int(b[2])
+    if len(b) < 3 + n:
+        return None
+    return Some((b[0], b[3:3 + n]))
+
+def checksum(b: Bytes) -> u8:
+    sum: u8 = 0
+    for x in b:
+        sum = sum + x
+    return sum
+
+def main() -> int:
+    f = frame(7, b"hi\x00\xff")
+    print(f)
+    print(parse(f))
+    print(parse(f[:-1]))
+    print(f[-1])
+    print(checksum(f))
+
+    magic = b"\x89PNG"
+    print(magic[1:] == b"PNG")
+    print(str_from_bytes(magic[1:]))
+    print(0x89 in magic)
+
+    xs = list_from_bytes(b"abc")
+    print(xs)
+    xs = list_push(xs, 100)
+    print(bytes_from_list(xs))
+    print(bytes_from_list([]) == b"")
+    for i, x in enumerate(b"\x01\x02"):
+        print(f"{i}: {x:02x}")
+    assert_eq(f[3:], b"hi\x00\xff")
+    return 0
