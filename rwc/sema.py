@@ -2148,6 +2148,8 @@ class Sema:
             return self._check_try(fn, expr, locals_)
         if isinstance(expr, (A.SomeExpr, A.NoneExpr, A.OkExpr, A.ErrExpr)):
             return self._check_variant(fn, expr, locals_)
+        if isinstance(expr, A.FormatExpr):
+            return self._check_format(fn, expr, locals_)
         if isinstance(expr, A.IfExpr):
             ct = self._check_expr(fn, expr.cond, locals_)
             if ct is not T.BOOL:
@@ -3081,6 +3083,27 @@ class Sema:
         if name == "chan_recv":
             return T.option_of(ct.elem)
         return T.VOID
+
+    def _check_format(self, fn: A.FuncDef, expr: A.FormatExpr, locals_: Dict[str, T.Type]) -> T.Type:
+        """`{x:spec}` (spec 92): the parts of the spec must fit the type."""
+        t = self._check_expr(fn, expr.value, locals_)
+        spec = expr.spec
+
+        def fail(message: str) -> CompileError:
+            return CompileError(Diagnostic(self.filename, expr.line, expr.col, 1, message))
+
+        bad = T.not_printable(t)
+        if bad is not None:
+            raise fail(f"cannot format `{t}`" + _because(t, bad))
+        kinds = "dxXob" if T.is_integer(t) else "fe" if t is T.FLOAT else ""
+        if spec.type and spec.type not in kinds:
+            raise fail(f"format type `{spec.type}` does not apply to `{t}`")
+        if spec.precision is not None and not (t is T.FLOAT and spec.type):
+            raise fail("a precision needs format type `f` or `e`" if t is T.FLOAT
+                       else f"a precision does not apply to `{t}`")
+        if not kinds and (spec.zero or spec.plus):
+            raise fail(f"`{'0' if spec.zero else '+'}` in a format spec does not apply to `{t}`")
+        return T.STRING
 
     def _is_builtin(self, name: str) -> bool:
         return name in _BUILTIN_FUNCS and not (

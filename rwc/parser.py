@@ -33,10 +33,37 @@ Grammar (informal):
 
 from __future__ import annotations
 
+import re
+
 from typing import List, Optional, Union
 
 from . import ast_nodes as A
 from .lexer import LexerError, Token, TokenKind, tokenize
+
+
+_FORMAT_SPEC = re.compile(r"(?:(.)?([<>^]))?(\+)?(0)?([1-9][0-9]*)?(?:\.([0-9]+))?([dxXobfe])?", re.DOTALL)
+_MAX_WIDTH, _MAX_PRECISION = 1000, 100
+
+
+def _parse_format_spec(text: str, line: int, col: int) -> A.FormatSpec:
+    """The part of `{x:...}` after the colon (spec 92)."""
+    m = _FORMAT_SPEC.fullmatch(text)
+    if m is None or not text:
+        raise ParserError(
+            f"invalid format spec `{text}`; it has the form `[[fill]align][+][0][width][.precision][type]`",
+            line, col, max(1, len(text)))
+    fill, align, plus, zero, width, precision, type_ = m.groups()
+    spec = A.FormatSpec(fill or " ", align or "", plus is not None, zero is not None, int(width or 0),
+                        None if precision is None else int(precision), type_ or "")
+    if spec.zero and spec.align:
+        problem = "`0` cannot be combined with an alignment; use `0` as the fill character"
+    elif spec.width > _MAX_WIDTH:
+        problem = f"the width of a format spec is at most {_MAX_WIDTH}"
+    elif (spec.precision or 0) > _MAX_PRECISION:
+        problem = f"the precision of a format spec is at most {_MAX_PRECISION}"
+    else:
+        return spec
+    raise ParserError(problem, line, col, len(text))
 
 
 class ParserError(Exception):
@@ -1254,11 +1281,17 @@ class Parser:
         return atom
 
     def _lower_fstring(self, t: Token) -> A.Expr:
-        """f"a{x}b" -> "a" + str(x) + "b" (spec 34)."""
+        """f"a{x}b" -> "a" + str(x) + "b" (spec 34); `{x:spec}` becomes a
+        FormatExpr in place of the str() call (spec 92)."""
         pieces: List[A.Expr] = []
         for kind, text, line, col in t.parts or []:
             if kind == "lit":
                 pieces.append(A.StringLit(text, line, col))
+                continue
+            if kind == "spec":
+                shown = pieces.pop()
+                assert isinstance(shown, A.Call)
+                pieces.append(A.FormatExpr(shown.args[0], _parse_format_spec(text, line, col), line, col))
                 continue
             stripped = text.lstrip()
             col += len(text) - len(stripped)
@@ -1274,14 +1307,14 @@ class Parser:
             expr = sub.parse_expr()
             if sub.cur.kind not in (TokenKind.NEWLINE, TokenKind.EOF):
                 raise ParserError(
-                    "invalid expression in f-string (format specs are not supported)",
+                    "invalid expression in f-string",
                     sub.cur.line, sub.cur.col, max(1, len(sub.cur.value)),
                 )
             pieces.append(A.Call("str", [expr], line, col))
         if not pieces:
             return A.StringLit("", t.line, t.col)
         out = pieces[0]
-        if isinstance(out, A.Call):
+        if not isinstance(out, A.StringLit):
             out = A.BinOp("+", A.StringLit("", t.line, t.col), out, t.line, t.col)
         for p in pieces[1:]:
             out = A.BinOp("+", out, p, t.line, t.col)

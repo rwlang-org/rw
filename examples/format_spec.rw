@@ -1,0 +1,23 @@
+# Format specs in f-strings (spec 92).
+def main() -> int:
+    pi = 3.14159
+    print(f"{pi:.2f} {pi:.0f} {pi:f} {pi * 1000.0:.3e}")
+    print(f"[{pi:8.2f}] [{pi:<8.2f}] [{-pi:08.2f}] [{pi:+.1f}]")
+
+    n = 255
+    print(f"{n:d} {n:x} {n:X} {n:o} {n:b} {-n:x}")
+    print(f"[{n:5}] [{n:<5}] [{n:^5}] [{n:05d}] [{-n:06}] [{n:+}]")
+    b: u8 = 10
+    big: u64 = 18446744073709551615
+    low: i8 = -128
+    print(f"{b:08b} {big:x} {low:x} {low:04d}")
+
+    for name, score in [("ann", 9.5), ("bob", 10.0)]:
+        print(f"|{name:<6}|{score:>6.1f}|")
+    print(f"{"title":*^11}")
+    print(f"[{"日本":>4}] [{"é":-<3}] [{true:>6}] [{Some(1):>8}] [{[1, 2]:<8}]")
+
+    # The expression may contain colons inside brackets.
+    d = {"k": [1, 2, 3]}
+    print(f"{d["k"][0:2]} {d["k"][1]:03}")
+    return 0

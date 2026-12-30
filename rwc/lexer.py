@@ -178,7 +178,8 @@ class Token:
     line: int  # 1-origin
     col: int  # 1-origin
     # FSTRING only (spec 34): ("lit", text, line, col) with escapes already
-    # processed, or ("expr", source, line, col) for a `{...}` part.
+    # processed, or ("expr", source, line, col) for a `{...}` part, followed
+    # by ("spec", text, line, col) when it has a format spec (spec 92).
     parts: Optional[List[Tuple[str, str, int, int]]] = None
 
     def __repr__(self) -> str:
@@ -501,6 +502,7 @@ class Lexer:
                 e_line, e_col = self.line, self.col
                 depth = 0
                 src: list[str] = []
+                spec: Optional[Tuple[str, str, int, int]] = None
                 while True:
                     if self.i >= len(self.source) or self.source[self.i] == "\n":
                         raise LexerError("unterminated '{' in f-string", e_line, e_col - 1, 1)
@@ -508,6 +510,17 @@ class Lexer:
                     if d == "}" and depth == 0:
                         self._advance()
                         break
+                    if d == ":" and depth == 0:
+                        self._advance()
+                        s_line, s_col, start = self.line, self.col, self.i
+                        while self.i < len(self.source) and self.source[self.i] not in '"\n}':
+                            if self.source[self.i] == "{":
+                                raise LexerError("a format spec cannot contain `{`", self.line, self.col, 1)
+                            self._advance()
+                        spec = ("spec", self.source[start:self.i], s_line, s_col)
+                        continue   # at `}`, or an unterminated `{`
+                    if spec is not None:   # stopped at a quote
+                        raise LexerError("unterminated '{' in f-string", e_line, e_col - 1, 1)
                     if d in "([{":
                         depth += 1
                     elif d in ")]}":
@@ -531,6 +544,8 @@ class Lexer:
                 if not text.strip():
                     raise LexerError("empty expression in f-string", e_line, e_col - 1, 2)
                 parts.append(("expr", text, e_line, e_col))
+                if spec is not None:
+                    parts.append(spec)
                 lit_line, lit_col = self.line, self.col
                 continue
             if c == "\\":

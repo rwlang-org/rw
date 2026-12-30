@@ -314,6 +314,11 @@ class IRGen:
         self._rw_sb_add_quoted = ir.Function(
             m, ir.FunctionType(ir.VoidType(), [I8P, RW_STR_TY]), "rw_sb_add_quoted")
         self._rw_sb_str = ir.Function(m, ir.FunctionType(RW_STR_TY, [I8P]), "rw_sb_str")
+        # format specs (spec 92)
+        self._rw_fmt_radix = ir.Function(m, ir.FunctionType(RW_STR_TY, [I64, I8, I64]), "rw_fmt_radix")
+        self._rw_fmt_float = ir.Function(m, ir.FunctionType(RW_STR_TY, [F64, I8, I64]), "rw_fmt_float")
+        self._rw_fmt_pad = ir.Function(
+            m, ir.FunctionType(RW_STR_TY, [RW_STR_TY, I64, I8, RW_STR_TY, I8, I8]), "rw_fmt_pad")
         # datagrams (spec 69)
         self._datagram_ty = llvm_type_of(T.TupleType([T.BYTES, T.STRING]))
         self._rw_recv_from = ir.Function(
@@ -1606,6 +1611,8 @@ class IRGen:
             return ctx.builder.insert_value(tagged, v, 1)
         if isinstance(expr, A.IfExpr):
             return self._emit_if_expr(expr, ctx)
+        if isinstance(expr, A.FormatExpr):
+            return self._emit_format(expr, ctx)
         raise RuntimeError(f"unsupported expr: {type(expr).__name__}")
 
     def _emit_try(self, expr: A.TryExpr, ctx: "FunctionCtx") -> ir.Value:
@@ -1811,6 +1818,28 @@ class IRGen:
                 return (b.sitofp if at.signed else b.uitofp)(v, F64)
             return v
         raise RuntimeError(f"unknown conversion {call.callee}")
+
+    def _emit_format(self, expr: A.FormatExpr, ctx: "FunctionCtx") -> ir.Value:
+        """`{x:spec}` (spec 92): the digits first, then sign and padding."""
+        b = ctx.builder
+        v = self._emit_expr(expr.value, ctx)
+        t = self.sema.expr_types[id(expr.value)]
+        spec = expr.spec
+        base = {"x": 16, "X": -16, "o": 8, "b": 2}.get(spec.type)
+        if base is not None:
+            assert isinstance(t, T.IntType)
+            text = b.call(self._rw_fmt_radix, [self._int_cast(b, v, t, T.INT if t.signed else T.U64),
+                                               ir.Constant(I8, int(t.signed)), ir.Constant(I64, base)])
+        elif spec.type in ("f", "e"):
+            text = b.call(self._rw_fmt_float, [
+                v, ir.Constant(I8, ord(spec.type)),
+                ir.Constant(I64, 6 if spec.precision is None else spec.precision)])
+        else:
+            text = self._emit_str(b, t, v)
+        align = spec.align or (">" if T.is_numeric(t) else "<")
+        return b.call(self._rw_fmt_pad, [
+            text, ir.Constant(I64, spec.width), ir.Constant(I8, ord(align)),
+            self._emit_string_literal(spec.fill, b), ir.Constant(I8, int(spec.plus)), ir.Constant(I8, int(spec.zero))])
 
     def _emit_str(self, b: ir.IRBuilder, at: T.Type, v: ir.Value) -> ir.Value:
         """str(v) for any printable type."""

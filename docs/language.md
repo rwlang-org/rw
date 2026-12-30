@@ -225,17 +225,35 @@ exist; any other is an error.
 
 In `f"..."`, each `{expr}` is replaced by `str()` of the expression. `{{` and
 `}}` are a literal `{` and `}`. The text parts take the usual escapes. The
-expression may contain string literals and brackets (`f"{d["k"]}"`). There are
-no format specs (`{x:.2f}`), `!r`, or `=`. `f"a{x}b"` expands to
+expression may contain string literals and brackets (`f"{d["k"]}"`). There is
+no `!r` or `=`. `f"a{x}b"` expands to
 `"a" + str(x) + "b"`, so the expression may have any type that `str()`
 accepts ([3.13](#313-equality-ordering-print)).
+
+A `:` after the expression starts a format spec,
+`[[fill]align][+][0][width][.precision][type]`, as in Python:
+
+| Part | Meaning |
+|---|---|
+| `<` `>` `^` | align left, right, or center, padding with the character before it (a space by default). Numbers go right and other values left by default |
+| `+` | show the sign of a positive number |
+| `0` | pad a number with zeros after its sign |
+| width | the minimum number of characters (code points), up to 1000 |
+| `.precision` | digits after the point, for `f` and `e` (6 by default), up to 100 |
+| `d` `x` `X` `o` `b` | an integer in decimal, hexadecimal, octal, or binary, without a prefix |
+| `f` `e` | a `float` with a fixed point, or with an exponent |
+
+`f"{3.14159:.2f}"` is `3.14`, `f"{255:08x}"` is `000000ff`, and
+`f"{name:<10}|"` pads `name` to 10 characters. A part that does not fit the
+type of the expression is a compile error. The spec is fixed text; it cannot
+contain `{expr}`.
 
 **Booleans and None**
 
 `true` and `false` (lowercase). `None` is the empty side of `Option[T]`
 ([3.7](#37-optiont-and-resultt-e)).
 
-Details: [spec 34](specs/34-fstrings.md)
+Details: [spec 34](specs/34-fstrings.md), [spec 92](specs/92-format-specs.md)
 
 ### 2.7 Operators and punctuation
 
@@ -2014,7 +2032,7 @@ inference, no `for`, and so on).
 | Strings and Bytes | [07](specs/07-string-builtins.md), [08](specs/08-bytes-type.md), [18](specs/18-string-search.md), [28](specs/28-string-builtins.md), [55](specs/55-string-extras.md) |
 | Collections | [09](specs/09-list-type.md), [22](specs/22-generic-list.md), [29](specs/29-list-syntax.md), [31](specs/31-dict.md), [36](specs/36-dict-literals.md), [37](specs/37-tuples.md), [90](specs/90-dict-keys.md) |
 | Option / Result / match | [10](specs/10-option-type.md), [11](specs/11-result-type.md), [30](specs/30-generic-option-result.md), [38](specs/38-value-match.md), [74](specs/74-tuple-patterns.md), [75](specs/75-match-exhaustiveness.md), [77](specs/77-enums.md), [79](specs/79-error-handling.md), [87](specs/87-enum-payloads.md) |
-| Syntax | [13](specs/13-for-range-loop.md), [14](specs/14-ternary-expr.md), [27](specs/27-compound-assignment.md), [32](specs/32-local-inference.md), [34](specs/34-fstrings.md), [35](specs/35-constants.md), [41](specs/41-default-keyword-args.md), [47](specs/47-with-defer.md), [85](specs/85-multi-line-brackets.md), [89](specs/89-in-operator.md), [91](specs/91-for-unpacking.md) |
+| Syntax | [13](specs/13-for-range-loop.md), [14](specs/14-ternary-expr.md), [27](specs/27-compound-assignment.md), [32](specs/32-local-inference.md), [34](specs/34-fstrings.md), [35](specs/35-constants.md), [41](specs/41-default-keyword-args.md), [47](specs/47-with-defer.md), [85](specs/85-multi-line-brackets.md), [89](specs/89-in-operator.md), [91](specs/91-for-unpacking.md), [92](specs/92-format-specs.md) |
 | Records, function values, closures | [20](specs/20-records.md), [21](specs/21-function-values.md), [33](specs/33-methods.md), [71](specs/71-closures.md) |
 | Conversions and arithmetic | [26](specs/26-conversions.md), [42](specs/42-checked-division.md), [80](specs/80-sized-integers.md), [83](specs/83-overflow-arithmetic.md), [88](specs/88-structural-equality.md) |
 | C interop | [81](specs/81-extern-c.md) |

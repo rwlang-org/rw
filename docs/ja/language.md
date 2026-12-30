@@ -217,16 +217,33 @@ Some None Ok Err
 `f"..."` の中の `{式}` は、その式に `str()` を適用した結果に置き換わります。
 `{{` と `}}` はそれぞれ `{`、`}` そのものです。テキスト部分では通常の
 エスケープが使えます。式の中に文字列リテラルや括弧を書けます
-（`f"{d["k"]}"`）。書式指定（`{x:.2f}`）や `!r`、`=` はありません。
+（`f"{d["k"]}"`）。`!r` や `=` はありません。
 `f"a{x}b"` は `"a" + str(x) + "b"` に展開されるので、式には `str()` が
 受け付ける型（[3.13](#313-等値順序print)）を使えます。
+
+式の後に `:` を書くと、書式を指定できます。形は Python と同じ
+`[[埋める文字]揃え][+][0][幅][.精度][型]` です。
+
+| 部分 | 意味 |
+|---|---|
+| `<` `>` `^` | 左、右、中央に揃える。余白は直前の文字（省略時は空白）で埋める。省略時は、数値は右、それ以外は左に揃える |
+| `+` | 正の数にも符号を付ける |
+| `0` | 数値の符号の後を 0 で埋める |
+| 幅 | 最小の文字数（コードポイント数）。1000 まで |
+| `.精度` | `f` と `e` の小数点以下の桁数（省略時は 6）。100 まで |
+| `d` `x` `X` `o` `b` | 整数を 10 進、16 進、8 進、2 進で表す。接頭辞は付かない |
+| `f` `e` | `float` を固定小数点、または指数で表す |
+
+`f"{3.14159:.2f}"` は `3.14`、`f"{255:08x}"` は `000000ff` になり、
+`f"{name:<10}|"` は `name` を 10 文字に揃えます。式の型に合わない指定は
+コンパイルエラーです。書式は固定の文字列で、中に `{式}` は書けません。
 
 **真偽値と None**
 
 `true`、`false`（小文字）。`None` は `Option[T]` の値のない側です
 （[3.7](#37-optiont-と-resultt-e)）。
 
-詳細: [spec 34](../specs/34-fstrings.md)
+詳細: [spec 34](../specs/34-fstrings.md)、[spec 92](../specs/92-format-specs.md)
 
 ### 2.7 演算子と区切り記号
 
@@ -1972,7 +1989,7 @@ def test_add() -> void:
 | 文字列と Bytes | [07](../specs/07-string-builtins.md), [08](../specs/08-bytes-type.md), [18](../specs/18-string-search.md), [28](../specs/28-string-builtins.md), [55](../specs/55-string-extras.md) |
 | コレクション | [09](../specs/09-list-type.md), [22](../specs/22-generic-list.md), [29](../specs/29-list-syntax.md), [31](../specs/31-dict.md), [36](../specs/36-dict-literals.md), [37](../specs/37-tuples.md), [90](../specs/90-dict-keys.md) |
 | Option / Result / match | [10](../specs/10-option-type.md), [11](../specs/11-result-type.md), [30](../specs/30-generic-option-result.md), [38](../specs/38-value-match.md), [74](../specs/74-tuple-patterns.md), [75](../specs/75-match-exhaustiveness.md), [77](../specs/77-enums.md), [79](../specs/79-error-handling.md), [87](../specs/87-enum-payloads.md) |
-| 構文 | [13](../specs/13-for-range-loop.md), [14](../specs/14-ternary-expr.md), [27](../specs/27-compound-assignment.md), [32](../specs/32-local-inference.md), [34](../specs/34-fstrings.md), [35](../specs/35-constants.md), [41](../specs/41-default-keyword-args.md), [47](../specs/47-with-defer.md), [85](../specs/85-multi-line-brackets.md), [89](../specs/89-in-operator.md), [91](../specs/91-for-unpacking.md) |
+| 構文 | [13](../specs/13-for-range-loop.md), [14](../specs/14-ternary-expr.md), [27](../specs/27-compound-assignment.md), [32](../specs/32-local-inference.md), [34](../specs/34-fstrings.md), [35](../specs/35-constants.md), [41](../specs/41-default-keyword-args.md), [47](../specs/47-with-defer.md), [85](../specs/85-multi-line-brackets.md), [89](../specs/89-in-operator.md), [91](../specs/91-for-unpacking.md), [92](../specs/92-format-specs.md) |
 | レコード・関数値・クロージャ | [20](../specs/20-records.md), [21](../specs/21-function-values.md), [33](../specs/33-methods.md), [71](../specs/71-closures.md) |
 | 変換と演算 | [26](../specs/26-conversions.md), [42](../specs/42-checked-division.md), [80](../specs/80-sized-integers.md), [83](../specs/83-overflow-arithmetic.md), [88](../specs/88-structural-equality.md) |
 | C との連携 | [81](../specs/81-extern-c.md) |
