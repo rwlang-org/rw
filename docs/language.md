@@ -174,6 +174,7 @@ These names are not keywords, but have a special meaning in certain positions.
 |---|---|
 | `Dict`, `Callable`, `Channel`, `tuple` / `Tuple` | in type position, followed by `[` |
 | `Mutex` | as a type name |
+| `Never` | as the return type of a function ([4.1](#41-functions)) |
 | `range` | only in a `for x in range(...)` header |
 | `select` | as a statement, on a line that is exactly `select:` ([6.3](#63-channels)) |
 | `self` | the first parameter of a method |
@@ -776,14 +777,32 @@ def greet(name: string, greeting: string = "hello", times: int = 1) -> string:
   and `spawn`, but not for builtins or function values.
 - A function returning anything but `void` must `return` on every path. The
   compiler looks at both branches of `if`/`else` and every arm of a `match`.
-  `while` and `for` (even `while true:`) do not guarantee a return, so a
-  `return` is also needed after the loop.
+  Two things count as a `return`, since nothing runs after them: a
+  `while true:` without a `break` that leaves it, and a statement that calls
+  `panic`, `os_exit`, or a function declared `-> Never`. After any other loop,
+  a `return` is needed.
+- `-> Never` declares a function that does not come back. It has no `return`,
+  and its end must not be reachable. Only top-level functions, methods, and
+  `extern` functions can have it. As a function value it returns `void`.
 - Functions of the same module can be called regardless of definition order.
   There is no overloading.
 - An unqualified call to a function that has the same name as a builtin calls
   the builtin. Avoid builtin names.
 
-Details: [spec 41](specs/41-default-keyword-args.md)
+```rw
+def fail(msg: string) -> Never:
+    print("error: " + msg)
+    os_exit(2)
+
+def port(s: string) -> int:
+    match str_to_int(s):
+        case Some(n):
+            return n
+        case None:
+            fail("not a number: " + s)
+```
+
+Details: [spec 41](specs/41-default-keyword-args.md), [spec 95](specs/95-panic-never.md)
 
 ### 4.2 Variables
 
@@ -1704,6 +1723,7 @@ returns empty `Bytes`) and leave the cause in `last_error()`
 | `print(x: T) -> void` | write the value and a newline to stdout; a `float` uses `%g`. For the types `T` can be, see [3.13](#313-equality-ordering-print) |
 | `len(x: string \| Bytes \| List[T] \| Dict[K, V] \| Channel[T]) -> int` | number of bytes, elements, entries, or values buffered in a channel |
 | `assert_eq(a: T, b: T) -> void` | `T` is a type with both `==` and `str()` ([3.13](#313-equality-ordering-print)). If they differ, write the location and both values to stderr and exit with status 1 |
+| `panic(msg: string) -> Never` | write `rw: panic in <function> (line N): <msg>` to stderr and exit with status 1. For errors the program cannot handle. `defer`s do not run |
 
 ### 8.2 Conversions
 
@@ -1850,7 +1870,7 @@ Details: [spec 43](specs/43-random.md)
 | `os_args() -> List[string]` | command-line arguments, program name first |
 | `os_getenv(name: string) -> Option[string]` | `None` when unset |
 | `os_setenv(name: string, value: string) -> bool` | set, overwriting; `false` on failure |
-| `os_exit(code: int) -> void` | flush stdout and stderr and exit. `defer`s do not run, and fibers are not waited for |
+| `os_exit(code: int) -> Never` | flush stdout and stderr and exit. `defer`s do not run, and fibers are not waited for |
 | `os_getcwd() -> string` | current directory |
 | `os_chdir(path: string) -> bool` | `false` on failure |
 | `signal_wait(names: List[string]) -> string` | wait until one of the named signals arrives and return its name |
@@ -1978,6 +1998,7 @@ together, up to 20 at a time ([spec 84](specs/84-multiple-errors.md)).
 | Situation | Message (on stderr) | Ends with |
 |---|---|---|
 | `assert` fails | `rw: assertion failed: <message>` | exit status 1 |
+| `panic(msg)` | `rw: panic in <function> (line N): <msg>` | exit status 1 |
 | `assert_eq` fails | `rw: assert_eq failed in <function> (line N)` and both values | exit status 1 |
 | integer division by zero (`/`, `%`) | `rw: assertion failed: division by zero in <function> (line N)` | exit status 1 |
 | `INT64_MIN / -1` (the minimum of any signed type divided by -1) | `rw: assertion failed: integer overflow in division in <function> (line N)` | exit status 1 |
@@ -2072,7 +2093,7 @@ inference, no `for`, and so on).
 | Strings and Bytes | [07](specs/07-string-builtins.md), [08](specs/08-bytes-type.md), [18](specs/18-string-search.md), [28](specs/28-string-builtins.md), [55](specs/55-string-extras.md), [94](specs/94-bytes-operations.md) |
 | Collections | [09](specs/09-list-type.md), [22](specs/22-generic-list.md), [29](specs/29-list-syntax.md), [31](specs/31-dict.md), [36](specs/36-dict-literals.md), [37](specs/37-tuples.md), [90](specs/90-dict-keys.md) |
 | Option / Result / match | [10](specs/10-option-type.md), [11](specs/11-result-type.md), [30](specs/30-generic-option-result.md), [38](specs/38-value-match.md), [74](specs/74-tuple-patterns.md), [75](specs/75-match-exhaustiveness.md), [77](specs/77-enums.md), [79](specs/79-error-handling.md), [87](specs/87-enum-payloads.md) |
-| Syntax | [13](specs/13-for-range-loop.md), [14](specs/14-ternary-expr.md), [27](specs/27-compound-assignment.md), [32](specs/32-local-inference.md), [34](specs/34-fstrings.md), [35](specs/35-constants.md), [41](specs/41-default-keyword-args.md), [47](specs/47-with-defer.md), [85](specs/85-multi-line-brackets.md), [89](specs/89-in-operator.md), [91](specs/91-for-unpacking.md), [92](specs/92-format-specs.md), [93](specs/93-string-literals.md) |
+| Syntax | [13](specs/13-for-range-loop.md), [14](specs/14-ternary-expr.md), [27](specs/27-compound-assignment.md), [32](specs/32-local-inference.md), [34](specs/34-fstrings.md), [35](specs/35-constants.md), [41](specs/41-default-keyword-args.md), [47](specs/47-with-defer.md), [85](specs/85-multi-line-brackets.md), [89](specs/89-in-operator.md), [91](specs/91-for-unpacking.md), [92](specs/92-format-specs.md), [93](specs/93-string-literals.md), [95](specs/95-panic-never.md) |
 | Records, function values, closures | [20](specs/20-records.md), [21](specs/21-function-values.md), [33](specs/33-methods.md), [71](specs/71-closures.md) |
 | Conversions and arithmetic | [26](specs/26-conversions.md), [42](specs/42-checked-division.md), [80](specs/80-sized-integers.md), [83](specs/83-overflow-arithmetic.md), [88](specs/88-structural-equality.md) |
 | C interop | [81](specs/81-extern-c.md) |

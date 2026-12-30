@@ -165,6 +165,7 @@ Some None Ok Err
 |---|---|
 | `Dict`, `Callable`, `Channel`, `tuple` / `Tuple` | 型の位置で `[` が続くとき |
 | `Mutex` | 型名として |
+| `Never` | 関数の戻り値型として（[4.1](#41-関数)） |
 | `range` | `for x in range(...)` のヘッダ内だけ |
 | `select` | `select:` だけの行で文として（[6.3](#63-チャネル)） |
 | `self` | メソッドの第 1 引数 |
@@ -751,13 +752,31 @@ def greet(name: string, greeting: string = "hello", times: int = 1) -> string:
   使えます。組み込み関数と関数値には使えません。
 - `void` 以外を返す関数は、すべての経路で `return` しなければなりません。
   コンパイラは `if`/`else` の両方の枝、`match` のすべての腕を見て判断します。
-  `while` や `for` は（`while true:` でも）return を保証しないので、ループの
-  後にも `return` が必要です。
+  次の 2 つは、後に何も実行されないので `return` と同じに扱います。
+  そのループを抜ける `break` のない `while true:` と、`panic`、`os_exit`、
+  `-> Never` と宣言した関数を呼ぶ文です。それ以外のループの後には `return` が
+  必要です。
+- `-> Never` は、呼び出し元に戻らない関数の宣言です。`return` は書けず、末尾に
+  到達できてもいけません。使えるのはトップレベルの関数、メソッド、`extern` の
+  関数だけです。関数値にすると、戻り値は `void` になります。
 - 同じモジュールの関数は定義順に関係なく呼べます。オーバーロードはありません。
 - 組み込み関数と同じ名前の関数は、修飾なしで呼ぶと組み込み関数が選ばれます。
   組み込み関数の名前は避けてください。
 
-詳細: [spec 41](../specs/41-default-keyword-args.md)
+```rw
+def fail(msg: string) -> Never:
+    print("error: " + msg)
+    os_exit(2)
+
+def port(s: string) -> int:
+    match str_to_int(s):
+        case Some(n):
+            return n
+        case None:
+            fail("not a number: " + s)
+```
+
+詳細: [spec 41](../specs/41-default-keyword-args.md)、[spec 95](../specs/95-panic-never.md)
 
 ### 4.2 変数
 
@@ -1661,6 +1680,7 @@ I/O 系の関数が返す「ハンドル」は `int` です。現在は OS の f
 | `print(x: T) -> void` | 値と改行を標準出力に書く。`float` は `%g`。`T` に使える型は [3.13](#313-等値順序print) |
 | `len(x: string \| Bytes \| List[T] \| Dict[K, V] \| Channel[T]) -> int` | バイト数、要素数、エントリ数、チャネルのバッファ中の値の数 |
 | `assert_eq(a: T, b: T) -> void` | `T` は `==` と `str()` の両方が使える型（[3.13](#313-等値順序print)）。異なれば位置と両辺を標準エラー出力に書いて終了ステータス 1 で終わる |
+| `panic(msg: string) -> Never` | `rw: panic in <関数> (line N): <msg>` を標準エラー出力に書き、終了ステータス 1 で終わる。プログラムが対処できないエラーに使う。`defer` は実行されない |
 
 ### 8.2 型変換
 
@@ -1807,7 +1827,7 @@ I/O 系の関数が返す「ハンドル」は `int` です。現在は OS の f
 | `os_args() -> List[string]` | コマンドライン引数。先頭はプログラム名 |
 | `os_getenv(name: string) -> Option[string]` | 未設定なら `None` |
 | `os_setenv(name: string, value: string) -> bool` | 上書きで設定。失敗で `false` |
-| `os_exit(code: int) -> void` | 標準出力と標準エラー出力をフラッシュして終了。`defer` は実行されず、ファイバーも待たない |
+| `os_exit(code: int) -> Never` | 標準出力と標準エラー出力をフラッシュして終了。`defer` は実行されず、ファイバーも待たない |
 | `os_getcwd() -> string` | カレントディレクトリ |
 | `os_chdir(path: string) -> bool` | 失敗で `false` |
 | `signal_wait(names: List[string]) -> string` | 指定したシグナルのどれかが届くまで待ち、その名前を返す |
@@ -1933,6 +1953,7 @@ rw に例外はありません。失敗しうる操作は `Option` / `Result` �
 | 状況 | メッセージ（標準エラー出力） | 終わり方 |
 |---|---|---|
 | `assert` の失敗 | `rw: assertion failed: <メッセージ>` | 終了ステータス 1 |
+| `panic(msg)` | `rw: panic in <関数> (line N): <msg>` | 終了ステータス 1 |
 | `assert_eq` の失敗 | `rw: assert_eq failed in <関数> (line N)` と両辺 | 終了ステータス 1 |
 | 整数の 0 除算（`/`、`%`） | `rw: assertion failed: division by zero in <関数> (line N)` | 終了ステータス 1 |
 | `INT64_MIN / -1`（符号付き型の最小値 / -1） | `rw: assertion failed: integer overflow in division in <関数> (line N)` | 終了ステータス 1 |
@@ -2025,7 +2046,7 @@ def test_add() -> void:
 | 文字列と Bytes | [07](../specs/07-string-builtins.md), [08](../specs/08-bytes-type.md), [18](../specs/18-string-search.md), [28](../specs/28-string-builtins.md), [55](../specs/55-string-extras.md), [94](../specs/94-bytes-operations.md) |
 | コレクション | [09](../specs/09-list-type.md), [22](../specs/22-generic-list.md), [29](../specs/29-list-syntax.md), [31](../specs/31-dict.md), [36](../specs/36-dict-literals.md), [37](../specs/37-tuples.md), [90](../specs/90-dict-keys.md) |
 | Option / Result / match | [10](../specs/10-option-type.md), [11](../specs/11-result-type.md), [30](../specs/30-generic-option-result.md), [38](../specs/38-value-match.md), [74](../specs/74-tuple-patterns.md), [75](../specs/75-match-exhaustiveness.md), [77](../specs/77-enums.md), [79](../specs/79-error-handling.md), [87](../specs/87-enum-payloads.md) |
-| 構文 | [13](../specs/13-for-range-loop.md), [14](../specs/14-ternary-expr.md), [27](../specs/27-compound-assignment.md), [32](../specs/32-local-inference.md), [34](../specs/34-fstrings.md), [35](../specs/35-constants.md), [41](../specs/41-default-keyword-args.md), [47](../specs/47-with-defer.md), [85](../specs/85-multi-line-brackets.md), [89](../specs/89-in-operator.md), [91](../specs/91-for-unpacking.md), [92](../specs/92-format-specs.md), [93](../specs/93-string-literals.md) |
+| 構文 | [13](../specs/13-for-range-loop.md), [14](../specs/14-ternary-expr.md), [27](../specs/27-compound-assignment.md), [32](../specs/32-local-inference.md), [34](../specs/34-fstrings.md), [35](../specs/35-constants.md), [41](../specs/41-default-keyword-args.md), [47](../specs/47-with-defer.md), [85](../specs/85-multi-line-brackets.md), [89](../specs/89-in-operator.md), [91](../specs/91-for-unpacking.md), [92](../specs/92-format-specs.md), [93](../specs/93-string-literals.md), [95](../specs/95-panic-never.md) |
 | レコード・関数値・クロージャ | [20](../specs/20-records.md), [21](../specs/21-function-values.md), [33](../specs/33-methods.md), [71](../specs/71-closures.md) |
 | 変換と演算 | [26](../specs/26-conversions.md), [42](../specs/42-checked-division.md), [80](../specs/80-sized-integers.md), [83](../specs/83-overflow-arithmetic.md), [88](../specs/88-structural-equality.md) |
 | C との連携 | [81](../specs/81-extern-c.md) |

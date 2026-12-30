@@ -46,6 +46,15 @@ void rw_panic(rw_str msg) {
     exit(1);
 }
 
+void rw_panic_at(rw_str msg, rw_str where) {
+    fputs("rw: panic ", stderr);
+    fwrite(where.ptr, 1, (size_t)where.len, stderr);
+    fputs(": ", stderr);
+    if (msg.len > 0) fwrite(msg.ptr, 1, (size_t)msg.len, stderr);
+    fputc('\n', stderr);
+    exit(1);
+}
+
 /* ---------- assert_eq (spec 68) ---------- */
 
 static void put_where(rw_str where) {

@@ -1,0 +1,35 @@
+# panic, `-> Never`, and `while true:` in functions that return a value (spec 95).
+class Config:
+    name: string
+
+    def reject(self, why: string) -> Never:
+        panic(f"{self.name}: {why}")
+
+def quit(msg: string) -> Never:
+    print(f"quit: {msg}")
+    os_exit(0)
+
+def port(c: Config, s: string) -> int:
+    match str_to_int(s):
+        case Some(n):
+            if n < 1 or n > 65535:
+                c.reject(f"port {n} is out of range")
+            else:
+                return n
+        case None:
+            quit("not a number: " + s)
+
+# Only `return` leaves this loop, so nothing is needed after it.
+def next_power(n: int) -> int:
+    p = 1
+    while true:
+        if p >= n:
+            return p
+        p *= 2
+
+def main() -> int:
+    c = Config("web")
+    print(port(c, "8080"))
+    print(next_power(100))
+    print(port(c, "x"))
+    return 0
