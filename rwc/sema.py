@@ -981,6 +981,85 @@ class Sema:
             raise CompileError(Diagnostic(self.filename, err.node.line, err.node.col, 1, err.message)) from None
         return A.ConstValue(value, declared, expr, expr.line, expr.col)
 
+    def _check_list_comp(self, fn: A.FuncDef, expr: A.ListComp, locals_: Dict[str, T.Type]) -> T.Type:
+        """`[elem for names in iterable if cond]` (spec 102). Its variables hide
+        those of the function, and names a closure would capture."""
+        targets = self._loop_targets(fn, expr.loop, locals_)
+        inner = {**locals_, **targets}
+        candidates = self._closure_stack[-1].candidates if self._closure_stack else set()
+        hidden = candidates & targets.keys()
+        candidates -= hidden
+        try:
+            if expr.cond is not None:
+                ct = self._check_expr(fn, expr.cond, inner)
+                if ct is not T.BOOL:
+                    raise CompileError(Diagnostic(
+                        self.filename, expr.cond.line, expr.cond.col, 1,
+                        f"comprehension condition must be bool, found `{ct}`",
+                    ))
+            hint = self._type_hints.get(id(expr))
+            elem = (self._check_expr_expect(fn, expr.elem, inner, hint.elem) if isinstance(hint, T.ListType)
+                    else self._check_expr(fn, expr.elem, inner))
+        finally:
+            candidates |= hidden
+        if elem is T.VOID:
+            raise CompileError(Diagnostic(self.filename, expr.line, expr.col, 1,
+                                          "list elements cannot be void"))
+        return T.list_of(elem)
+
+    def _loop_targets(self, fn: A.FuncDef, stmt: A.ForEach, locals_: Dict[str, T.Type]) -> Dict[str, T.Type]:
+        """Check the iterable of a loop; the types of the loop variables."""
+        if isinstance(stmt.iterable, A.RangeExpr):
+            rng = stmt.iterable
+            for part in (rng.start, rng.stop, rng.step):
+                pt = self._check_expr_expect(fn, part, locals_, T.INT)
+                if pt is not T.INT:
+                    raise CompileError(Diagnostic(
+                        self.filename, stmt.line, stmt.col, 3,
+                        f"range() takes int, found `{pt}`",
+                        help=conversion_hint(T.INT, pt),
+                    ))
+            self.result.foreach_types[id(stmt)] = T.INT
+            return {stmt.names[0]: T.INT}
+        it_ty = self._check_expr(fn, stmt.iterable, locals_)
+        if isinstance(it_ty, T.ListType):
+            elem: T.Type = it_ty.elem
+        elif isinstance(it_ty, T.DictType):
+            elem = it_ty.key  # iterates over the keys, in insertion order
+        elif isinstance(it_ty, T.ChannelType):
+            elem = it_ty.elem  # receives until the channel is closed
+        elif it_ty is T.STRING:
+            elem = T.STRING
+        elif it_ty is T.BYTES:
+            elem = T.U8
+        elif isinstance(it_ty, T.ClassType):
+            elem = self._next_type(it_ty, stmt)
+        else:
+            raise CompileError(Diagnostic(
+                self.filename, stmt.line, stmt.col, 3,
+                f"cannot iterate over `{it_ty}`",
+            ))
+        targets = {stmt.names[0]: elem}
+        if len(stmt.names) > 1:
+            if not isinstance(elem, T.TupleType) or len(elem.elems) != len(stmt.names):
+                raise CompileError(Diagnostic(
+                    self.filename, stmt.line, stmt.col, 3,
+                    f"cannot unpack `{elem}` into {len(stmt.names)} names",
+                    help="use `dict_items(d)` for the keys and values of a dict"
+                         if isinstance(it_ty, T.DictType) and len(stmt.names) == 2 else None,
+                ))
+            targets = {}
+            for name, et in zip(stmt.names, elem.elems, strict=True):
+                if name in targets:
+                    raise CompileError(Diagnostic(
+                        self.filename, stmt.line, stmt.col, 3,
+                        f"`{name}` appears more than once in unpacking",
+                    ))
+                if name != "_":
+                    targets[name] = et
+        self.result.foreach_types[id(stmt)] = elem
+        return targets
+
     def _next_type(self, cls: T.ClassType, stmt: A.ForEach) -> T.Type:
         """What `for x in r` gives for a record with `next(self) -> Option[T]`:
         T (spec 99)."""
@@ -1793,42 +1872,7 @@ class Sema:
             return isinstance(stmt.cond, A.BoolLit) and stmt.cond.value and not has_break
 
         if isinstance(stmt, A.ForEach):
-            it_ty = self._check_expr(fn, stmt.iterable, locals_)
-            if isinstance(it_ty, T.ListType):
-                elem: T.Type = it_ty.elem
-            elif isinstance(it_ty, T.DictType):
-                elem = it_ty.key  # iterates over the keys, in insertion order
-            elif isinstance(it_ty, T.ChannelType):
-                elem = it_ty.elem  # receives until the channel is closed
-            elif it_ty is T.STRING:
-                elem = T.STRING
-            elif it_ty is T.BYTES:
-                elem = T.U8
-            elif isinstance(it_ty, T.ClassType):
-                elem = self._next_type(it_ty, stmt)
-            else:
-                raise CompileError(Diagnostic(
-                    self.filename, stmt.line, stmt.col, 3,
-                    f"cannot iterate over `{it_ty}`",
-                ))
-            targets = {stmt.names[0]: elem}
-            if len(stmt.names) > 1:
-                if not isinstance(elem, T.TupleType) or len(elem.elems) != len(stmt.names):
-                    raise CompileError(Diagnostic(
-                        self.filename, stmt.line, stmt.col, 3,
-                        f"cannot unpack `{elem}` into {len(stmt.names)} names",
-                        help="use `dict_items(d)` for the keys and values of a dict"
-                             if isinstance(it_ty, T.DictType) and len(stmt.names) == 2 else None,
-                    ))
-                targets = {}
-                for name, et in zip(stmt.names, elem.elems, strict=True):
-                    if name in targets:
-                        raise CompileError(Diagnostic(
-                            self.filename, stmt.line, stmt.col, 3,
-                            f"`{name}` appears more than once in unpacking",
-                        ))
-                    if name != "_":
-                        targets[name] = et
+            targets = self._loop_targets(fn, stmt, locals_)
             for name, et in targets.items():
                 if name in locals_ and locals_[name] != et:
                     raise CompileError(Diagnostic(
@@ -1836,7 +1880,6 @@ class Sema:
                         f"loop variable `{name}` is already declared as "
                         f"`{locals_[name]}`, not `{et}`",
                     ))
-            self.result.foreach_types[id(stmt)] = elem
             body_locals = {**locals_, **targets}
             self._loops.append(False)
             self._check_block(fn, stmt.body, body_locals, ret_ty)
@@ -1941,7 +1984,7 @@ class Sema:
         if isinstance(expr, A.Lambda) and isinstance(expected, T.FunctionType):
             self._type_hints[id(expr)] = expected
         if isinstance(expected, T.ListType) and (
-            self._is_builtin_call(expr, "list_new", locals_) or isinstance(expr, A.ListLit)
+            self._is_builtin_call(expr, "list_new", locals_) or isinstance(expr, (A.ListLit, A.ListComp))
         ):
             self._type_hints[id(expr)] = expected
         elif isinstance(expected, T.ListType) and self._is_builtin_call(expr, "list_push", locals_):
@@ -2194,6 +2237,8 @@ class Sema:
                 ))
             self.result.func_refs[id(expr)] = key
             return self._func_value_type(key)
+        if isinstance(expr, A.ListComp):
+            return self._check_list_comp(fn, expr, locals_)
         if isinstance(expr, A.ListLit):
             lhint = self._type_hints.get(id(expr))
             hint = lhint if isinstance(lhint, T.ListType) else None
