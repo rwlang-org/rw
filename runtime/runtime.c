@@ -631,6 +631,19 @@ void rw_list_new(rw_list *out) {
     out->data = NULL;
 }
 
+void rw_list_append(rw_list *l, const void *elem, int64_t elem_size, int8_t atomic) {
+    if (l->len == l->cap) {
+        int64_t cap = l->cap ? l->cap * 2 : 4;
+        size_t bytes = (size_t)(cap * elem_size);
+        char *data = atomic ? rw_gc_alloc_atomic(bytes) : rw_gc_alloc(bytes);
+        if (l->len > 0) memcpy(data, l->data, (size_t)(l->len * elem_size));
+        l->cap = cap;
+        l->data = data;
+    }
+    memcpy((char *)l->data + l->len * elem_size, elem, (size_t)elem_size);
+    l->len++;
+}
+
 void rw_list_push(rw_list *out, const rw_list *l, const void *elem, int64_t elem_size) {
     /* Same growth policy and copy-on-push semantics as rw_list_int_push. */
     int64_t new_cap;

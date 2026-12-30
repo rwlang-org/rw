@@ -16,9 +16,11 @@
 
 #include "chan.h"
 #include "rwgc.h"
+#include "timer.h"
 #include "fiber/sched.h"
 
 #include <pthread.h>
+#include <sched.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -81,7 +83,7 @@ rw_chan *rw_chan_new(int64_t capacity, int64_t elem_size) {
 }
 
 /* A select blocked on several channels (spec 78). Its waiters sit in the
- * receiver queues of all of them; the first party to complete one claims
+ * receiver or sender queues of all of them; the first party to complete one claims
  * the whole select by setting `fired`, and the others skip its waiters. */
 typedef struct rw_select {
     _Atomic int64_t  fired;    /* -1 until a case fires */
@@ -119,11 +121,11 @@ static void wake(rw_waiter *w) {
     else pthread_cond_signal(&w->cv);
 }
 
-/* The first receiver that may still be completed, or NULL. */
-static rw_waiter *pop_receiver(rw_chan *c) {
-    rw_waiter *r;
-    while ((r = q_pop(&c->receivers)) != NULL && !claim(r)) {}
-    return r;
+/* The first waiter that may still be completed, or NULL. */
+static rw_waiter *pop_live(rw_waitq *q) {
+    rw_waiter *w;
+    while ((w = q_pop(q)) != NULL && !claim(w)) {}
+    return w;
 }
 
 static void unlock_commit(rw_fiber_handle *self, void *arg) {
@@ -146,24 +148,33 @@ static void block_on(rw_chan *c, rw_waiter *w) {
     pthread_mutex_unlock(&c->mu);
 }
 
-void rw_chan_send(rw_chan *c, const void *value) {
-    pthread_mutex_lock(&c->mu);
-    if (c->closed) {
-        pthread_mutex_unlock(&c->mu);
-        fputs("rw: send on a closed channel\n", stderr);
-        abort();
-    }
-    rw_waiter *r = pop_receiver(c);
+static void send_on_closed(void) {
+    fputs("rw: send on a closed channel\n", stderr);
+    abort();
+}
+
+/* With c->mu held: send at once to a waiting receiver or into the buffer.
+ * Returns 0 when the sender would have to wait. */
+static int send_now(rw_chan *c, const void *value) {
+    if (c->closed) send_on_closed();
+    rw_waiter *r = pop_live(&c->receivers);
     if (r) {  /* hand the value straight to a waiting receiver */
         memcpy(r->value, value, (size_t)c->elem_size);
         r->ok = 1;
         wake(r);
-        pthread_mutex_unlock(&c->mu);
-        return;
+        return 1;
     }
     if (c->len < c->cap) {
         memcpy(c->buf + ((c->head + c->len) % c->cap) * c->elem_size, value, (size_t)c->elem_size);
         c->len++;
+        return 1;
+    }
+    return 0;
+}
+
+void rw_chan_send(rw_chan *c, const void *value) {
+    pthread_mutex_lock(&c->mu);
+    if (send_now(c, value)) {
         pthread_mutex_unlock(&c->mu);
         return;
     }
@@ -171,10 +182,7 @@ void rw_chan_send(rw_chan *c, const void *value) {
     w.value = (void *)value;
     q_push(&c->senders, &w);
     block_on(c, &w);
-    if (!w.ok) {  /* the channel was closed while we waited */
-        fputs("rw: send on a closed channel\n", stderr);
-        abort();
-    }
+    if (!w.ok) send_on_closed();   /* closed while we waited */
 }
 
 /* With c->mu held: receive at once if a value is buffered or a sender is
@@ -185,7 +193,7 @@ static int recv_now(rw_chan *c, void *value_out, int8_t *ok) {
         memcpy(value_out, c->buf + c->head * c->elem_size, (size_t)c->elem_size);
         c->head = (c->head + 1) % c->cap;
         c->len--;
-        rw_waiter *s = q_pop(&c->senders);
+        rw_waiter *s = pop_live(&c->senders);
         if (s) {  /* the freed slot goes to the first blocked sender */
             memcpy(c->buf + ((c->head + c->len) % c->cap) * c->elem_size, s->value,
                    (size_t)c->elem_size);
@@ -196,7 +204,7 @@ static int recv_now(rw_chan *c, void *value_out, int8_t *ok) {
         *ok = 1;
         return 1;
     }
-    rw_waiter *s = q_pop(&c->senders);
+    rw_waiter *s = pop_live(&c->senders);
     if (s) {  /* rendezvous: take the value straight from a waiting sender */
         memcpy(value_out, s->value, (size_t)c->elem_size);
         s->ok = 1;
@@ -231,13 +239,13 @@ void rw_chan_close(rw_chan *c) {
     if (!c->closed) {
         c->closed = 1;
         rw_waiter *w;
-        while ((w = pop_receiver(c)) != NULL) { w->ok = 0; wake(w); }
-        while ((w = q_pop(&c->senders)) != NULL) { w->ok = 0; wake(w); }
+        while ((w = pop_live(&c->receivers)) != NULL) { w->ok = 0; wake(w); }
+        while ((w = pop_live(&c->senders)) != NULL) { w->ok = 0; wake(w); }
     }
     pthread_mutex_unlock(&c->mu);
 }
 
-/* ---------- select (spec 78) ---------- */
+/* ---------- select (specs 78 and 103) ---------- */
 
 static void q_remove(rw_waitq *q, rw_waiter *w) {
     rw_waiter *prev = NULL;
@@ -249,6 +257,9 @@ static void q_remove(rw_waitq *q, rw_waiter *w) {
     }
 }
 
+#define SELECT_TIMEOUT (-2)
+#define MAX_TIMEOUT_MS 1000000000000   /* 31 years; keeps the deadline in range */
+
 static int cmp_chan(const void *a, const void *b) {
     uintptr_t x = (uintptr_t)*(rw_chan *const *)a, y = (uintptr_t)*(rw_chan *const *)b;
     return x < y ? -1 : x > y;
@@ -257,10 +268,33 @@ static int cmp_chan(const void *a, const void *b) {
 typedef struct {
     rw_chan **locked;   /* distinct channels, in lock (address) order */
     int64_t   n;
+    struct select_timeout *timeout;   /* NULL: none */
 } select_locks;
 
 static void unlock_all(rw_chan **locked, int64_t n) {
     for (int64_t i = 0; i < n; i++) pthread_mutex_unlock(&locked[i]->mu);
+}
+
+/* The timeout of a select, on its stack. */
+typedef struct select_timeout {
+    rw_timer    timer;
+    int64_t     deadline_ns;
+    rw_select  *sel;
+    _Atomic int lost;   /* the timer fired after a case had won, and is done with this */
+} select_timeout;
+
+/* On the timer thread. */
+static void select_timed_out(void *arg, uint64_t tag) {
+    (void)tag;
+    select_timeout *t = (select_timeout *)arg;
+    int64_t none = -1;
+    if (atomic_compare_exchange_strong(&t->sel->fired, &none, SELECT_TIMEOUT)) {
+        rw_waiter w = {0};
+        w.sel = t->sel;
+        wake(&w);
+    } else {
+        atomic_store(&t->lost, 1);
+    }
 }
 
 static void select_commit(rw_fiber_handle *self, void *arg) {
@@ -271,6 +305,11 @@ static void select_commit(rw_fiber_handle *self, void *arg) {
     int64_t n = sl->n;
     rw_chan *copy[n];
     memcpy(copy, sl->locked, (size_t)n * sizeof copy[0]);
+    /* Before unlocking, for the same reason: until then only the timer itself
+     * can wake the fiber. */
+    if (sl->timeout) {
+        rw_timer_start(&sl->timeout->timer, sl->timeout->deadline_ns, select_timed_out, sl->timeout);
+    }
     unlock_all(copy, n);
 }
 
@@ -284,7 +323,8 @@ static int64_t random_start(int64_t n) {
     return (int64_t)(select_rng % (uint64_t)n);
 }
 
-int64_t rw_chan_select(rw_chan **chs, int64_t n, void **outs, int8_t *oks, int8_t has_default) {
+int64_t rw_chan_select(rw_chan **chs, int64_t n, void **vals, int8_t *oks, const int8_t *sends,
+                       int8_t has_default, int8_t has_timeout, int64_t timeout_ms) {
     /* Lock every distinct channel in address order (other operations lock
      * one channel at a time, so this cannot deadlock). */
     rw_chan *locked[n];
@@ -299,7 +339,7 @@ int64_t rw_chan_select(rw_chan **chs, int64_t n, void **outs, int8_t *oks, int8_
     int64_t start = random_start(n);
     for (int64_t k = 0; k < n; k++) {
         int64_t i = (start + k) % n;
-        if (recv_now(chs[i], outs[i], &oks[i])) {
+        if (sends[i] ? send_now(chs[i], vals[i]) : recv_now(chs[i], vals[i], &oks[i])) {
             unlock_all(locked, nl);
             return i;
         }
@@ -307,6 +347,10 @@ int64_t rw_chan_select(rw_chan **chs, int64_t n, void **outs, int8_t *oks, int8_
     if (has_default) {
         unlock_all(locked, nl);
         return -1;
+    }
+    if (has_timeout && timeout_ms <= 0) {
+        unlock_all(locked, nl);
+        return SELECT_TIMEOUT;
     }
 
     rw_select sel;
@@ -318,15 +362,23 @@ int64_t rw_chan_select(rw_chan **chs, int64_t n, void **outs, int8_t *oks, int8_
     for (int64_t i = 0; i < n; i++) {
         ws[i].sel = &sel;
         ws[i].idx = i;
-        ws[i].value = outs[i];
-        q_push(&chs[i]->receivers, &ws[i]);
+        ws[i].value = vals[i];
+        q_push(sends[i] ? &chs[i]->senders : &chs[i]->receivers, &ws[i]);
+    }
+    select_timeout timeout;
+    if (has_timeout) {
+        if (timeout_ms > MAX_TIMEOUT_MS) timeout_ms = MAX_TIMEOUT_MS;
+        timeout.deadline_ns = rw_mono_ns() + timeout_ms * 1000000;
+        timeout.sel = &sel;
+        atomic_init(&timeout.lost, 0);
     }
     if (sel.fiber) {
-        select_locks sl = {locked, nl};
+        select_locks sl = {locked, nl, has_timeout ? &timeout : NULL};
         rw_sched_park_commit(select_commit, &sl);   /* releases every lock */
     } else {
         pthread_mutex_init(&sel.mu, NULL);
         pthread_cond_init(&sel.cv, NULL);
+        if (has_timeout) rw_timer_start(&timeout.timer, timeout.deadline_ns, select_timed_out, &timeout);
         unlock_all(locked, nl);
         pthread_mutex_lock(&sel.mu);
         while (!sel.done) pthread_cond_wait(&sel.cv, &sel.mu);
@@ -341,9 +393,15 @@ int64_t rw_chan_select(rw_chan **chs, int64_t n, void **outs, int8_t *oks, int8_
     for (int64_t i = 0; i < n; i++) {
         if (i == won) continue;
         pthread_mutex_lock(&chs[i]->mu);
-        q_remove(&chs[i]->receivers, &ws[i]);
+        q_remove(sends[i] ? &chs[i]->senders : &chs[i]->receivers, &ws[i]);
         pthread_mutex_unlock(&chs[i]->mu);
     }
+    if (won == SELECT_TIMEOUT) return won;
+    if (has_timeout && !rw_timer_cancel(&timeout.timer)) {
+        /* It is running on the timer thread: let it finish with our stack. */
+        while (!atomic_load(&timeout.lost)) sched_yield();
+    }
+    if (sends[won] && !ws[won].ok) send_on_closed();   /* closed while we waited */
     oks[won] = ws[won].ok;
     return won;
 }

@@ -17,6 +17,7 @@ from typing import Callable, Dict, Iterator, List, Optional, Tuple, Union, get_a
 
 from . import ast_nodes as A
 from . import types as T
+from .consteval import ConstError, evaluate
 from .diagnostics import MAX_ERRORS, CompileError, Diagnostic, conversion_hint, did_you_mean
 from .loader import LoadedProgram, stdlib_dir
 
@@ -169,6 +170,8 @@ class SemaResult:
     decl_types: Dict[int, T.Type] = field(default_factory=dict)
     # Method calls (spec 33): id(Call | CallValue) -> the method's function key.
     method_calls: Dict[int, FuncKey] = field(default_factory=dict)
+    # Methods used as values (spec 98): id(FieldAccess) -> the method's key.
+    method_refs: Dict[int, FuncKey] = field(default_factory=dict)
     # id(With) -> the resource type (spec 47).
     with_types: Dict[int, T.Type] = field(default_factory=dict)
     # id(Name | FieldAccess) -> the constant it refers to (spec 35); irgen
@@ -458,9 +461,8 @@ class Sema:
         self._closure_counter = 0
         # Function / closure bodies being checked, innermost last (spec 73).
         self._frames: List[_Frame] = []
-        # User-declared type aliases (name -> resolved concrete Type), one map
-        # per module. Aliases are module-local: type-alias import is a Non-Goal,
-        # so `type_alias_map` always points at the current module's map.
+        # Type aliases (name -> resolved concrete Type), one map per module, with
+        # the imported ones (spec 100); `type_alias_map` is the current one.
         self._aliases_by_module: Dict[Optional[str], Dict[str, T.Type]] = {}
         self.type_alias_map: Dict[str, T.Type] = {}
         # Record types per module (spec 20); `class_map` is the current one.
@@ -470,6 +472,11 @@ class Sema:
         # Constants per module (local name -> (definition, type)), spec 35.
         self._consts_by_module: Dict[Optional[str], Dict[str, Tuple[A.ConstDef, T.Type]]] = {}
         self.const_map: Dict[str, Tuple[A.ConstDef, T.Type]] = {}
+        # id(ConstDef) -> the module that defines it and the declared type; and
+        # the constants being computed, and those that could not be (spec 97).
+        self._const_home: Dict[int, Tuple[Optional[str], T.Type]] = {}
+        self._const_active: set = set()
+        self._const_failed: set = set()
         # id(expr) -> the type it takes from context: list_new() / [] (spec 22,
         # 29) and None / Some / Ok / Err (spec 30).
         self._type_hints: Dict[int, T.Type] = {}
@@ -514,7 +521,7 @@ class Sema:
 
     def _resolve_type(self, ty: A.TypeExpr) -> T.Type:
         if isinstance(ty, A.TypeName) and ty.module is not None:
-            return self._qualified_class(ty.module, ty.name, ty.line, ty.col)
+            return self._qualified_type(ty.module, ty.name, ty.line, ty.col)
         if isinstance(ty, A.TypeName):
             if ty.name in _BUILTIN_TYPES:
                 return _BUILTIN_TYPES[ty.name]
@@ -688,8 +695,21 @@ class Sema:
                 self._bind_imported_classes(mod)
         self._end_phase()
 
-        for mod_name, mod in self._all_modules:
+        modules = dict(self._all_modules)
+        visited: set = set()
+
+        def resolve_aliases(mod_name: Optional[str]) -> None:
+            """Imported modules first: an alias may be made of theirs. The
+            loader has rejected import cycles."""
+            if mod_name in visited:
+                return
+            visited.add(mod_name)
+            mod = modules[mod_name]
+            for imp in mod.imports:
+                resolve_aliases(imp.module)
             self._enter_module(mod_name)
+            with self._recovering():
+                self._bind_imported_aliases(mod)
             for alias in mod.type_aliases:
                 with self._recovering():
                     if alias.name in self.class_map:
@@ -704,6 +724,9 @@ class Sema:
                         ))
                     self.type_alias_map[alias.name] = T.ERROR   # if the next line fails
                     self.type_alias_map[alias.name] = self._resolve_type(alias.target)
+
+        for mod_name, _ in self._all_modules:
+            resolve_aliases(mod_name)
         self._end_phase()
 
         # Record fields, now that every class and alias name is known.
@@ -726,13 +749,13 @@ class Sema:
                                 f"field `{fdecl.name}` cannot be void",
                             ))
                         cls.fields.append((fdecl.name, fty))
-                    for m in cdef.methods:
+                    for m in [*cdef.methods, *cdef.statics]:
                         if cls.field_index(m) is not None:
                             raise CompileError(Diagnostic(
                                 self.filename, cdef.line, cdef.col, len(cdef.name),
                                 f"`{m}` is both a field and a method of {cdef.name}",
                             ))
-                        cls.methods[m] = (mod_name, f"{cdef.name}.{m}")
+                        (cls.methods if m in cdef.methods else cls.statics)[m] = (mod_name, f"{cdef.name}.{m}")
             for edef in mod.enums:
                 ety = self.class_map[edef.name]
                 assert isinstance(ety, T.EnumType)
@@ -769,6 +792,25 @@ class Sema:
             with self._recovering():
                 self._bind_imported_consts(mod)
         self._end_phase()
+        for mod_name, mod in self._all_modules:
+            self._enter_module(mod_name)
+            for cdef in mod.constants:
+                with self._recovering():
+                    self._const_value(cdef)
+        self._end_phase()
+
+        # Default values of record fields (spec 98).
+        for mod_name, mod in self._all_modules:
+            self._enter_module(mod_name)
+            for cls_def in mod.classes:
+                cls = self.class_map[cls_def.name]
+                assert isinstance(cls, T.ClassType)
+                for fdecl, (_, fty) in zip(cls_def.fields, cls.fields, strict=True):
+                    if fdecl.default is None:
+                        continue
+                    with self._recovering():
+                        cls.defaults[fdecl.name] = fdecl.default = self._fold_default(
+                            fdecl.default, fty, fdecl.name, fdecl.line, fdecl.col)
 
         # First pass: collect signatures across all modules, keyed by
         # (module, name). Same-named functions in different modules coexist.
@@ -817,12 +859,7 @@ class Sema:
                         seen.add(p.name)
                         pt = self._resolve_type(p.type_expr)
                         if p.default is not None:
-                            dt = self._literal_type(p.default, pt)
-                            if dt != pt:
-                                raise CompileError(Diagnostic(
-                                    self.filename, p.line, p.col, len(p.name),
-                                    f"default value of `{p.name}` must be {pt}, found `{dt}`",
-                                ))
+                            p.default = self._fold_default(p.default, pt, p.name, p.line, p.col)
                         if pt is T.VOID:
                             raise CompileError(Diagnostic(
                                 self.filename, p.line, p.col, len(p.name),
@@ -886,17 +923,199 @@ class Sema:
                 f"`{cdef.name}` is already defined",
             ))
         declared = self._resolve_type(cdef.type_expr)
-        v = cdef.value.operand if isinstance(cdef.value, A.UnaryOp) else cdef.value
-        lit_ty = self._literal_type(cdef.value, declared)
-        if declared != lit_ty:
-            raise CompileError(Diagnostic(
-                self.filename, cdef.line, cdef.col, len(cdef.name),
-                f"type mismatch: declared `{declared}`, value has type `{lit_ty}`",
-                help=conversion_hint(declared, lit_ty),
-            ))
-        self.result.expr_types[id(v)] = lit_ty
-        self.result.expr_types[id(cdef.value)] = lit_ty
+        self._const_home[id(cdef)] = (self.current_module, declared)
         self.const_map[cdef.name] = (cdef, declared)
+
+    def _const_value(self, cdef: A.ConstDef) -> object:
+        """The value of a constant, computed when first needed: constants may
+        refer to each other in any order (spec 97)."""
+        if isinstance(cdef.value, A.ConstValue):
+            return cdef.value.value
+        if id(cdef) not in self._const_home:
+            return cdef.value.value   # type: ignore[union-attr]  # an enum variant: its index
+        if id(cdef) in self._const_failed:
+            # Already reported; a message with ERROR_NAME is not shown.
+            raise CompileError(Diagnostic(self.filename, cdef.line, cdef.col, 1, T.ERROR_NAME))
+        came_from = self.current_module
+        home, declared = self._const_home[id(cdef)]
+        self._enter_module(home)
+        try:
+            if id(cdef) in self._const_active:
+                raise CompileError(Diagnostic(
+                    self.filename, cdef.line, cdef.col, len(cdef.name),
+                    f"the value of constant `{cdef.name}` depends on itself",
+                ))
+            self._const_active.add(id(cdef))
+            cdef.value = self._fold_constant(cdef.value, declared, lambda ty: CompileError(Diagnostic(
+                self.filename, cdef.line, cdef.col, len(cdef.name),
+                f"type mismatch: declared `{declared}`, value has type `{ty}`",
+                help=conversion_hint(declared, ty),
+            )))
+            return cdef.value.value
+        except CompileError:
+            self._const_failed.add(id(cdef))
+            raise
+        finally:
+            self._const_active.discard(id(cdef))
+            self._enter_module(came_from)
+
+    def _fold_constant(self, expr: A.Expr, declared: T.Type,
+                       mismatch: Callable[[T.Type], CompileError]) -> A.ConstValue:
+        """Check the constant expression `expr` against its declared type and
+        compute it (spec 97)."""
+        self._require_constant(expr)
+        nowhere = A.FuncDef("", [], A.TypeName("void", expr.line, expr.col), [], expr.line, expr.col)
+        ty = self._check_expr_expect(nowhere, expr, {}, declared)
+        if ty != declared:
+            raise mismatch(ty)
+
+        def ref(e: A.Expr) -> object:
+            variant = self.result.variant_refs.get(id(e))
+            if variant is not None:
+                return variant[1] if isinstance(e, (A.Call, A.CallValue)) else (variant[1], ())
+            return self._const_value(self.result.const_refs[id(e)])
+
+        try:
+            value = evaluate(expr, lambda e: self.result.expr_types[id(e)], ref)
+        except ConstError as err:
+            raise CompileError(Diagnostic(self.filename, err.node.line, err.node.col, 1, err.message)) from None
+        return A.ConstValue(value, declared, expr, expr.line, expr.col)
+
+    def _check_list_comp(self, fn: A.FuncDef, expr: A.ListComp, locals_: Dict[str, T.Type]) -> T.Type:
+        """`[elem for names in iterable if cond]` (spec 102). Its variables hide
+        those of the function, and names a closure would capture."""
+        targets = self._loop_targets(fn, expr.loop, locals_)
+        inner = {**locals_, **targets}
+        candidates = self._closure_stack[-1].candidates if self._closure_stack else set()
+        hidden = candidates & targets.keys()
+        candidates -= hidden
+        try:
+            if expr.cond is not None:
+                ct = self._check_expr(fn, expr.cond, inner)
+                if ct is not T.BOOL:
+                    raise CompileError(Diagnostic(
+                        self.filename, expr.cond.line, expr.cond.col, 1,
+                        f"comprehension condition must be bool, found `{ct}`",
+                    ))
+            hint = self._type_hints.get(id(expr))
+            elem = (self._check_expr_expect(fn, expr.elem, inner, hint.elem) if isinstance(hint, T.ListType)
+                    else self._check_expr(fn, expr.elem, inner))
+        finally:
+            candidates |= hidden
+        if elem is T.VOID:
+            raise CompileError(Diagnostic(self.filename, expr.line, expr.col, 1,
+                                          "list elements cannot be void"))
+        return T.list_of(elem)
+
+    def _loop_targets(self, fn: A.FuncDef, stmt: A.ForEach, locals_: Dict[str, T.Type]) -> Dict[str, T.Type]:
+        """Check the iterable of a loop; the types of the loop variables."""
+        if isinstance(stmt.iterable, A.RangeExpr):
+            rng = stmt.iterable
+            for part in (rng.start, rng.stop, rng.step):
+                pt = self._check_expr_expect(fn, part, locals_, T.INT)
+                if pt is not T.INT:
+                    raise CompileError(Diagnostic(
+                        self.filename, stmt.line, stmt.col, 3,
+                        f"range() takes int, found `{pt}`",
+                        help=conversion_hint(T.INT, pt),
+                    ))
+            self.result.foreach_types[id(stmt)] = T.INT
+            return {stmt.names[0]: T.INT}
+        it_ty = self._check_expr(fn, stmt.iterable, locals_)
+        if isinstance(it_ty, T.ListType):
+            elem: T.Type = it_ty.elem
+        elif isinstance(it_ty, T.DictType):
+            elem = it_ty.key  # iterates over the keys, in insertion order
+        elif isinstance(it_ty, T.ChannelType):
+            elem = it_ty.elem  # receives until the channel is closed
+        elif it_ty is T.STRING:
+            elem = T.STRING
+        elif it_ty is T.BYTES:
+            elem = T.U8
+        elif isinstance(it_ty, T.ClassType):
+            elem = self._next_type(it_ty, stmt)
+        else:
+            raise CompileError(Diagnostic(
+                self.filename, stmt.line, stmt.col, 3,
+                f"cannot iterate over `{it_ty}`",
+            ))
+        targets = {stmt.names[0]: elem}
+        if len(stmt.names) > 1:
+            if not isinstance(elem, T.TupleType) or len(elem.elems) != len(stmt.names):
+                raise CompileError(Diagnostic(
+                    self.filename, stmt.line, stmt.col, 3,
+                    f"cannot unpack `{elem}` into {len(stmt.names)} names",
+                    help="use `dict_items(d)` for the keys and values of a dict"
+                         if isinstance(it_ty, T.DictType) and len(stmt.names) == 2 else None,
+                ))
+            targets = {}
+            for name, et in zip(stmt.names, elem.elems, strict=True):
+                if name in targets:
+                    raise CompileError(Diagnostic(
+                        self.filename, stmt.line, stmt.col, 3,
+                        f"`{name}` appears more than once in unpacking",
+                    ))
+                if name != "_":
+                    targets[name] = et
+        self.result.foreach_types[id(stmt)] = elem
+        return targets
+
+    def _next_type(self, cls: T.ClassType, stmt: A.ForEach) -> T.Type:
+        """What `for x in r` gives for a record with `next(self) -> Option[T]`:
+        T (spec 99)."""
+        sig = self.result.functions[cls.methods["next"]] if "next" in cls.methods else None
+        if sig is None or len(sig.params) != 1 or not isinstance(sig.return_type, T.OptionType):
+            raise CompileError(Diagnostic(
+                self.filename, stmt.line, stmt.col, 3,
+                f"cannot iterate over `{cls}`",
+                help="a record can be iterated over when it has a method `next(self) -> Option[T]`",
+            ))
+        return sig.return_type.inner
+
+    def _fold_default(self, expr: A.Expr, ty: T.Type, name: str, line: int, col: int) -> A.ConstValue:
+        return self._fold_constant(expr, ty, lambda dt: CompileError(Diagnostic(
+            self.filename, line, col, len(name), f"default value of `{name}` must be {ty}, found `{dt}`",
+        )))
+
+    def _require_constant(self, expr: A.Expr) -> None:
+        """Reject an expression that only a running program can compute."""
+        parts: List[A.Expr] = []
+        ok = True
+        if isinstance(expr, A.Name):
+            ok = expr.name in self.const_map
+        elif isinstance(expr, A.FieldAccess):
+            ok = self._enum_of(expr.obj, {}) is not None or (
+                isinstance(expr.obj, A.Name) and expr.field in self._consts_by_module.get(
+                    self._import_env.get(expr.obj.name, ""), {}))
+        elif isinstance(expr, A.Call):
+            # `Enum.Variant(...)`
+            ok = expr.module is not None and isinstance(self.class_map.get(expr.module), T.EnumType)
+            parts = expr.args
+        elif isinstance(expr, A.CallValue):
+            ok = isinstance(expr.callee, A.FieldAccess) and self._enum_of(expr.callee.obj, {}) is not None
+            parts = expr.args
+        elif isinstance(expr, A.UnaryOp):
+            parts = [expr.operand]
+        elif isinstance(expr, A.BinOp):
+            parts = [expr.left, expr.right]
+        elif isinstance(expr, A.IfExpr):
+            parts = [expr.cond, expr.then, expr.els]
+        elif isinstance(expr, (A.ListLit, A.TupleLit)):
+            parts = expr.elems
+        elif isinstance(expr, (A.SomeExpr, A.OkExpr, A.ErrExpr)):
+            parts = [expr.arg]
+        else:
+            ok = isinstance(expr, (A.IntLit, A.FloatLit, A.BoolLit, A.StringLit, A.BytesLit, A.NoneExpr,
+                                   A.ConstValue))
+        if not ok:
+            what = f"`{expr.name}` is not a constant" if isinstance(expr, A.Name) else "this is not a constant expression"
+            raise CompileError(Diagnostic(
+                self.filename, expr.line, expr.col, len(expr.name) if isinstance(expr, A.Name) else 1, what,
+                help="constants and default values are made of literals, other constants, enum variants, "
+                     "operators, lists, tuples, and Some / None / Ok / Err",
+            ))
+        for p in parts:
+            self._require_constant(p)
 
     def _bind_imported_consts(self, mod: A.Module) -> None:
         """`from x import NAME` where NAME is a constant of x (spec 35)."""
@@ -907,28 +1126,48 @@ class Sema:
             for src_name, alias in imp.names:
                 if src_name in src:
                     local = alias or src_name
-                    if local in self.const_map or local in self.class_map:
+                    if local in self.const_map or local in self.class_map or local in self.type_alias_map:
                         raise CompileError(Diagnostic(
                             self.filename, imp.line, imp.col, max(1, len(local)),
                             f"imported name `{local}` collides with a local definition",
                         ))
                     self.const_map[local] = src[src_name]
 
-    def _qualified_class(self, qualifier: str, name: str, line: int, col: int) -> _UserType:
-        """Resolve `qualifier.Name` to a class of an imported module."""
+    def _qualified_type(self, qualifier: str, name: str, line: int, col: int) -> T.Type:
+        """Resolve `qualifier.Name` to a class, enum, or alias of an imported module."""
         if qualifier not in self._import_env:
             raise CompileError(Diagnostic(
                 self.filename, line, col, len(qualifier),
                 f"module '{qualifier}' is not imported here",
             ))
         real = self._import_env[qualifier]
-        cls = self._classes_by_module.get(real, {}).get(name)
-        if cls is None:
+        classes, aliases = self._classes_by_module.get(real, {}), self._aliases_by_module.get(real, {})
+        found = classes.get(name) or aliases.get(name)
+        if found is None:
             raise CompileError(Diagnostic(
                 self.filename, line, col, len(qualifier) + 1 + len(name),
-                f"module '{qualifier}' has no class `{name}`",
+                f"module '{qualifier}' has no type `{name}`",
+                help=did_you_mean(name, [*classes, *aliases]),
             ))
-        return cls
+        return found
+
+    def _bind_imported_aliases(self, mod: A.Module) -> None:
+        """`from x import H [as J]` where H is a type alias of x (spec 100)."""
+        local_funcs = {fn.name for fn in mod.functions}
+        for imp in mod.imports:
+            if imp.names is None:
+                continue
+            src = self._aliases_by_module[imp.module]
+            for src_name, alias in imp.names:
+                if src_name not in src:
+                    continue
+                local = alias or src_name
+                if local in self.class_map or local in self.type_alias_map or local in local_funcs:
+                    raise CompileError(Diagnostic(
+                        self.filename, imp.line, imp.col, max(1, len(local)),
+                        f"imported name `{local}` collides with a local function or type",
+                    ))
+                self.type_alias_map[local] = src[src_name]
 
     def _bind_imported_classes(self, mod: A.Module) -> None:
         """`from x import C [as D]` where C is a class of x: make it visible in
@@ -981,18 +1220,24 @@ class Sema:
                     continue  # a class import; bound by _bind_imported_classes
                 if src_name in self._consts_by_module.get(imp.module, {}):
                     continue  # a constant import; bound by _bind_imported_consts
+                if src_name in self._aliases_by_module.get(imp.module, {}):
+                    continue  # an alias import; bound by _bind_imported_aliases
                 src_key: FuncKey = (imp.module, src_name)
                 if src_key not in self.result.functions:
                     raise CompileError(Diagnostic(
                         self.filename, imp.line, imp.col, max(1, len(src_name)),
-                        f"module '{imp.module}' has no function or class `{src_name}`",
+                        f"module '{imp.module}' has no function, type, or constant `{src_name}`",
+                        help=did_you_mean(src_name, [
+                            *self._module_funcs(imp.module), *self._classes_by_module.get(imp.module, {}),
+                            *self._aliases_by_module.get(imp.module, {}),
+                            *self._consts_by_module.get(imp.module, {})]),
                     ))
                 if local in _BUILTIN_FUNCS and local not in _SHADOWABLE:
                     raise CompileError(Diagnostic(
                         self.filename, imp.line, imp.col, max(1, len(local)),
                         f"imported name `{local}` collides with a builtin",
                     ))
-                if local in local_names:
+                if local in local_names or local in self.type_alias_map:
                     raise CompileError(Diagnostic(
                         self.filename, imp.line, imp.col, max(1, len(local)),
                         f"imported name `{local}` collides with a local function or class",
@@ -1182,16 +1427,6 @@ class Sema:
                 self.filename, lit.line, lit.col, len(str(lit.value)),
                 f"integer literal `{v}` is out of range for `{ty}` ({ty.min}..{ty.max})",
             ))
-
-    def _literal_type(self, node: A.Expr, declared: T.Type) -> T.Type:
-        """The type of the literal default value or constant `node` given
-        the declared type: an integer literal takes any integer type."""
-        lit = node.operand if isinstance(node, A.UnaryOp) else node
-        if isinstance(lit, A.IntLit) and isinstance(declared, T.IntType):
-            self._check_int_literal(lit, declared, lit is not node)
-            return declared
-        return {A.IntLit: T.INT, A.FloatLit: T.FLOAT, A.StringLit: T.STRING,
-                A.BoolLit: T.BOOL}[type(lit)]
 
     def _check_try(self, fn: A.FuncDef, expr: A.TryExpr, locals_: Dict[str, T.Type]) -> T.Type:
         """`x?` (spec 79): the payload of `Some` / `Ok`; `None` / `Err(e)`
@@ -1637,40 +1872,7 @@ class Sema:
             return isinstance(stmt.cond, A.BoolLit) and stmt.cond.value and not has_break
 
         if isinstance(stmt, A.ForEach):
-            it_ty = self._check_expr(fn, stmt.iterable, locals_)
-            if isinstance(it_ty, T.ListType):
-                elem: T.Type = it_ty.elem
-            elif isinstance(it_ty, T.DictType):
-                elem = it_ty.key  # iterates over the keys, in insertion order
-            elif isinstance(it_ty, T.ChannelType):
-                elem = it_ty.elem  # receives until the channel is closed
-            elif it_ty is T.STRING:
-                elem = T.STRING
-            elif it_ty is T.BYTES:
-                elem = T.U8
-            else:
-                raise CompileError(Diagnostic(
-                    self.filename, stmt.line, stmt.col, 3,
-                    f"cannot iterate over `{it_ty}`",
-                ))
-            targets = {stmt.names[0]: elem}
-            if len(stmt.names) > 1:
-                if not isinstance(elem, T.TupleType) or len(elem.elems) != len(stmt.names):
-                    raise CompileError(Diagnostic(
-                        self.filename, stmt.line, stmt.col, 3,
-                        f"cannot unpack `{elem}` into {len(stmt.names)} names",
-                        help="use `dict_items(d)` for the keys and values of a dict"
-                             if isinstance(it_ty, T.DictType) and len(stmt.names) == 2 else None,
-                    ))
-                targets = {}
-                for name, et in zip(stmt.names, elem.elems, strict=True):
-                    if name in targets:
-                        raise CompileError(Diagnostic(
-                            self.filename, stmt.line, stmt.col, 3,
-                            f"`{name}` appears more than once in unpacking",
-                        ))
-                    if name != "_":
-                        targets[name] = et
+            targets = self._loop_targets(fn, stmt, locals_)
             for name, et in targets.items():
                 if name in locals_ and locals_[name] != et:
                     raise CompileError(Diagnostic(
@@ -1678,7 +1880,6 @@ class Sema:
                         f"loop variable `{name}` is already declared as "
                         f"`{locals_[name]}`, not `{et}`",
                     ))
-            self.result.foreach_types[id(stmt)] = elem
             body_locals = {**locals_, **targets}
             self._loops.append(False)
             self._check_block(fn, stmt.body, body_locals, ret_ty)
@@ -1783,7 +1984,7 @@ class Sema:
         if isinstance(expr, A.Lambda) and isinstance(expected, T.FunctionType):
             self._type_hints[id(expr)] = expected
         if isinstance(expected, T.ListType) and (
-            self._is_builtin_call(expr, "list_new", locals_) or isinstance(expr, A.ListLit)
+            self._is_builtin_call(expr, "list_new", locals_) or isinstance(expr, (A.ListLit, A.ListComp))
         ):
             self._type_hints[id(expr)] = expected
         elif isinstance(expected, T.ListType) and self._is_builtin_call(expr, "list_push", locals_):
@@ -1845,6 +2046,8 @@ class Sema:
             ity = hint if isinstance(hint, T.IntType) else T.INT
             self._check_int_literal(expr, ity, id(expr) in self._negated_lits)
             return ity
+        if isinstance(expr, A.ConstValue):
+            return expr.type
         if isinstance(expr, A.FloatLit):
             return T.FLOAT
         if isinstance(expr, A.BoolLit):
@@ -2006,6 +2209,12 @@ class Sema:
             enum_ty = self._enum_of(expr.obj, locals_)
             if enum_ty is not None:
                 return self._enum_variant(enum_ty, expr)
+            static_cls = self._class_of(expr.obj, locals_)
+            if static_cls is not None:
+                # `Class.f` used as a value (spec 98)
+                fkey = self._static_method(static_cls, expr.field, expr.line, expr.col)
+                self.result.func_refs[id(expr)] = fkey
+                return self._func_value_type(fkey)
         if (
             isinstance(expr, A.FieldAccess)
             and isinstance(expr.obj, A.Name)
@@ -2028,6 +2237,8 @@ class Sema:
                 ))
             self.result.func_refs[id(expr)] = key
             return self._func_value_type(key)
+        if isinstance(expr, A.ListComp):
+            return self._check_list_comp(fn, expr, locals_)
         if isinstance(expr, A.ListLit):
             lhint = self._type_hints.get(id(expr))
             hint = lhint if isinstance(lhint, T.ListType) else None
@@ -2133,16 +2344,17 @@ class Sema:
                 # `mod.Enum.Variant(...)`
                 return self._check_variant_call(fn, id(expr), enum_ty, recv.field, expr.args,
                                                 expr.line, expr.col, locals_)
+            static_cls = self._class_of(recv.obj, locals_)
+            if static_cls is not None:
+                # `mod.Class.f(...)`
+                return self._check_static_call(fn, id(expr), static_cls, recv.field, expr.args,
+                                               expr.line, expr.col, locals_)
             recv_ty = self._check_expr(fn, recv.obj, locals_)
             if isinstance(recv_ty, T.ClassType) and recv.field in recv_ty.methods:
                 return self._check_method_call(fn, id(expr), recv_ty, recv.field, expr.args,
                                                expr.line, expr.col, locals_)
             if isinstance(recv_ty, T.ClassType) and recv_ty.field_index(recv.field) is None:
-                raise CompileError(Diagnostic(
-                    self.filename, expr.line, expr.col, len(recv.field),
-                    f"{recv_ty} has no field or method `{recv.field}`",
-                    help=did_you_mean(recv.field, self._members(recv_ty)),
-                ))
+                raise self._no_member(recv_ty, recv.field, expr.line, expr.col)
             _, fty = self._field_of(recv_ty, recv.field, recv.line, recv.col)
             self.result.expr_types[id(recv)] = fty
             return self._check_fn_value_call(fn, fty, expr.args, "function value",
@@ -2153,6 +2365,12 @@ class Sema:
                                              expr.line, expr.col, locals_)
         if isinstance(expr, A.FieldAccess):
             obj_ty = self._check_expr(fn, expr.obj, locals_)
+            if isinstance(obj_ty, T.ClassType) and expr.field in obj_ty.methods:
+                # `p.m` as a value: the method with `p` already given (spec 98).
+                mkey = obj_ty.methods[expr.field]
+                self.result.method_refs[id(expr)] = mkey
+                mtype = self._func_value_type(mkey)
+                return T.FunctionType(mtype.params[1:], mtype.ret)
             _, fty = self._field_of(obj_ty, expr.field, expr.line, expr.col)
             return fty
         if isinstance(expr, A.SpawnExpr):
@@ -2168,7 +2386,7 @@ class Sema:
                 raise CompileError(Diagnostic(
                     self.filename, expr.line, expr.col, 5, "cannot spawn a constructor",
                 ))
-            if isinstance(call, A.Call) and not (
+            if isinstance(call, A.Call) and (owner is None or self._class_of(owner, locals_) is None) and not (
                 call.module in locals_ if call.module is not None
                 else isinstance(locals_.get(call.callee), T.FunctionType)
             ):
@@ -2301,11 +2519,7 @@ class Sema:
                 return self._check_method_call(fn, id(call), recv_ty, call.callee, call.args,
                                                call.line, call.col, locals_)
             if isinstance(recv_ty, T.ClassType) and recv_ty.field_index(call.callee) is None:
-                raise CompileError(Diagnostic(
-                    self.filename, call.line, call.col, len(call.callee),
-                    f"{recv_ty} has no field or method `{call.callee}`",
-                    help=did_you_mean(call.callee, self._members(recv_ty)),
-                ))
+                raise self._no_member(recv_ty, call.callee, call.line, call.col)
             # `r.f(...)`: call the function stored in field f of record r.
             cls, fty = self._field_of(recv_ty, call.callee, call.line, call.col)
             self.result.field_fn_calls[id(call)] = cls
@@ -2324,6 +2538,11 @@ class Sema:
             if enum_ty is not None:
                 return self._check_variant_call(fn, id(call), enum_ty, call.callee, call.args,
                                                 call.line, call.col, locals_)
+            static_cls = self._class_of(A.Name(call.module, call.line, call.col), locals_)
+            if static_cls is not None:
+                # `Class.f(...)` (spec 98)
+                return self._check_static_call(fn, id(call), static_cls, call.callee, call.args,
+                                               call.line, call.col, locals_)
             real = self._import_env.get(call.module)
             qcls = self._classes_by_module.get(real, {}).get(call.callee) if real else None
             if qcls is not None:
@@ -2713,7 +2932,7 @@ class Sema:
                 f"enum `{cls.name}` cannot be called; use one of its variants, "
                 f"like `{call.callee}.{cls.variants[0]}`",
             ))
-        field_params = [A.Param(fname, A.TypeName("int", 0, 0), call.line, call.col)
+        field_params = [A.Param(fname, A.TypeName("int", 0, 0), call.line, call.col, cls.defaults.get(fname))
                         for fname, _ in cls.fields]
         call.args = self._bind_args(call.args, field_params, str(cls), call.line, call.col)
         if len(call.args) != len(cls.fields):
@@ -2747,13 +2966,22 @@ class Sema:
     def _enum_of(self, obj: A.Expr, locals_: Dict[str, T.Type]) -> Optional[T.EnumType]:
         """The enum `obj` names (`Enum` or `mod.Enum`) when it is one, for a
         variant access `obj.Variant` (spec 77)."""
+        found = self._type_named(obj, locals_)
+        return found if isinstance(found, T.EnumType) else None
+
+    def _class_of(self, obj: A.Expr, locals_: Dict[str, T.Type]) -> Optional[T.ClassType]:
+        """The class `obj` names, for a static method `obj.f` (spec 98)."""
+        found = self._type_named(obj, locals_)
+        return found if isinstance(found, T.ClassType) else None
+
+    def _type_named(self, obj: A.Expr, locals_: Dict[str, T.Type]) -> Optional[_UserType]:
         found: Optional[_UserType] = None
         if isinstance(obj, A.Name) and obj.name not in locals_:
             found = self.class_map.get(obj.name)
         elif (isinstance(obj, A.FieldAccess) and isinstance(obj.obj, A.Name)
               and obj.obj.name not in locals_ and obj.obj.name in self._import_env):
             found = self._classes_by_module.get(self._import_env[obj.obj.name], {}).get(obj.field)
-        return found if isinstance(found, T.EnumType) else None
+        return found
 
     def _enum_variant(self, ty: T.EnumType, expr: A.FieldAccess) -> T.Type:
         """`Enum.Variant`: a constant of type `ty` whose value is the
@@ -2942,8 +3170,8 @@ class Sema:
 
     def _check_select(self, fn: A.FuncDef, stmt: A.SelectStmt,
                       locals_: Dict[str, T.Type], ret_ty: T.Type) -> bool:
-        """select over channel receives (spec 78). Exactly one arm runs, so
-        it returns when every arm does."""
+        """select over channel operations (specs 78 and 103). Exactly one arm
+        runs, so it returns when every arm does."""
         all_return = True
         for arm in stmt.arms:
             arm_locals = dict(locals_)
@@ -2952,8 +3180,16 @@ class Sema:
                 if not isinstance(ct, T.ChannelType):
                     raise CompileError(Diagnostic(
                         self.filename, arm.line, arm.col, 4,
-                        f"chan_recv in a select needs a Channel, found `{ct}`",
+                        f"{'chan_recv' if arm.value is None else 'chan_send'} in a select needs a Channel, "
+                        f"found `{ct}`",
                     ))
+                if arm.value is not None:
+                    vt = self._check_expr_expect(fn, arm.value, locals_, ct.elem)
+                    if vt != ct.elem:
+                        raise CompileError(Diagnostic(
+                            self.filename, arm.line, arm.col, 4,
+                            f"chan_send argument 2 must be {ct.elem}, found `{vt}`",
+                        ))
                 if arm.bind is not None:
                     if arm.bind in locals_:
                         raise CompileError(Diagnostic(
@@ -2961,6 +3197,13 @@ class Sema:
                             f"variable `{arm.bind}` already declared",
                         ))
                     arm_locals[arm.bind] = T.option_of(ct.elem)
+            elif arm.timeout is not None:
+                tt = self._check_expr_expect(fn, arm.timeout, locals_, T.INT)
+                if tt is not T.INT:
+                    raise CompileError(Diagnostic(
+                        self.filename, arm.line, arm.col, 4,
+                        f"a select timeout must be int milliseconds, found `{tt}`",
+                    ))
             all_return = self._check_block(fn, arm.body, arm_locals, ret_ty) and all_return
         return all_return
 
@@ -3301,6 +3544,39 @@ class Sema:
         args[:] = self._bind_args(args, sig.node.params[1:], name, line, col)
         ftype = T.FunctionType([pt for _, pt in sig.params[1:]], sig.return_type)
         return self._check_fn_value_call(fn, ftype, args, name, line, col, locals_)
+
+    def _static_method(self, cls: T.ClassType, name: str, line: int, col: int) -> FuncKey:
+        """The static method `cls.name` (spec 98)."""
+        key = cls.statics.get(name)
+        if key is None:
+            is_method = name in cls.methods
+            raise CompileError(Diagnostic(
+                self.filename, line, col, len(name),
+                f"`{name}` is a method of {cls} and needs a record: `x.{name}(...)`" if is_method
+                else f"{cls} has no static method `{name}`",
+                help=None if is_method else did_you_mean(name, [*cls.statics]),
+            ))
+        return key
+
+    def _check_static_call(self, fn: A.FuncDef, call_id: int, cls: T.ClassType, name: str,
+                           args: List[A.Expr], line: int, col: int,
+                           locals_: Dict[str, T.Type]) -> T.Type:
+        key = self._static_method(cls, name, line, col)
+        self.result.call_resolution[call_id] = key
+        args[:] = self._bind_args(args, self.result.functions[key].node.params, name, line, col)
+        return self._check_fn_value_call(fn, self._func_value_type(key), args, name, line, col, locals_)
+
+    def _no_member(self, cls: T.ClassType, name: str, line: int, col: int) -> CompileError:
+        """The error for a call `x.name(...)` that names nothing of `cls`."""
+        if name in cls.statics:
+            return CompileError(Diagnostic(
+                self.filename, line, col, len(name),
+                f"`{name}` is a static method; call it as `{cls}.{name}(...)`",
+            ))
+        return CompileError(Diagnostic(
+            self.filename, line, col, len(name), f"{cls} has no field or method `{name}`",
+            help=did_you_mean(name, self._members(cls)),
+        ))
 
     def _func_value_type(self, key: FuncKey) -> T.FunctionType:
         sig = self.result.functions[key]

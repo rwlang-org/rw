@@ -168,6 +168,7 @@ Some None Ok Err
 | `Never` | 関数の戻り値型として（[4.1](#41-関数)） |
 | `range` | `for x in range(...)` のヘッダ内だけ |
 | `select` | `select:` だけの行で文として（[6.3](#63-チャネル)） |
+| `pass` | `pass` だけの行で文として（[4.9](#49-break--continue--pass)） |
 | `self` | メソッドの第 1 引数 |
 | `_` | タプル分解で値を捨てる、値の `match` でワイルドカード |
 | `str` など組み込み関数名 | 関数呼び出しとして（[8 章](#8-組み込み関数リファレンス)） |
@@ -263,8 +264,7 @@ def usage() -> string:
 
 `b"..."` はバイト列です。ASCII 文字と、`\u{...}` を除く文字列のエスケープを
 書けます。`\xNN` は `ff` まで使えます（`b"\x89PNG\r\n"`）。`b"""..."""` は
-`"""..."""` と同じ規則です。定数、デフォルト値、`match` のパターンには
-使えません。
+`"""..."""` と同じ規則です。`match` のパターンには使えません。
 
 **真偽値と None**
 
@@ -406,8 +406,29 @@ def main() -> int:
     return 0
 ```
 
+**内包表記**
+
+`[e for x in xs]` は各 `x` に対する `e` を並べた新しいリストです。
+`[e for x in xs if cond]` は `cond` が真のものだけを並べます。
+
+```rw
+def main() -> int:
+    ages = {"ann": 31, "bob": 17}
+    print([n * n for n in range(1, 4)])                        # [1, 4, 9]
+    print([name for name, age in dict_items(ages) if age > 18]) # ["ann"]
+    return 0
+```
+
+- `in` の後には、`range(...)` を含めて `for` が受け付けるもの
+  （[4.8](#48-for)）をすべて書けます。
+- 変数は角括弧の中だけで有効で、外側にある同じ名前の変数を隠します。
+- `for` は 1 つ、`if` は 1 つまでです。入れ子のリストは、内包表記を要素にして
+  `[[x * y for x in xs] for y in ys]` と書きます。
+- リストをその場で伸ばすので、ループで `list_push` を呼ぶよりずっと速くなります。
+- dict の内包表記はありません。
+
 詳細: [spec 09](../specs/09-list-type.md)、[spec 22](../specs/22-generic-list.md)、
-[spec 29](../specs/29-list-syntax.md)
+[spec 29](../specs/29-list-syntax.md)、[spec 102](../specs/102-list-comprehensions.md)
 
 ### 3.5 Dict[K, V]
 
@@ -537,10 +558,12 @@ def add(a: string, b: string) -> Result[int, string]:
 - トップレベル関数の名前（呼び出さずに書く）、`from` で取り込んだ関数名、
   `mod.f`
 - 入れ子の `def` と `lambda`（[4.15](#415-クロージャ入れ子の-def-と-lambda)）
+- レコードを伴うメソッド `obj.m` と、静的メソッド `Class.f`
+  （[4.14](#414-レコードとメソッド)）
 
 関数値は変数、引数、戻り値、レコードのフィールド、リストの要素に入れられ、
-`h(x)`、`r.handler(x)`、`pick()(x)` のように呼べます。組み込み関数と
-メソッドは値にできません。関数値の呼び出しにキーワード引数は使えません。
+`h(x)`、`r.handler(x)`、`pick()(x)` のように呼べます。組み込み関数は
+値にできません。関数値の呼び出しにキーワード引数は使えません。
 関数値どうしの `==` はありません。
 
 詳細: [spec 21](../specs/21-function-values.md)、[spec 71](../specs/71-closures.md)
@@ -586,14 +609,18 @@ def main() -> int:
 - フィールドは `name: Type` を 1 行に 1 つ書きます。同じモジュールの後方で
   宣言したクラスも型として使えます（`next: Option[Node]` のような再帰も可）。
 - コンストラクタ `Name(e1, ..., en)` はフィールドごとに 1 つの引数を宣言順に
-  取ります。キーワード引数でも渡せます。フィールドの既定値はありません。
+  取ります。キーワード引数でも渡せます。
+- `name: Type = 式` と書くとフィールドに既定値が付き、コンストラクタの引数を
+  省略したときに使われます。式は定数式（[4.3](#43-定数)）なので、辞書や
+  レコードは書けません。既定値のあるフィールドは後ろにまとめます。
 - `e.field` で読み、`e.field = v` / `e.field += v` で書きます。
 - メソッドについては [4.14](#414-レコードとメソッド) を見てください。
 - 「値のないレコード」はありません。必要なら `Option[Point]` を使います。
 - `==` は同じレコードかどうかではなく、フィールドの値を比べます
   （[3.13](#313-等値順序print)）。
 
-詳細: [spec 20](../specs/20-records.md)、[spec 33](../specs/33-methods.md)
+詳細: [spec 20](../specs/20-records.md)、[spec 33](../specs/33-methods.md)、
+[spec 98](../specs/98-record-extras.md)
 
 ### 3.11 型エイリアス
 
@@ -604,8 +631,12 @@ type Handler = Callable[[string], string]
 type Score = Dict[string, int]
 ```
 
-エイリアスはそのモジュールの中だけで有効で、import できません。前方参照は
-できず、後のエイリアスから前のエイリアスを参照することはできます。
+前方参照はできず、後のエイリアスから前のエイリアスを参照することはできます。
+別のモジュールからは `m.Handler` か `from m import Handler` で使います
+（[7.1](#71-import-の書き方)）。エイリアスを構成する型まで import する必要は
+ありません。エイリアスは型の名前にすぎず、`Handler(...)` で値は作れません。
+
+詳細: [spec 100](../specs/100-alias-imports.md)
 
 ### 3.12 値の意味論と参照の意味論
 
@@ -753,9 +784,9 @@ def greet(name: string, greeting: string = "hello", times: int = 1) -> string:
 ```
 
 - 引数と戻り値の型注釈は必須です。戻り値がなければ `-> void` と書きます。
-- 既定値はリテラル（`int`、`float`、`string`、`bool`、負の数値）に限られ、
-  型が引数と一致しなければなりません。既定値のある引数は後ろにまとめます。
-  既定値は省略した呼び出しごとにその場に展開されます。
+- 既定値は、引数と同じ型の定数式（[4.3](#43-定数)）です。式の中の名前は、
+  関数を定義したモジュールのものになります。既定値のある引数は後ろに
+  まとめます。
 - 呼び出しでは位置引数の後に `name=value` のキーワード引数を書けます。
   未知のキーワード、同じ引数への二重指定、必須引数の欠落はエラーです。
   キーワード引数はユーザー定義の関数、メソッド、コンストラクタ、`spawn` で
@@ -822,16 +853,23 @@ def main() -> int:
 MAX_BODY: int = 1048576
 GREETING: string = "hello"
 RATIO: float = -0.5
+LIMIT: int = 4 * MAX_BODY
+PORTS: List[int] = [80, 8000 + 80]
 ```
 
-- モジュールのトップレベルに `NAME: T = リテラル` と書きます。値は `int`、
-  `float`、`string`、`bool` のリテラル（負の数値を含む）だけです。
-- 定数はコンパイル時に値へ置き換えられます。代入するとエラーですが、
-  型注釈付きの宣言で同じ名前のローカル変数を作って隠すことはできます。
+- モジュールのトップレベルに `NAME: T = 定数式` と書きます。
+- 定数式に使えるのは、リテラル、他の定数、列挙型の値（中身のあるものも可）、
+  [5 章](#5-式と演算子) の演算子、リスト、タプル、`Some` / `None` / `Ok` /
+  `Err` です。関数呼び出し、f-string、辞書、レコード、関数は使えません。
+- 値はコンパイラが計算します。定数を並べる順序は自由ですが、自分自身に
+  依存する定数はエラーです。整数の桁あふれと 0 除算、範囲外のシフト量も
+  エラーになります。
+- 定数を使っても、リストを含めてメモリは確保されません。代入するとエラー
+  ですが、型注釈付きの宣言で同じ名前のローカル変数を作って隠すことはできます。
 - 他のモジュールからは `mod.NAME` または `from mod import NAME` で使えます。
 - 名前は関数、クラス、エイリアス、他の定数、組み込み関数と重複できません。
 
-詳細: [spec 35](../specs/35-constants.md)
+詳細: [spec 35](../specs/35-constants.md)、[spec 97](../specs/97-constant-expressions.md)
 
 ### 4.4 型エイリアスとレコード
 
@@ -844,7 +882,7 @@ RATIO: float = -0.5
 | `x = e` | 変数への代入（未宣言なら宣言） |
 | `r.f = e` | レコードのフィールドへの代入。`a.b.c = e` のような連鎖も可 |
 | `d[k] = e` | 辞書への代入。リストと文字列へのインデックス代入はエラー |
-| `x OP= e` | `x = x OP e`。`OP` は `+ - * / % & \| ^` |
+| `x OP= e` | `x = x OP e`。`OP` は `+ - * / % & \| ^ << >>` |
 | `r.f OP= e`, `d[k] OP= e` | フィールドと辞書要素の複合代入 |
 | `a, b = e` | タプルの分解 |
 
@@ -955,8 +993,33 @@ def main() -> int:
 | `Bytes` | `u8` |
 | `Dict[K, V]` | `K`（挿入順） |
 | `Channel[T]` | `T`（閉じられて空になるまで受信） |
+| メソッド `next(self) -> Option[T]` を持つレコード | `T`（`None` が返るまで `next` を呼ぶ） |
 
 反復対象の式は 1 回だけ評価されます。
+
+**レコード**
+
+メソッド `next(self) -> Option[T]` を持つレコードは、先にリストを作らずに
+回せます。状態はレコードに残るので、`break` の後に別のループで回すと、
+止まったところから続きます。
+
+```rw
+class Countdown:
+    n: int
+
+    def next(self) -> Option[int]:
+        if self.n == 0:
+            return None
+        self.n -= 1
+        return Some(self.n + 1)
+
+def main() -> int:
+    for x in Countdown(3):    # 3, 2, 1
+        print(x)
+    return 0
+```
+
+`for line in bufio.reader(fd):` は、この仕組みで 1 行ずつ読みます。
 
 **分解**
 
@@ -978,13 +1041,35 @@ def main() -> int:
 です。
 
 詳細: [spec 13](../specs/13-for-range-loop.md)、[spec 29](../specs/29-list-syntax.md)、
-[spec 91](../specs/91-for-unpacking.md)
+[spec 91](../specs/91-for-unpacking.md)、[spec 99](../specs/99-iterators.md)
 
-### 4.9 break / continue
+### 4.9 break / continue / pass
 
 最も内側のループを抜ける、または次の反復に進みます。ループの外で使うと
 エラーです。範囲ループの `continue` でもループ変数の更新は行われます。
 クロージャの本体から外側のループには届きません。
+
+ラベルはありません。何重ものループを一度に抜けるには、ループを関数に入れて
+`return` します。
+
+`pass` は何もしません。関数、分岐、ループ、`case`、フィールドのない `class` など、
+中身が空になるブロックに書きます。
+
+```rw
+def report(r: Result[int, string]) -> void:
+    match r:
+        case Ok(_):
+            pass
+        case Err(e):
+            print(e)
+
+def main() -> int:
+    report(Ok(1))
+    report(Err("bad"))    # bad
+    return 0
+```
+
+詳細: [spec 101](../specs/101-small-syntax.md)
 
 ### 4.10 match
 
@@ -1146,18 +1231,42 @@ def main() -> int:
 
 `class` の本体には、フィールドの間や後にメソッドを書けます。
 
-- メソッドは `def name(self, 引数...) -> R:` と書き、第 1 引数は必ず型注釈の
-  ない `self` です。`self` はそのクラスの型を持ちます。
+- メソッドは `def name(self, 引数...) -> R:` と書きます。第 1 引数は型注釈の
+  ない `self` で、そのクラスの型を持ちます。
+- `self` がなければ静的メソッドになり、`Point.origin()` や
+  `geo.Point.origin()` のようにクラスを通して呼びます。名前付きの
+  コンストラクタに向いています。
 - `obj.m(args)` で呼びます。`obj` はローカル変数、フィールドの連鎖、要素、
   呼び出し結果など、そのクラス型の任意の式です。import したクラスの
   メソッドも呼べます。
 - メソッドから `self.other()` で他のメソッドを呼んだり、`self.f` を読み書き
   したりできます。既定値とキーワード引数も使えます。
-- 同じ名前のフィールドとメソッドは持てません。メソッドを値として取り出す
-  こと、継承、静的メソッド、`__init__` はありません。
+- 呼び出さずに `obj.m` と書くと、そのレコードに対して `m` を呼ぶ関数値に
+  なります。`obj` の評価は 1 回だけで、後からレコードに加えた変更も見えます。
+  `Point.origin` も関数値になります。
+- 同じ名前のフィールドとメソッドは持てません。継承と `__init__` はありません。
 - 関数値を持つフィールドも `r.handler(x)` の形で呼べます。
 
-詳細: [spec 33](../specs/33-methods.md)
+```rw
+class Point:
+    x: int
+    y: int = 0
+
+    def origin() -> Point:
+        return Point(0)
+
+    def shift(self, dx: int) -> void:
+        self.x += dx
+
+def main() -> int:
+    p = Point.origin()
+    move: Callable[[int], void] = p.shift
+    move(3)
+    print(p.x)            # 3
+    return 0
+```
+
+詳細: [spec 33](../specs/33-methods.md)、[spec 98](../specs/98-record-extras.md)
 
 ### 4.15 クロージャ（入れ子の def と lambda）
 
@@ -1259,7 +1368,8 @@ def main() -> int:
 
 ビット演算子は比較より強く結合します（Python と同じで、C とは異なります）。
 `x & 1 == 1` は `(x & 1) == 1` です。比較の連鎖 `a < b < c` は構文エラー
-なので、`a < b and b < c` と書きます。
+なので、`a < b and b < c` と書きます。`**` はありません。`x * x` か、`float` なら
+`pow(x, y)` を使います。
 
 ### 5.2 算術演算子
 
@@ -1482,10 +1592,11 @@ def main() -> int:
 - `for v in ch:` は閉じられて空になるまで受信します。`len(ch)` はバッファ
   中の値の数です。
 - ブロックするとファイバーは待機状態になり、ワーカーは他を実行します。
-  メインスレッドからも送受信できます。タイムアウト付きの送受信はありません。
+  メインスレッドからも送受信できます。待つ時間を限るには、`select` で
+  `timeout` を使います。
 
-`select` は複数のチャネルを同時に待ち、最初に受信できたチャネルの腕を
-実行します。
+`select` は複数の送受信を同時に待ち、最初に可能になったものを 1 つだけ行って、
+その腕を実行します。
 
 ```rw
 def worker(jobs: Channel[int], quit: Channel[int]) -> int:
@@ -1503,19 +1614,39 @@ def worker(jobs: Channel[int], quit: Channel[int]) -> int:
     return done
 ```
 
-- 各腕は `case chan_recv(ch) as name:` と書きます。`name` は
-  `chan_recv(ch)` が返すのと同じ `Option[T]` で、チャネルが閉じて空になると
-  `None` です。`as name` は省略できます。
-- 最後に `case _:` を置くと、受信できるチャネルがないときにその腕を実行
-  します。この場合 `select` は待ちません。
-- 複数のチャネルが受信できるときは、ランダムに 1 つ選びます。要素の型が
-  異なるチャネルを混ぜてもかまいません。
+- `case chan_recv(ch) as name:` は受信します。`name` は `chan_recv(ch)` が
+  返すのと同じ `Option[T]` で、チャネルが閉じて空になると `None` です。
+  `as name` は省略できます。
+- `case chan_send(ch, v):` は `v` を送信します。別の腕が実行されたときは、何も
+  送信されていません。閉じたチャネルでは `chan_send` と同じく実行時エラーです。
+- `case timeout(ms):` は、`ms` ミリ秒の間ほかの腕がどれも実行できなかったときに
+  実行します。`ms <= 0` なら待ちません。書けるのは 1 つまでです。
+- 最後に `case _:` を置くと、実行できる送受信がないときにその腕を実行
+  します。この場合 `select` は待たないので、`timeout` とは併用できません。
+- 複数の腕が実行できるときは、送信と受信の区別なくランダムに 1 つ選びます。
+  要素の型が異なるチャネルを混ぜてもかまいません。
+- すべての腕のチャネル、値、タイムアウトを、最初に上から順に評価します。
 - 閉じたチャネルは常に受信できる状態なので、ループで選び続けると毎回
   `None` が返ります。
 - `select` はキーワードではなく、`select:` だけの行が文の始まりになります。
-  送信の腕はありません。
 
-詳細: [spec 44](../specs/44-channels.md)、[spec 78](../specs/78-select.md)
+```rw
+def send_within(ch: Channel[int], v: int, ms: int) -> bool:
+    select:
+        case chan_send(ch, v):
+            return true
+        case timeout(ms):
+            return false
+
+def main() -> int:
+    ch: Channel[int] = chan_new(1)
+    print(send_within(ch, 1, 10))    # true
+    print(send_within(ch, 2, 10))    # false: バッファが満杯
+    return 0
+```
+
+詳細: [spec 44](../specs/44-channels.md)、[spec 78](../specs/78-select.md)、
+[spec 103](../specs/103-select-send-timeout.md)
 
 ### 6.4 Mutex、RWLock、CondVar
 
@@ -1648,11 +1779,11 @@ from geo import Vec, area as circle_area, PI
 ```
 
 - `import m` はモジュール `m` を読み込み、`m.f(...)`、`m.Class(...)`、
-  型 `m.Class`、定数 `m.NAME`、関数値 `m.f` を使えるようにします。
+  型 `m.Class` と `m.Alias`、定数 `m.NAME`、関数値 `m.f` を使えるようにします。
 - `import m as a` は修飾子を `a` にします。同じ修飾子を 2 回使うとエラーです。
-- `from m import x [as y], ...` は関数、クラス、列挙型、定数を修飾なしの名前で取り
-  込みます。型エイリアスは取り込めません。取り込んだ名前が同じモジュールの
-  関数・クラス・組み込み関数・他の取り込み名と衝突するとエラーです。
+- `from m import x [as y], ...` は関数、クラス、列挙型、型エイリアス、定数を
+  修飾なしの名前で取り込みます。取り込んだ名前が同じモジュールの
+  関数・型・組み込み関数・他の取り込み名と衝突するとエラーです。
 - `import` はモジュールの先頭、`def` / `type` / `class` / `enum` / 定数より前に書きます。
 - 名前空間はモジュールごとに分かれ、別のモジュールに同じ名前の関数が
   あっても衝突しません。
@@ -2079,14 +2210,14 @@ def test_add() -> void:
 | 全体・MVP | [01](../specs/01-overview.md), [02](../specs/02-syntax-and-types.md), [03](../specs/03-runtime-and-irgen.md), [04](../specs/04-diagnostics-and-testing.md) |
 | ファイバーとスケジューラ | [05](../specs/05-fibers.md), [06](../specs/06-scheduler-mn.md), [19](../specs/19-fiber-lifecycle.md), [23](../specs/23-preemption.md), [24](../specs/24-park-after-save.md) |
 | 文字列と Bytes | [07](../specs/07-string-builtins.md), [08](../specs/08-bytes-type.md), [18](../specs/18-string-search.md), [28](../specs/28-string-builtins.md), [55](../specs/55-string-extras.md), [94](../specs/94-bytes-operations.md) |
-| コレクション | [09](../specs/09-list-type.md), [22](../specs/22-generic-list.md), [29](../specs/29-list-syntax.md), [31](../specs/31-dict.md), [36](../specs/36-dict-literals.md), [37](../specs/37-tuples.md), [90](../specs/90-dict-keys.md) |
+| コレクション | [09](../specs/09-list-type.md), [22](../specs/22-generic-list.md), [29](../specs/29-list-syntax.md), [31](../specs/31-dict.md), [36](../specs/36-dict-literals.md), [37](../specs/37-tuples.md), [90](../specs/90-dict-keys.md), [102](../specs/102-list-comprehensions.md) |
 | Option / Result / match | [10](../specs/10-option-type.md), [11](../specs/11-result-type.md), [30](../specs/30-generic-option-result.md), [38](../specs/38-value-match.md), [74](../specs/74-tuple-patterns.md), [75](../specs/75-match-exhaustiveness.md), [77](../specs/77-enums.md), [79](../specs/79-error-handling.md), [87](../specs/87-enum-payloads.md), [96](../specs/96-if-case-unwrap.md) |
-| 構文 | [13](../specs/13-for-range-loop.md), [14](../specs/14-ternary-expr.md), [27](../specs/27-compound-assignment.md), [32](../specs/32-local-inference.md), [34](../specs/34-fstrings.md), [35](../specs/35-constants.md), [41](../specs/41-default-keyword-args.md), [47](../specs/47-with-defer.md), [85](../specs/85-multi-line-brackets.md), [89](../specs/89-in-operator.md), [91](../specs/91-for-unpacking.md), [92](../specs/92-format-specs.md), [93](../specs/93-string-literals.md), [95](../specs/95-panic-never.md) |
-| レコード・関数値・クロージャ | [20](../specs/20-records.md), [21](../specs/21-function-values.md), [33](../specs/33-methods.md), [71](../specs/71-closures.md) |
+| 構文 | [13](../specs/13-for-range-loop.md), [14](../specs/14-ternary-expr.md), [27](../specs/27-compound-assignment.md), [32](../specs/32-local-inference.md), [34](../specs/34-fstrings.md), [35](../specs/35-constants.md), [41](../specs/41-default-keyword-args.md), [47](../specs/47-with-defer.md), [85](../specs/85-multi-line-brackets.md), [89](../specs/89-in-operator.md), [91](../specs/91-for-unpacking.md), [92](../specs/92-format-specs.md), [93](../specs/93-string-literals.md), [95](../specs/95-panic-never.md), [97](../specs/97-constant-expressions.md), [99](../specs/99-iterators.md), [101](../specs/101-small-syntax.md) |
+| レコード・関数値・クロージャ | [20](../specs/20-records.md), [21](../specs/21-function-values.md), [33](../specs/33-methods.md), [71](../specs/71-closures.md), [98](../specs/98-record-extras.md) |
 | 変換と演算 | [26](../specs/26-conversions.md), [42](../specs/42-checked-division.md), [80](../specs/80-sized-integers.md), [83](../specs/83-overflow-arithmetic.md), [88](../specs/88-structural-equality.md) |
 | C との連携 | [81](../specs/81-extern-c.md) |
-| モジュール | [17](../specs/17-namespaced-imports.md), [54](../specs/54-stdlib-bufio.md) |
-| 並行処理 | [39](../specs/39-sleep-and-clocks.md), [44](../specs/44-channels.md), [45](../specs/45-await-all-any.md), [46](../specs/46-mutex.md), [76](../specs/76-rwlock-condvar.md), [78](../specs/78-select.md), [82](../specs/82-cancel-timeout.md), [86](../specs/86-spawn-any-call.md) |
+| モジュール | [17](../specs/17-namespaced-imports.md), [54](../specs/54-stdlib-bufio.md), [100](../specs/100-alias-imports.md) |
+| 並行処理 | [39](../specs/39-sleep-and-clocks.md), [44](../specs/44-channels.md), [45](../specs/45-await-all-any.md), [46](../specs/46-mutex.md), [76](../specs/76-rwlock-condvar.md), [78](../specs/78-select.md), [82](../specs/82-cancel-timeout.md), [86](../specs/86-spawn-any-call.md), [103](../specs/103-select-send-timeout.md) |
 | I/O とネットワーク | [12](../specs/12-netpoller-tcp.md), [15](../specs/15-file-io.md), [16](../specs/16-async-file-io.md), [25](../specs/25-blocking-fd-offload.md), [50](../specs/50-dial-listen-open.md), [51](../specs/51-io-errors.md), [52](../specs/52-write-all.md), [53](../specs/53-io-timeouts.md), [56](../specs/56-socket-options.md), [69](../specs/69-udp.md) |
 | OS・プロセス・ファイルシステム | [40](../specs/40-os-api.md), [43](../specs/43-random.md), [57](../specs/57-signals-graceful-shutdown.md), [59](../specs/59-fs-path.md), [61](../specs/61-process.md) |
 | 標準ライブラリ・Web | [58](../specs/58-json.md), [60](../specs/60-log.md), [62](../specs/62-url-web-requests.md), [63](../specs/63-web-static-middleware.md), [64](../specs/64-web-keepalive.md), [65](../specs/65-web-chunked-requests.md), [66](../specs/66-template.md) |

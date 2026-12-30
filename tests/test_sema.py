@@ -1590,13 +1590,13 @@ def test_aliased_qualified_class(tmp_path):
     "entry, msg",
     [
         ("import web\n\ndef main() -> int:\n    r: web.Nope = web.ok(\"a\")\n    return 0\n",
-         "module 'web' has no class `Nope`"),
+         "module 'web' has no type `Nope`"),
         ("def main() -> int:\n    r: web.Response = 1\n    return 0\n",
          "module 'web' is not imported here"),
         ("import web\n\ndef main() -> int:\n    r: web.Response = web.Nope(1)\n    return 0\n",
          "module 'web' has no function `Nope`"),
         ("from web import Nope\n\ndef main() -> int:\n    return 0\n",
-         "has no function or class `Nope`"),
+         "has no function, type, or constant `Nope`"),
         ("from web import Request\n\nclass Request:\n    x: int\n\ndef main() -> int:\n    return 0\n",
          "collides with a local function or class"),
         ("from web import Request\n\ndef Request() -> int:\n    return 0\n\ndef main() -> int:\n    return 0\n",
@@ -1607,6 +1607,69 @@ def test_record_import_errors(tmp_path, entry, msg):
     with pytest.raises(CompileError) as ei:
         _check_program(tmp_path, entry, web=LIB_WEB)
     assert msg in ei.value.diagnostic.message
+
+
+# ----- type alias imports (spec 100) -----
+
+ALIAS_LIBS = {
+    "base": "class Req:\n    path: string\n\nenum Kind:\n    A\n    B\n\ntype Reqs = List[Req]\n",
+    "web": "import base\nfrom base import Reqs, Kind\n\n"
+           "type Handler = Callable[[base.Req], int]\ntype Table = Dict[string, Handler]\n"
+           "type All = tuple[Reqs, base.Reqs, Kind]\n\nLIMIT: int = 3\n\ndef handle() -> int:\n    return 1\n",
+}
+
+
+def test_alias_import(tmp_path):
+    # `base` and its class are not imported here; `web` comes before it in load order.
+    res = _check_program(
+        tmp_path,
+        "from web import Table as T, All\nimport web as w\n\ntype Mine = Option[w.Handler]\n\n"
+        "def f(t: T, u: w.Table, a: All, m: Mine) -> int:\n    return 0\n\n"
+        "def main() -> int:\n    return 0\n",
+        **ALIAS_LIBS,
+    )
+    t, u, a, m = (ty for _, ty in res.functions[(None, "f")].params)
+    assert t is u
+    assert str(t) == "Dict[string, Callable[[base.Req], int]]"
+    assert str(a) == "tuple[List[base.Req], List[base.Req], base.Kind]"
+    assert str(m) == "Option[Callable[[base.Req], int]]"
+
+
+MAIN0 = "\ndef main() -> int:\n    return 0\n"
+
+
+@pytest.mark.parametrize("entry, msg, help_", [
+    ("from web import Handlr\n" + MAIN0,
+     "module 'web' has no function, type, or constant `Handlr`", "did you mean `Handler`"),
+    ("import web\n\ndef f(h: web.Handlr) -> int:\n    return 0\n" + MAIN0,
+     "module 'web' has no type `Handlr`", "did you mean `Handler`"),
+    ("from web import Handler\n\ntype Handler = int\n" + MAIN0, "duplicate type alias: Handler", None),
+    ("from web import Handler\n\nclass Handler:\n    x: int\n" + MAIN0,
+     "imported name `Handler` collides with a local function or type", None),
+    ("from web import Handler\n\ndef Handler() -> int:\n    return 0\n" + MAIN0,
+     "imported name `Handler` collides with a local function or type", None),
+    ("from web import Handler, Table as Handler\n" + MAIN0,
+     "imported name `Handler` collides with a local function or type", None),
+    ("from web import Handler as H, LIMIT as H\n" + MAIN0,
+     "imported name `H` collides with a local definition", None),
+    ("from web import Handler\n\nHandler: int = 1\n" + MAIN0, "`Handler` is already defined", None),
+    ("from web import Handler as H, handle as H\n" + MAIN0,
+     "imported name `H` collides with a local function or class", None),
+])
+def test_alias_import_errors(tmp_path, entry, msg, help_):
+    with pytest.raises(CompileError) as ei:
+        _check_program(tmp_path, entry, **ALIAS_LIBS)
+    d = ei.value.diagnostic
+    assert d.message == msg
+    assert help_ is None or help_ in (d.help or "")
+
+
+def test_broken_alias_is_reported_once_in_its_module(tmp_path):
+    with pytest.raises(CompileError) as ei:
+        _check_program(tmp_path, "from web import H\nimport web\n\ntype M = List[web.H]\n" + MAIN0,
+                       web="type H = Nope\n")
+    assert [d.message for d in ei.value.diagnostics] == ["unknown type: Nope"]
+    assert ei.value.diagnostic.file == str(tmp_path / "web.rw")
 
 
 # ----- function values (spec 21) -----

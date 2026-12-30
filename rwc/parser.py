@@ -245,14 +245,6 @@ class Parser:
         self.eat(TokenKind.ASSIGN, "'=' in constant definition")
         value = self.parse_expr()
         self.eat(TokenKind.NEWLINE)
-        lit = value.operand if isinstance(value, A.UnaryOp) and value.op == "-" else value
-        if not isinstance(lit, (A.IntLit, A.FloatLit, A.StringLit, A.BoolLit)) or (
-            value is not lit and not isinstance(lit, (A.IntLit, A.FloatLit))
-        ):
-            raise ParserError(
-                "a constant must be initialised with a literal",
-                name_tok.line, name_tok.col, len(name_tok.value),
-            )
         return A.ConstDef(name_tok.value, ty, value, name_tok.line, name_tok.col)
 
     # ------- records (spec 20) -------
@@ -264,24 +256,29 @@ class Parser:
         self.eat(TokenKind.INDENT, "indented block of fields")
         fields: List[A.FieldDecl] = []
         methods: List[str] = []
+        statics: List[str] = []
         method_defs: List[A.FuncDef] = []
         while self.cur.kind != TokenKind.DEDENT:
             if self.cur.kind == TokenKind.NEWLINE:
                 self.i += 1
                 continue
+            if self._match_pass():
+                continue
             if self.cur.kind == TokenKind.KW_DEF:
-                fdef = self._parse_method(name_tok.value)
-                methods.append(fdef.name.split(".", 1)[1])
+                fdef, is_static = self._parse_method(name_tok.value)
+                (statics if is_static else methods).append(fdef.name.split(".", 1)[1])
                 method_defs.append(fdef)
                 continue
             f_tok = self.eat(TokenKind.IDENT, "field name")
             self.eat(TokenKind.COLON, "':' after field name")
             ty = self.parse_type()
+            default = self.parse_expr() if self.match(TokenKind.ASSIGN) else None
             self.eat(TokenKind.NEWLINE)
-            fields.append(A.FieldDecl(f_tok.value, ty, f_tok.line, f_tok.col))
+            fields.append(A.FieldDecl(f_tok.value, ty, f_tok.line, f_tok.col, default))
         self.eat(TokenKind.DEDENT)
+        self._check_default_order(fields, "field")
         return A.ClassDef(name_tok.value, fields, kw.line, kw.col,
-                          methods=methods, method_defs=method_defs)
+                          methods=methods, method_defs=method_defs, statics=statics)
 
     # ------- enums (spec 77) -------
     def parse_enum_def(self) -> A.EnumDef:
@@ -315,24 +312,25 @@ class Parser:
         self.eat(TokenKind.DEDENT)
         return A.EnumDef(name_tok.value, variants, kw.line, kw.col, pos, payloads)
 
-    def _parse_method(self, class_name: str) -> A.FuncDef:
+    def _parse_method(self, class_name: str) -> "tuple[A.FuncDef, bool]":
         """`def m(self, params) -> R:` in a class body, lowered to a function
-        `Class.m` with `self: Class` as its first parameter (spec 33)."""
+        `Class.m` with `self: Class` as its first parameter (spec 33). Without
+        `self` it is static (spec 98); the second result says so."""
         kw = self.eat(TokenKind.KW_DEF, "'def'")
         name_tok = self.eat(TokenKind.IDENT, "method name")
         self.eat(TokenKind.LPAREN, "'('")
         self_tok = self.cur
-        if not (self_tok.kind == TokenKind.IDENT and self_tok.value == "self"):
-            raise ParserError(
-                "a method's first parameter must be `self`",
-                self_tok.line, self_tok.col, max(1, len(self_tok.value)),
-            )
-        self.i += 1
-        params: List[A.Param] = [A.Param(
-            "self", A.TypeName(class_name, self_tok.line, self_tok.col),
-            self_tok.line, self_tok.col,
-        )]
-        while self._next_item(TokenKind.RPAREN):
+        is_static = not (self_tok.kind == TokenKind.IDENT and self_tok.value == "self")
+        params: List[A.Param] = []
+        if not is_static:
+            self.i += 1
+            params.append(A.Param(
+                "self", A.TypeName(class_name, self_tok.line, self_tok.col),
+                self_tok.line, self_tok.col,
+            ))
+        elif self.cur.kind != TokenKind.RPAREN:
+            params.append(self.parse_param())
+        while params and self._next_item(TokenKind.RPAREN):
             params.append(self.parse_param())
         self.eat(TokenKind.RPAREN, "')'")
         self._check_default_order(params)
@@ -341,7 +339,7 @@ class Parser:
         self.eat(TokenKind.COLON, "':' to start method body")
         self.eat(TokenKind.NEWLINE)
         body = self.parse_block()
-        return A.FuncDef(f"{class_name}.{name_tok.value}", params, ret_ty, body, kw.line, kw.col)
+        return A.FuncDef(f"{class_name}.{name_tok.value}", params, ret_ty, body, kw.line, kw.col), is_static
 
     # ------- function definitions -------
     def parse_func_def(self) -> A.FuncDef:
@@ -399,13 +397,13 @@ class Parser:
         return A.FuncDef(name_tok.value, params, ret_ty, [], kw.line, kw.col, extern_symbol=symbol)
 
     @staticmethod
-    def _check_default_order(params: List[A.Param]) -> None:
+    def _check_default_order(params: "List[A.Param] | List[A.FieldDecl]", what: str = "parameter") -> None:
         seen_default = False
         for p in params:
             if p.default is not None:
                 seen_default = True
             elif seen_default:
-                raise ParserError("a parameter without a default follows one with a default",
+                raise ParserError(f"a {what} without a default follows one with a default",
                                   p.line, p.col, len(p.name))
 
     def parse_param(self) -> A.Param:
@@ -414,15 +412,9 @@ class Parser:
         ty = self.parse_type()
         default: Optional[A.Expr] = None
         if self.match(TokenKind.ASSIGN):
-            # A literal default (spec 41), inlined at each call that omits it.
+            # A constant expression (specs 41 and 97), inserted at each call
+            # that omits the argument.
             default = self.parse_expr()
-            lit = default.operand if isinstance(default, A.UnaryOp) and default.op == "-" else default
-            ok = isinstance(lit, (A.IntLit, A.FloatLit, A.StringLit, A.BoolLit)) and (
-                lit is default or isinstance(lit, (A.IntLit, A.FloatLit))
-            )
-            if not ok:
-                raise ParserError("a default value must be a literal",
-                                  name_tok.line, name_tok.col, len(name_tok.value))
         return A.Param(name_tok.value, ty, name_tok.line, name_tok.col, default=default)
 
     def parse_type(self) -> A.TypeExpr:
@@ -537,6 +529,7 @@ class Parser:
     def parse_block(self) -> List[A.Stmt]:
         self.eat(TokenKind.INDENT, "indented block")
         stmts: List[A.Stmt] = []
+        passed = False
         while self.cur.kind != TokenKind.DEDENT:
             if self.cur.kind == TokenKind.EOF:
                 raise ParserError(
@@ -547,11 +540,23 @@ class Parser:
             if self.cur.kind == TokenKind.NEWLINE:
                 self.i += 1
                 continue
+            if self._match_pass():
+                passed = True
+                continue
             stmts.append(self.parse_stmt())
         self.eat(TokenKind.DEDENT)
-        if not stmts:
+        if not stmts and not passed:
             raise ParserError("empty block", self.cur.line, self.cur.col)
         return stmts
+
+    def _match_pass(self) -> bool:
+        """Consume a line that is exactly `pass` (spec 101). It leaves nothing
+        in the AST; `pass` stays usable as a name."""
+        if (self.cur.kind == TokenKind.IDENT and self.cur.value == "pass"
+                and self.peek(1).kind == TokenKind.NEWLINE):
+            self.i += 2
+            return True
+        return False
 
     def parse_stmt(self) -> A.Stmt:
         t = self.cur
@@ -729,7 +734,40 @@ class Parser:
             return A.ForEach(names, iterable, body, kw.line, kw.col)
         if len(names) > 1:
             raise ParserError("range() gives one value at a time; it cannot be unpacked", kw.line, kw.col)
-        # range header: the identifier `range` followed by ( args )
+        start, stop, step = self._parse_range(kw)
+        self.eat(TokenKind.COLON, "':' after for header")
+        self.eat(TokenKind.NEWLINE)
+        body = self.parse_block()
+        return A.For(var_tok.value, start, stop, step, body, kw.line, kw.col)
+
+    def _parse_comprehension(self, elem: A.Expr, lb: Token) -> A.ListComp:
+        """`for a, b in iterable [if cond]]` after the element (spec 102)."""
+        kw = self.eat(TokenKind.KW_FOR)
+        names = [self.eat(TokenKind.IDENT, "loop variable name").value]
+        while self.match(TokenKind.COMMA):
+            names.append(self.eat(TokenKind.IDENT, "loop variable name").value)
+        self.eat(TokenKind.KW_IN, "'in' after for variable")
+        iterable: A.Expr
+        if (self.cur.kind == TokenKind.IDENT and self.cur.value == "range"
+                and self.peek(1).kind == TokenKind.LPAREN):
+            if len(names) > 1:
+                raise ParserError("range() gives one value at a time; it cannot be unpacked", kw.line, kw.col)
+            iterable = A.RangeExpr(*self._parse_range(kw), kw.line, kw.col)
+        else:
+            iterable = self.parse_or()   # not a ternary: `if` starts the filter
+        cond = self.parse_or() if self.match(TokenKind.KW_IF) else None
+        if self.cur.kind == TokenKind.KW_FOR:
+            raise ParserError("a comprehension has one `for`; use a loop for more",
+                              self.cur.line, self.cur.col, 3)
+        if self.cur.kind == TokenKind.KW_IF:
+            raise ParserError("a comprehension has one `if`; join the conditions with `and`",
+                              self.cur.line, self.cur.col, 2)
+        self.eat(TokenKind.RBRACK, "']' to close the comprehension")
+        loop = A.ForEach(names, iterable, [A.CompAppend(elem, cond, lb.line, lb.col)], kw.line, kw.col)
+        return A.ListComp(elem, cond, loop, lb.line, lb.col)
+
+    def _parse_range(self, kw: Token) -> "tuple[A.Expr, A.Expr, A.Expr]":
+        """`range(...)` in a `for`, as (start, stop, step)."""
         self.i += 1  # consume `range`
         self.eat(TokenKind.LPAREN, "'(' after range")
         args: List[A.Expr] = []
@@ -754,10 +792,7 @@ class Parser:
             step: A.Expr = args[2]
         else:
             step = A.IntLit(1, kw.line, kw.col)
-        self.eat(TokenKind.COLON, "':' after for header")
-        self.eat(TokenKind.NEWLINE)
-        body = self.parse_block()
-        return A.For(var_tok.value, start, stop, step, body, kw.line, kw.col)
+        return start, stop, step
 
     def parse_match(self) -> A.Stmt:
         kw = self.eat(TokenKind.KW_MATCH)
@@ -808,8 +843,8 @@ class Parser:
         return A.MatchStmt(m.target, style, None, None, None, *found["Ok"], *found["Err"], m.line, m.col)
 
     def parse_select(self) -> A.SelectStmt:
-        """`select:` with `case chan_recv(e) [as name]:` arms and an optional
-        final `case _:` (spec 78)."""
+        """`select:` with arms `case chan_recv(e) [as name]:`, `case chan_send(e, v):`,
+        `case timeout(ms):`, and an optional final `case _:` (specs 78 and 103)."""
         kw = self.eat(TokenKind.IDENT)
         self.eat(TokenKind.COLON)
         self.eat(TokenKind.NEWLINE)
@@ -820,12 +855,14 @@ class Parser:
                 self.i += 1
                 continue
             case_tok = self.eat(TokenKind.KW_CASE, "`case` arm in select body")
-            if arms and arms[-1].chan is None:
+            if arms and arms[-1].is_default:
                 raise ParserError("`case _:` must be the last arm of a select",
                                   case_tok.line, case_tok.col, 4)
             t = self.cur
             chan: Optional[A.Expr] = None
             bind: Optional[str] = None
+            value: Optional[A.Expr] = None
+            timeout: Optional[A.Expr] = None
             if t.kind == TokenKind.IDENT and t.value == "_":
                 self.i += 1
             elif t.kind == TokenKind.IDENT and t.value == "chan_recv" and self.peek(1).kind == TokenKind.LPAREN:
@@ -834,16 +871,32 @@ class Parser:
                 self.eat(TokenKind.RPAREN, "')' after the channel")
                 if self.match(TokenKind.KW_AS):
                     bind = self.eat(TokenKind.IDENT, "name after 'as'").value
+            elif t.kind == TokenKind.IDENT and t.value == "chan_send" and self.peek(1).kind == TokenKind.LPAREN:
+                self.i += 2
+                chan = self.parse_expr()
+                self.eat(TokenKind.COMMA, "',' and the value to send")
+                value = self.parse_expr()
+                self.eat(TokenKind.RPAREN, "')' after the value")
+            elif t.kind == TokenKind.IDENT and t.value == "timeout" and self.peek(1).kind == TokenKind.LPAREN:
+                if any(a.timeout is not None for a in arms):
+                    raise ParserError("a select has at most one `timeout` case", t.line, t.col, len(t.value))
+                self.i += 2
+                timeout = self.parse_expr()
+                self.eat(TokenKind.RPAREN, "')' after the timeout")
             else:
-                raise ParserError("a select case must be `chan_recv(ch) as name` or `_`",
+                raise ParserError("a select case must be `chan_recv(ch) as name`, `chan_send(ch, v)`, "
+                                  "`timeout(ms)` or `_`",
                                   t.line, t.col, max(1, len(t.value)))
             self.eat(TokenKind.COLON, "':' after select case")
             self.eat(TokenKind.NEWLINE)
             body = self.parse_block()
-            arms.append(A.SelectArm(chan, bind, body, case_tok.line, case_tok.col))
+            arms.append(A.SelectArm(chan, bind, body, case_tok.line, case_tok.col, value, timeout))
         self.eat(TokenKind.DEDENT)
         if not any(a.chan is not None for a in arms):
-            raise ParserError("a select needs at least one `chan_recv` case", kw.line, kw.col, 6)
+            raise ParserError("a select needs at least one `chan_recv` or `chan_send` case", kw.line, kw.col, 6)
+        if arms[-1].is_default and any(a.timeout is not None for a in arms):
+            raise ParserError("a select with `case _:` never waits, so it cannot have a `timeout` case",
+                              kw.line, kw.col, 6)
         return A.SelectStmt(arms, kw.line, kw.col)
 
     # Compound assignment operator token -> the binary operator (spec 27).
@@ -856,6 +909,8 @@ class Parser:
         TokenKind.AMP_ASSIGN: "&",
         TokenKind.PIPE_ASSIGN: "|",
         TokenKind.CARET_ASSIGN: "^",
+        TokenKind.LSHIFT_ASSIGN: "<<",
+        TokenKind.RSHIFT_ASSIGN: ">>",
     }
 
     def _parse_value_match(self, kw: Token, target: A.Expr) -> A.ValueMatch:
@@ -1142,6 +1197,13 @@ class Parser:
             t = self.eat(TokenKind.KW_NOT)
             self.eat(TokenKind.KW_IN)
             left = A.BinOp("not in", left, self.parse_bitor(), t.line, t.col)
+        else:
+            return left
+        t = self.cur
+        if t.kind in _CMP_TOKENS or t.kind == TokenKind.KW_IN or (
+                t.kind == TokenKind.KW_NOT and self.peek(1).kind == TokenKind.KW_IN):
+            raise ParserError("comparisons cannot be chained; write `a < b and b < c`",
+                              t.line, t.col, len(t.value or ""))
         return left
 
     def parse_bitor(self) -> A.Expr:
@@ -1200,6 +1262,9 @@ class Parser:
             t = self.cur
             op = _MUL_TOKENS[t.kind]
             self.i += 1
+            if t.kind == TokenKind.STAR and self.cur.kind == TokenKind.STAR and self.cur.col == t.col + 1:
+                raise ParserError("there is no `**` operator; use `x * x`, or `pow(x, y)` for floats",
+                                  t.line, t.col, 2)
             right = self.parse_unary()
             left = A.BinOp(op, left, right, t.line, t.col)
         return left
@@ -1414,6 +1479,9 @@ class Parser:
                     keys.append(self.parse_expr())
                     self.eat(TokenKind.COLON, "':' between a dict key and its value")
                     values.append(self.parse_expr())
+                    if self.cur.kind == TokenKind.KW_FOR:
+                        raise ParserError("there are no dict comprehensions; fill the dict in a loop",
+                                          self.cur.line, self.cur.col, 3)
                     if not self._next_item(TokenKind.RBRACE):
                         break
             self.eat(TokenKind.RBRACE, "'}' to close the dict")
@@ -1424,6 +1492,8 @@ class Parser:
             elems: List[A.Expr] = []
             if self.cur.kind != TokenKind.RBRACK:
                 elems.append(self.parse_expr())
+                if self.cur.kind == TokenKind.KW_FOR:
+                    return self._parse_comprehension(elems[0], t)
                 while self._next_item(TokenKind.RBRACK):
                     elems.append(self.parse_expr())
             self.eat(TokenKind.RBRACK, "']' to close the list")

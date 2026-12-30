@@ -177,6 +177,7 @@ These names are not keywords, but have a special meaning in certain positions.
 | `Never` | as the return type of a function ([4.1](#41-functions)) |
 | `range` | only in a `for x in range(...)` header |
 | `select` | as a statement, on a line that is exactly `select:` ([6.3](#63-channels)) |
+| `pass` | as a statement, on a line that is exactly `pass` ([4.9](#49-break--continue--pass)) |
 | `self` | the first parameter of a method |
 | `_` | discards a value in tuple unpacking; a wildcard in a value `match` |
 | `str` and the other builtin names | as function calls ([chapter 8](#8-builtin-function-reference)) |
@@ -275,8 +276,7 @@ contain `{expr}`.
 
 `b"..."` holds bytes. It takes ASCII characters and the escapes of a string
 except `\u{...}`, and `\xNN` goes up to `ff`: `b"\x89PNG\r\n"`. `b"""..."""` works
-like `"""..."""`. A `Bytes` literal cannot be used as a constant, a default
-value, or a pattern.
+like `"""..."""`. A `Bytes` literal cannot be used as a pattern.
 
 **Booleans and None**
 
@@ -420,8 +420,30 @@ def main() -> int:
     return 0
 ```
 
+**Comprehensions**
+
+`[e for x in xs]` is a new list with `e` for each `x`, and
+`[e for x in xs if cond]` only for those where `cond` holds.
+
+```rw
+def main() -> int:
+    ages = {"ann": 31, "bob": 17}
+    print([n * n for n in range(1, 4)])                        # [1, 4, 9]
+    print([name for name, age in dict_items(ages) if age > 18]) # ["ann"]
+    return 0
+```
+
+- After `in` comes anything `for` accepts ([4.8](#48-for)), including `range(...)`.
+- The variables exist only inside the brackets and hide variables with the same
+  name outside.
+- There is one `for` and at most one `if`. A nested list has a comprehension as its
+  element: `[[x * y for x in xs] for y in ys]`.
+- The list is built in place, so a comprehension is much faster than `list_push`
+  in a loop.
+- There are no dict comprehensions.
+
 Details: [spec 09](specs/09-list-type.md), [spec 22](specs/22-generic-list.md),
-[spec 29](specs/29-list-syntax.md)
+[spec 29](specs/29-list-syntax.md), [spec 102](specs/102-list-comprehensions.md)
 
 ### 3.5 Dict[K, V]
 
@@ -554,10 +576,12 @@ These are function values:
 - the name of a top-level function (written without a call), a function
   brought in with `from`, and `mod.f`
 - a nested `def` and a `lambda` ([4.15](#415-closures-nested-def-and-lambda))
+- a method with its record, `obj.m`, and a static method, `Class.f`
+  ([4.14](#414-records-and-methods))
 
 Function values can be stored in variables, parameters, return values, record
 fields, and list elements, and called as `h(x)`, `r.handler(x)`, or
-`pick()(x)`. Builtins and methods cannot be used as values. Calls through a
+`pick()(x)`. Builtins cannot be used as values. Calls through a
 function value do not take keyword arguments. Function values have no `==`.
 
 Details: [spec 21](specs/21-function-values.md), [spec 71](specs/71-closures.md)
@@ -604,15 +628,18 @@ def main() -> int:
   the same module can be used as types (recursion such as
   `next: Option[Node]` works).
 - The constructor `Name(e1, ..., en)` takes one argument per field, in
-  declaration order. Fields may also be passed by keyword. Fields have no
-  default values.
+  declaration order. Fields may also be passed by keyword.
+- `name: Type = expr` gives a field a default, which the constructor uses when
+  the argument is left out. It is a constant expression ([4.3](#43-constants)),
+  so not a dict or a record. Fields with defaults come last.
 - Read with `e.field`; write with `e.field = v` / `e.field += v`.
 - For methods, see [4.14](#414-records-and-methods).
 - There is no "null record". Use `Option[Point]` when one is needed.
 - `==` compares the fields, not whether both are the same record
   ([3.13](#313-equality-ordering-print)).
 
-Details: [spec 20](specs/20-records.md), [spec 33](specs/33-methods.md)
+Details: [spec 20](specs/20-records.md), [spec 33](specs/33-methods.md),
+[spec 98](specs/98-record-extras.md)
 
 ### 3.11 Type aliases
 
@@ -623,8 +650,12 @@ type Handler = Callable[[string], string]
 type Score = Dict[string, int]
 ```
 
-An alias is visible only in its own module and cannot be imported. Forward
-references are not allowed; a later alias may refer to an earlier one.
+Forward references are not allowed; a later alias may refer to an earlier one.
+Another module uses an alias as `m.Handler` or with `from m import Handler`
+([7.1](#71-import-forms)). It does not need to import the types the alias is made
+of. An alias is only a type: `Handler(...)` does not construct anything.
+
+Details: [spec 100](specs/100-alias-imports.md)
 
 ### 3.12 Value and reference semantics
 
@@ -778,9 +809,9 @@ def greet(name: string, greeting: string = "hello", times: int = 1) -> string:
 
 - Parameter and return type annotations are required. With no return value,
   write `-> void`.
-- Defaults are limited to literals (`int`, `float`, `string`, `bool`, and
-  negative numbers) whose type matches the parameter. Parameters with defaults
-  come last. A default is inlined at each call that omits it.
+- A default is a constant expression ([4.3](#43-constants)) of the parameter's
+  type. It uses the names of the module that defines the function. Parameters
+  with defaults come last.
 - A call may pass `name=value` keyword arguments after the positional ones.
   An unknown keyword, a value given twice, or a missing required argument is
   an error. Keyword arguments work for user functions, methods, constructors,
@@ -850,19 +881,27 @@ Details: [spec 32](specs/32-local-inference.md)
 MAX_BODY: int = 1048576
 GREETING: string = "hello"
 RATIO: float = -0.5
+LIMIT: int = 4 * MAX_BODY
+PORTS: List[int] = [80, 8000 + 80]
 ```
 
-- Written `NAME: T = literal` at the top level of a module. The value must
-  be an `int`, `float`, `string`, or `bool` literal (negative numbers
-  included).
-- A constant is replaced by its value at compile time. Assigning to it is an
+- Written `NAME: T = expr` at the top level of a module, where `expr` is a
+  constant expression.
+- A constant expression is made of literals, other constants, enum variants
+  (also with values), the operators of [chapter 5](#5-expressions-and-operators),
+  lists, tuples, and `Some` / `None` / `Ok` / `Err`. It cannot contain calls,
+  f-strings, dicts, records, or functions.
+- The compiler computes it. Constants may be in any order, but one that depends
+  on itself is an error, and so are integer overflow, division of an integer by
+  zero, and a shift count that is out of range.
+- Using a constant allocates nothing, also for a list. Assigning to it is an
   error, but an annotated declaration may create a local with the same name
   that shadows it.
 - Other modules use it as `mod.NAME` or via `from mod import NAME`.
 - The name must not clash with a function, class, alias, other constant, or
   builtin.
 
-Details: [spec 35](specs/35-constants.md)
+Details: [spec 35](specs/35-constants.md), [spec 97](specs/97-constant-expressions.md)
 
 ### 4.4 Type aliases and records
 
@@ -875,7 +914,7 @@ See [3.11](#311-type-aliases) and [3.10](#310-records-class).
 | `x = e` | assign to a variable (declares it if new) |
 | `r.f = e` | assign to a record field; chains such as `a.b.c = e` work |
 | `d[k] = e` | assign to a dict entry; index assignment to lists and strings is an error |
-| `x OP= e` | `x = x OP e`, with `OP` one of `+ - * / % & \| ^` |
+| `x OP= e` | `x = x OP e`, with `OP` one of `+ - * / % & \| ^ << >>` |
 | `r.f OP= e`, `d[k] OP= e` | compound assignment to fields and dict entries |
 | `a, b = e` | tuple unpacking |
 
@@ -990,8 +1029,33 @@ def main() -> int:
 | `Bytes` | `u8` |
 | `Dict[K, V]` | `K` (insertion order) |
 | `Channel[T]` | `T` (receives until the channel is closed and empty) |
+| a record with a method `next(self) -> Option[T]` | `T` (calls `next` until it returns `None`) |
 
 The iterable expression is evaluated once.
+
+**Records**
+
+A record with a method `next(self) -> Option[T]` can be looped over, without
+building a list first. A record keeps its state, so after a `break` another loop
+goes on where the first one stopped.
+
+```rw
+class Countdown:
+    n: int
+
+    def next(self) -> Option[int]:
+        if self.n == 0:
+            return None
+        self.n -= 1
+        return Some(self.n + 1)
+
+def main() -> int:
+    for x in Countdown(3):    # 3, 2, 1
+        print(x)
+    return 0
+```
+
+`for line in bufio.reader(fd):` reads lines this way.
 
 **Unpacking**
 
@@ -1013,13 +1077,35 @@ tuples ([8.5](#85-lists)). The names are flat: `for i, (a, b) in ...` is a synta
 error.
 
 Details: [spec 13](specs/13-for-range-loop.md), [spec 29](specs/29-list-syntax.md),
-[spec 91](specs/91-for-unpacking.md)
+[spec 91](specs/91-for-unpacking.md), [spec 99](specs/99-iterators.md)
 
-### 4.9 break / continue
+### 4.9 break / continue / pass
 
 Leave the innermost loop, or go on to its next iteration. Using them outside a
 loop is an error. In a range loop, `continue` still updates the loop variable.
 They never reach a loop outside a closure body.
+
+There are no labels. To leave several loops at once, put them in a function and
+`return` from it.
+
+`pass` does nothing. It fills a block that would be empty: a function, a branch, a
+loop, a `case`, or a `class` without fields.
+
+```rw
+def report(r: Result[int, string]) -> void:
+    match r:
+        case Ok(_):
+            pass
+        case Err(e):
+            print(e)
+
+def main() -> int:
+    report(Ok(1))
+    report(Err("bad"))    # bad
+    return 0
+```
+
+Details: [spec 101](specs/101-small-syntax.md)
 
 ### 4.10 match
 
@@ -1179,19 +1265,42 @@ function, or a bare `return` in a non-void function, is an error.
 
 A `class` body may contain methods between or after its fields.
 
-- A method is written `def name(self, params...) -> R:`, and its first
-  parameter must be `self` without a type annotation. `self` has the class's
-  type.
+- A method is written `def name(self, params...) -> R:`. Its first parameter is
+  `self` without a type annotation, which has the class's type.
+- Without `self` it is a static method, called through the class:
+  `Point.origin()`, `geo.Point.origin()`. It suits constructors with a name.
 - Call it as `obj.m(args)`, where `obj` is any expression of the class type: a
   local, a field chain, an element, a call result. Methods of imported classes
   can be called too.
 - A method may call other methods with `self.other()` and read and write
   `self.f`. Defaults and keyword arguments work.
+- `obj.m` without a call is a function value that calls `m` on that record. `obj`
+  is evaluated once, and later changes to the record are visible. `Point.origin`
+  is a function value too.
 - A class cannot have a field and a method with the same name. There is no
-  taking a method as a value, inheritance, static methods, or `__init__`.
+  inheritance and no `__init__`.
 - A field holding a function value can also be called as `r.handler(x)`.
 
-Details: [spec 33](specs/33-methods.md)
+```rw
+class Point:
+    x: int
+    y: int = 0
+
+    def origin() -> Point:
+        return Point(0)
+
+    def shift(self, dx: int) -> void:
+        self.x += dx
+
+def main() -> int:
+    p = Point.origin()
+    move: Callable[[int], void] = p.shift
+    move(3)
+    print(p.x)            # 3
+    return 0
+```
+
+Details: [spec 33](specs/33-methods.md), [spec 98](specs/98-record-extras.md)
 
 ### 4.15 Closures (nested def and lambda)
 
@@ -1295,7 +1404,8 @@ Lower rows bind tighter.
 
 Bitwise operators bind tighter than comparisons (as in Python, unlike C):
 `x & 1 == 1` is `(x & 1) == 1`. Chained comparisons such as `a < b < c` are a
-syntax error; write `a < b and b < c`.
+syntax error; write `a < b and b < c`. There is no `**`: write `x * x`, or
+`pow(x, y)` for floats.
 
 ### 5.2 Arithmetic operators
 
@@ -1523,10 +1633,10 @@ def main() -> int:
 - `for v in ch:` receives until the channel is closed and empty. `len(ch)` is
   the number of buffered values.
 - A blocked fiber parks, and its worker runs others. The main thread can send
-  and receive too. There is no send / receive with a timeout.
+  and receive too. For a limit on the wait, use `select` with `timeout`.
 
-`select` waits on several channels at once and runs the arm of the first one
-that can deliver:
+`select` waits for several channel operations at once, does the first one that can
+go ahead, and runs its arm:
 
 ```rw
 def worker(jobs: Channel[int], quit: Channel[int]) -> int:
@@ -1544,19 +1654,40 @@ def worker(jobs: Channel[int], quit: Channel[int]) -> int:
     return done
 ```
 
-- Each arm is `case chan_recv(ch) as name:`, where `name` is an
-  `Option[T]` exactly as `chan_recv(ch)` would return (`None` once the
-  channel is closed and drained). `as name` may be left out.
+- `case chan_recv(ch) as name:` receives. `name` is an `Option[T]` exactly as
+  `chan_recv(ch)` would return (`None` once the channel is closed and drained).
+  `as name` may be left out.
+- `case chan_send(ch, v):` sends `v`. If another arm runs, nothing was sent. Like
+  `chan_send`, it is a run-time error on a closed channel.
+- `case timeout(ms):` runs when no other arm could for `ms` milliseconds. With
+  `ms <= 0` the select does not wait. There is at most one.
 - An optional last `case _:` runs when no channel is ready; with it the
-  select never waits.
-- When several channels are ready, one is chosen at random. The channels may
-  have different element types.
+  select never waits. It excludes `timeout`.
+- When several cases are ready, one is chosen at random, whether it sends or
+  receives. The channels may have different element types.
+- The channels, values, and the timeout of all arms are evaluated first, in order.
 - A closed channel is always ready, so a loop that keeps selecting on it
   sees `None` again each time.
 - `select` is not a keyword; only a line that is exactly `select:` starts the
-  statement. There are no send cases.
+  statement.
 
-Details: [spec 44](specs/44-channels.md), [spec 78](specs/78-select.md)
+```rw
+def send_within(ch: Channel[int], v: int, ms: int) -> bool:
+    select:
+        case chan_send(ch, v):
+            return true
+        case timeout(ms):
+            return false
+
+def main() -> int:
+    ch: Channel[int] = chan_new(1)
+    print(send_within(ch, 1, 10))    # true
+    print(send_within(ch, 2, 10))    # false: the buffer is full
+    return 0
+```
+
+Details: [spec 44](specs/44-channels.md), [spec 78](specs/78-select.md),
+[spec 103](specs/103-select-send-timeout.md)
 
 ### 6.4 Mutex, RWLock, and CondVar
 
@@ -1686,14 +1817,13 @@ import geo as g                     # g.f(...)
 from geo import Vec, area as circle_area, PI
 ```
 
-- `import m` loads module `m` and makes `m.f(...)`, `m.Class(...)`, the type
-  `m.Class`, the constant `m.NAME`, and the function value `m.f` available.
+- `import m` loads module `m` and makes `m.f(...)`, `m.Class(...)`, the types
+  `m.Class` and `m.Alias`, the constant `m.NAME`, and the function value `m.f` available.
 - `import m as a` uses `a` as the qualifier. Using the same qualifier twice is
   an error.
-- `from m import x [as y], ...` brings functions, classes, enums, and constants in
-  under unqualified names. Type aliases cannot be imported. An imported name
-  that clashes with a function or class of the module, a builtin, or another
-  imported name is an error.
+- `from m import x [as y], ...` brings functions, classes, enums, type aliases,
+  and constants in under unqualified names. An imported name that clashes with a
+  function or type of the module, a builtin, or another imported name is an error.
 - `import`s go at the top of the module, before any `def`, `type`, `class`,
   `enum`, or constant.
 - Each module has its own namespace, so functions with the same name in
@@ -2126,14 +2256,14 @@ inference, no `for`, and so on).
 | Overview and MVP | [01](specs/01-overview.md), [02](specs/02-syntax-and-types.md), [03](specs/03-runtime-and-irgen.md), [04](specs/04-diagnostics-and-testing.md) |
 | Fibers and scheduler | [05](specs/05-fibers.md), [06](specs/06-scheduler-mn.md), [19](specs/19-fiber-lifecycle.md), [23](specs/23-preemption.md), [24](specs/24-park-after-save.md) |
 | Strings and Bytes | [07](specs/07-string-builtins.md), [08](specs/08-bytes-type.md), [18](specs/18-string-search.md), [28](specs/28-string-builtins.md), [55](specs/55-string-extras.md), [94](specs/94-bytes-operations.md) |
-| Collections | [09](specs/09-list-type.md), [22](specs/22-generic-list.md), [29](specs/29-list-syntax.md), [31](specs/31-dict.md), [36](specs/36-dict-literals.md), [37](specs/37-tuples.md), [90](specs/90-dict-keys.md) |
+| Collections | [09](specs/09-list-type.md), [22](specs/22-generic-list.md), [29](specs/29-list-syntax.md), [31](specs/31-dict.md), [36](specs/36-dict-literals.md), [37](specs/37-tuples.md), [90](specs/90-dict-keys.md), [102](specs/102-list-comprehensions.md) |
 | Option / Result / match | [10](specs/10-option-type.md), [11](specs/11-result-type.md), [30](specs/30-generic-option-result.md), [38](specs/38-value-match.md), [74](specs/74-tuple-patterns.md), [75](specs/75-match-exhaustiveness.md), [77](specs/77-enums.md), [79](specs/79-error-handling.md), [87](specs/87-enum-payloads.md), [96](specs/96-if-case-unwrap.md) |
-| Syntax | [13](specs/13-for-range-loop.md), [14](specs/14-ternary-expr.md), [27](specs/27-compound-assignment.md), [32](specs/32-local-inference.md), [34](specs/34-fstrings.md), [35](specs/35-constants.md), [41](specs/41-default-keyword-args.md), [47](specs/47-with-defer.md), [85](specs/85-multi-line-brackets.md), [89](specs/89-in-operator.md), [91](specs/91-for-unpacking.md), [92](specs/92-format-specs.md), [93](specs/93-string-literals.md), [95](specs/95-panic-never.md) |
-| Records, function values, closures | [20](specs/20-records.md), [21](specs/21-function-values.md), [33](specs/33-methods.md), [71](specs/71-closures.md) |
+| Syntax | [13](specs/13-for-range-loop.md), [14](specs/14-ternary-expr.md), [27](specs/27-compound-assignment.md), [32](specs/32-local-inference.md), [34](specs/34-fstrings.md), [35](specs/35-constants.md), [41](specs/41-default-keyword-args.md), [47](specs/47-with-defer.md), [85](specs/85-multi-line-brackets.md), [89](specs/89-in-operator.md), [91](specs/91-for-unpacking.md), [92](specs/92-format-specs.md), [93](specs/93-string-literals.md), [95](specs/95-panic-never.md), [97](specs/97-constant-expressions.md), [99](specs/99-iterators.md), [101](specs/101-small-syntax.md) |
+| Records, function values, closures | [20](specs/20-records.md), [21](specs/21-function-values.md), [33](specs/33-methods.md), [71](specs/71-closures.md), [98](specs/98-record-extras.md) |
 | Conversions and arithmetic | [26](specs/26-conversions.md), [42](specs/42-checked-division.md), [80](specs/80-sized-integers.md), [83](specs/83-overflow-arithmetic.md), [88](specs/88-structural-equality.md) |
 | C interop | [81](specs/81-extern-c.md) |
-| Modules | [17](specs/17-namespaced-imports.md), [54](specs/54-stdlib-bufio.md) |
-| Concurrency | [39](specs/39-sleep-and-clocks.md), [44](specs/44-channels.md), [45](specs/45-await-all-any.md), [46](specs/46-mutex.md), [76](specs/76-rwlock-condvar.md), [78](specs/78-select.md), [82](specs/82-cancel-timeout.md), [86](specs/86-spawn-any-call.md) |
+| Modules | [17](specs/17-namespaced-imports.md), [54](specs/54-stdlib-bufio.md), [100](specs/100-alias-imports.md) |
+| Concurrency | [39](specs/39-sleep-and-clocks.md), [44](specs/44-channels.md), [45](specs/45-await-all-any.md), [46](specs/46-mutex.md), [76](specs/76-rwlock-condvar.md), [78](specs/78-select.md), [82](specs/82-cancel-timeout.md), [86](specs/86-spawn-any-call.md), [103](specs/103-select-send-timeout.md) |
 | I/O and networking | [12](specs/12-netpoller-tcp.md), [15](specs/15-file-io.md), [16](specs/16-async-file-io.md), [25](specs/25-blocking-fd-offload.md), [50](specs/50-dial-listen-open.md), [51](specs/51-io-errors.md), [52](specs/52-write-all.md), [53](specs/53-io-timeouts.md), [56](specs/56-socket-options.md), [69](specs/69-udp.md) |
 | OS, processes, file system | [40](specs/40-os-api.md), [43](specs/43-random.md), [57](specs/57-signals-graceful-shutdown.md), [59](specs/59-fs-path.md), [61](specs/61-process.md) |
 | Standard library and web | [58](specs/58-json.md), [60](specs/60-log.md), [62](specs/62-url-web-requests.md), [63](specs/63-web-static-middleware.md), [64](specs/64-web-keepalive.md), [65](specs/65-web-chunked-requests.md), [66](specs/66-template.md) |

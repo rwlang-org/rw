@@ -1,0 +1,23 @@
+# Type aliases of another module (spec 100). `Request` and `Response` are not
+# imported, but the aliases made of them work.
+import import_alias_lib as web
+from import_alias_lib import Handler, Routes as Table
+
+type Middleware = Callable[[Handler], Handler]
+
+def shout(next: Handler) -> Handler:
+    return lambda req: louder(next, req.path)
+
+def louder(h: web.Handler, path: string) -> web.Response:
+    res = h(web.Request(path))
+    res.body = res.body + "!"
+    return res
+
+def main() -> int:
+    wrap: Middleware = shout
+    hello: Handler = lambda req: web.Response(200, "hello from " + req.path)
+    table: Table = {"/": hello, "/loud": wrap(hello)}
+    print(web.serve(table, "/"))
+    print(web.serve(table, "/loud"))
+    print(web.serve(table, "/none"))
+    return 0

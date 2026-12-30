@@ -148,6 +148,7 @@ Errors and timeouts (specs 51, 53) end reading the same way EOF does: `r.eof` be
 | Method | Returns |
 |---|---|
 | `read_line(self) -> Option[string]` | the next line, without its trailing `"\n"` or `"\r\n"`. A last line with no newline is still returned. `None` at EOF |
+| `next(self) -> Option[string]` | the same as `read_line`, so that `for line in r:` reads the remaining lines |
 | `read_until(self, delim: string, limit: int = 0) -> string` | up to and including the first `delim`; see below |
 | `read_exact(self, n: int) -> Bytes` | exactly `n` bytes, or fewer if fd ends first |
 | `read_some(self, max: int) -> Bytes` | whatever is buffered (up to `max` bytes); if nothing is buffered, one read from fd. An empty `Bytes` at EOF |
@@ -223,13 +224,9 @@ def main() -> int:
     fd = open("request.txt", "r")
     r = bufio.reader(fd)
     n = 0
-    while true:
-        match r.read_line():
-            case Some(line):
-                n += 1
-                print(f"{n}: [{line}]")
-            case None:
-                break
+    for line in r:
+        n += 1
+        print(f"{n}: [{line}]")
     if r.err != 0:
         print("read error: " + error_name(r.err))
     close(fd)

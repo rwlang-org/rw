@@ -1,0 +1,62 @@
+# List comprehensions (spec 102).
+class User:
+    name: string
+    age: int
+
+class Countdown:
+    n: int
+
+    def next(self) -> Option[int]:
+        if self.n == 0:
+            return None
+        self.n -= 1
+        return Some(self.n + 1)
+
+def produce(ch: Channel[string]) -> void:
+    for s in ["a", "b"]:
+        chan_send(ch, s)
+    chan_close(ch)
+
+def parse(words: List[string]) -> Option[List[int]]:
+    return Some([str_to_int(w)? for w in words])
+
+def main() -> int:
+    xs = [1, 2, 3, 4, 5]
+    print([x * x for x in xs])
+    print([x for x in xs if x % 2 == 1])
+    print([i * 10 for i in range(3)])
+    print([i for i in range(10, 0, -3) if i != 7])
+
+    # Everything `for` accepts, and unpacking.
+    ages = {"ann": 31, "bob": 17}
+    print([name for name in ages])
+    print([User(n, a) for n, a in dict_items(ages) if a >= 18])
+    print([c + c for c in "abc"])
+    print([int(b) for b in b"AZ"])
+    print([n for n in Countdown(3)])
+    ch: Channel[string] = chan_new(0)
+    spawn produce(ch)
+    print([s for s in ch])
+
+    # Nested; the variable of the comprehension hides the outer one.
+    x = "outer"
+    print([[x * y for x in range(1, 4)] for y in range(1, 4)])
+    print(x)
+
+    # `?` leaves the function.
+    print(parse(["1", "22"]))
+    print(parse(["1", "x", "3"]))
+
+    # The element type may come from the context.
+    small: List[u8] = [1 for _ in range(3)]
+    nothing: List[Option[int]] = [None for _ in range(2)]
+    print(f"{small} {nothing}")
+
+    fs: List[Callable[[], int]] = [lambda: i for i in range(3)]
+    print([f() for f in fs])
+    jobs = [spawn str_len(w) for w in ["one", "three"]]
+    print(await_all(jobs))
+    return 0
+
+def str_len(s: string) -> int:
+    return len(s)

@@ -606,9 +606,9 @@ def test_parse_class_methods_lowered_to_functions():
     assert inc.params[0].type_expr.name == "Counter"
 
 
-def test_parse_method_requires_self():
-    with pytest.raises(ParserError):
-        parse_src("class C:\n    x: int\n\n    def m(a: int) -> int:\n        return a\n")
+def test_parse_method_without_self_is_static():
+    cls = parse_src("class C:\n    x: int\n\n    def m(a: int) -> int:\n        return a\n").classes[0]
+    assert (cls.methods, cls.statics) == ([], ["m"])
 
 
 # ----- f-strings (spec 34) -----
@@ -634,13 +634,6 @@ def test_parse_fstring_format_spec():
 def test_parse_constants():
     mod = parse_src('LIMIT: int = 10\nNEG: float = -1.5\nNAME: string = "x"\n\ndef main() -> int:\n    return LIMIT\n')
     assert [c.name for c in mod.constants] == ["LIMIT", "NEG", "NAME"]
-
-
-@pytest.mark.parametrize("src", ["X: int = 1 + 2\n", "X: int = f()\n", 'X: string = -"a"\n'])
-def test_parse_constant_must_be_literal(src):
-    with pytest.raises(ParserError) as ei:
-        parse_src(src)
-    assert "must be initialised with a literal" in str(ei.value)
 
 
 # ----- dict literals (spec 36) -----
@@ -701,7 +694,6 @@ def test_parse_defaults_and_keywords():
 
 @pytest.mark.parametrize("src, msg", [
     ("def f(a: int = 1, b: int) -> int:\n    return a\n", "without a default follows"),
-    ("def f(a: int = g()) -> int:\n    return a\n", "default value must be a literal"),
     ("def main() -> int:\n    return f(a=1, 2)\n", "positional argument after keyword"),
 ])
 def test_parse_default_keyword_errors(src, msg):

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 
 class Type:
@@ -101,6 +101,9 @@ class ClassType(Type):
         self.fields: List[Tuple[str, Type]] = []
         # Method name -> (module, "Class.method") function key (spec 33).
         self.methods: Dict[str, Tuple[Optional[str], str]] = {}
+        # The same for static methods, and field name -> ConstValue (spec 98).
+        self.statics: Dict[str, Tuple[Optional[str], str]] = {}
+        self.defaults: Dict[str, Any] = {}
 
     def __eq__(self, other: object) -> bool:
         return self is other

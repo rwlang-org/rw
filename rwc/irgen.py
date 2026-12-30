@@ -12,7 +12,7 @@ delegated to a dedicated routine in Step 8.
 from __future__ import annotations
 
 from contextlib import contextmanager
-from typing import Dict, Iterator, List, Optional, Tuple, Union
+from typing import Any, Dict, Iterator, List, Optional, Tuple, Union
 
 from llvmlite import ir
 
@@ -125,6 +125,7 @@ class IRGen:
         # Use a generic target triple; the driver picks the host triple at codegen.
         self.mod.triple = ""
         self._string_const_counter = 0
+        self._const_values: Dict[int, ir.Constant] = {}   # by id of the ConstValue
         self._trampoline_counter = 0
         # Map (module, name) -> ir.Function (LLVM symbol is renamed per module).
         self.funcs: Dict[FuncKey, ir.Function] = {}
@@ -212,7 +213,8 @@ class IRGen:
         self._rw_chan_send = ir.Function(m, ir.FunctionType(ir.VoidType(), [I8P, I8P]), "rw_chan_send")
         self._rw_chan_recv = ir.Function(m, ir.FunctionType(I8, [I8P, I8P]), "rw_chan_recv")
         self._rw_chan_select = ir.Function(
-            m, ir.FunctionType(I64, [I8P.as_pointer(), I64, I8P.as_pointer(), I8P, I8]), "rw_chan_select")
+            m, ir.FunctionType(I64, [I8P.as_pointer(), I64, I8P.as_pointer(), I8P, I8P, I8, I8, I64]),
+            "rw_chan_select")
         self._rw_chan_close = ir.Function(m, ir.FunctionType(ir.VoidType(), [I8P]), "rw_chan_close")
         self._rw_chan_len = ir.Function(m, ir.FunctionType(I64, [I8P]), "rw_chan_len")
         # Mutex (spec 46)
@@ -381,6 +383,8 @@ class IRGen:
             m, ir.FunctionType(ir.VoidType(), [list_ptr]), "rw_list_new")
         self._rw_list_push = ir.Function(
             m, ir.FunctionType(ir.VoidType(), [list_ptr, list_ptr, I8P, I64]), "rw_list_push")
+        self._rw_list_append = ir.Function(
+            m, ir.FunctionType(ir.VoidType(), [list_ptr, I8P, I64, I8]), "rw_list_append")
         self._rw_list_at = ir.Function(
             m, ir.FunctionType(ir.VoidType(), [I8P, list_ptr, I64, I64]), "rw_list_at")
         # Dict[K, V] (spec 31): keys and values by pointer.
@@ -624,6 +628,9 @@ class IRGen:
             slot = ctx.locals[stmt.name]
             val = self._emit_expr(stmt.value, ctx)
             b.store(val, slot)
+            return
+        if isinstance(stmt, A.CompAppend):
+            self._emit_comp_append(stmt, ctx)
             return
         if isinstance(stmt, A.ForEach):
             self._emit_foreach(stmt, ctx)
@@ -925,30 +932,40 @@ class IRGen:
             require(b.icmp_signed("==", v, pv))
 
     def _emit_select(self, stmt: A.SelectStmt, ctx: "FunctionCtx") -> None:
-        """Hand every channel and a receive slot per case to rw_chan_select,
-        then run the arm whose index it returns (-1: the default arm)."""
+        """Hand every channel and a slot per case (to receive into, or with the
+        value to send) to rw_chan_select, then run the arm whose index it
+        returns (-1: the default arm, -2: the timeout)."""
         b = ctx.builder
         cases = [a for a in stmt.arms if a.chan is not None]
-        default = next((a for a in stmt.arms if a.chan is None), None)
+        default = next((a for a in stmt.arms if a.is_default), None)
+        timeout = None
         n = len(cases)
         chs = ctx.alloca(ir.ArrayType(I8P, n))
         outs = ctx.alloca(ir.ArrayType(I8P, n))
         oks = ctx.alloca(ir.ArrayType(I8, n))
+        sends = ctx.alloca(ir.ArrayType(I8, n))
+        b.store(ir.Constant(ir.ArrayType(I8, n), [int(a.value is not None) for a in cases]), sends)
         zero = ir.Constant(I32, 0)
         slots = []
-        for i, arm in enumerate(cases):
-            assert arm.chan is not None
+        for arm in stmt.arms:   # operands are evaluated in source order
+            if arm.timeout is not None:
+                timeout = (arm, self._emit_expr(arm.timeout, ctx))
+            if arm.chan is None:
+                continue
+            i = len(slots)
             ct = self.sema.expr_types[id(arm.chan)]
             assert isinstance(ct, T.ChannelType)
             idx = ir.Constant(I32, i)
             b.store(self._emit_expr(arm.chan, ctx), b.gep(chs, [zero, idx]))
             slot = ctx.alloca(llvm_type_of(ct.elem))
-            b.store(ir.Constant(llvm_type_of(ct.elem), None), slot)
+            b.store(ir.Constant(llvm_type_of(ct.elem), None) if arm.value is None
+                    else self._emit_expr(arm.value, ctx), slot)
             b.store(b.bitcast(slot, I8P), b.gep(outs, [zero, idx]))
             slots.append((slot, ct))
         won = b.call(self._rw_chan_select, [
             b.gep(chs, [zero, zero]), ir.Constant(I64, n), b.gep(outs, [zero, zero]),
-            b.gep(oks, [zero, zero]), ir.Constant(I8, 1 if default else 0),
+            b.gep(oks, [zero, zero]), b.gep(sends, [zero, zero]), ir.Constant(I8, 1 if default else 0),
+            ir.Constant(I8, 1 if timeout else 0), timeout[1] if timeout else ir.Constant(I64, 0),
         ])
         end_bb = ctx.function.append_basic_block("select.end")
         default_bb = ctx.function.append_basic_block("select.default")
@@ -957,12 +974,20 @@ class IRGen:
             bb = ctx.function.append_basic_block("select.case")
             sw.add_case(ir.Constant(I64, i), bb)
             b.position_at_end(bb)
+            if arm.value is not None:
+                self._emit_arm(None, arm.body, None, None, ctx, end_bb)
+                continue
             ok = b.load(b.gep(oks, [zero, ir.Constant(I32, i)]))
             opt_ty = T.option_of(ct.elem)
             opt = ir.Constant(llvm_type_of(opt_ty), None)
             opt = b.insert_value(opt, b.zext(ok, I64), 0)
             opt = b.insert_value(opt, b.load(slot), 1)
             self._emit_arm(arm.bind, arm.body, opt, opt_ty, ctx, end_bb)
+        if timeout is not None:
+            bb = ctx.function.append_basic_block("select.timeout")
+            sw.add_case(ir.Constant(I64, -2), bb)
+            b.position_at_end(bb)
+            self._emit_arm(None, timeout[0].body, None, None, ctx, end_bb)
         b.position_at_end(default_bb)
         if default is not None:
             self._emit_arm(None, default.body, None, None, ctx, end_bb)
@@ -1371,11 +1396,17 @@ class IRGen:
         """for var in <list|string>: an index loop over a value evaluated
         once; `continue` goes to the increment."""
         b = ctx.builder
-        it_ty = self.sema.expr_types[id(stmt.iterable)]
+        it_ty = self.sema.expr_types.get(id(stmt.iterable))
         elem_ty = self.sema.foreach_types[id(stmt)]
+        if isinstance(stmt.iterable, A.RangeExpr):
+            self._emit_range_foreach(stmt, stmt.iterable, ctx)
+            return
         it_val = self._emit_expr(stmt.iterable, ctx)
         if isinstance(it_ty, T.ChannelType):
             self._emit_chan_foreach(stmt, ctx, it_val, it_ty)
+            return
+        if isinstance(it_ty, T.ClassType):
+            self._emit_next_foreach(stmt, ctx, it_val, it_ty)
             return
         if isinstance(it_ty, T.DictType):
             # Iterate over a snapshot of the keys (spec 31).
@@ -1494,6 +1525,75 @@ class IRGen:
             b.branch(cond_bb)
         b.position_at_end(end_bb)
 
+    def _emit_range_foreach(self, stmt: A.ForEach, rng: A.RangeExpr, ctx: "FunctionCtx") -> None:
+        """`for x in range(...)` in a comprehension (spec 102)."""
+        b = ctx.builder
+        start, stop, step = (self._emit_expr(e, ctx) for e in (rng.start, rng.stop, rng.step))
+        slot = ctx.alloca(I64)
+        b.store(start, slot)
+        cond_bb, body_bb, update_bb, end_bb = (
+            ctx.function.append_basic_block(f"range.{n}") for n in ("cond", "body", "update", "end"))
+        b.branch(cond_bb)
+        b.position_at_end(cond_bb)
+        self._emit_safepoint(ctx)
+        i = b.load(slot)
+        zero = ir.Constant(I64, 0)
+        up = b.and_(b.icmp_signed(">", step, zero), b.icmp_signed("<", i, stop))
+        down = b.and_(b.icmp_signed("<", step, zero), b.icmp_signed(">", i, stop))
+        b.cbranch(b.or_(up, down), body_bb, end_bb)
+        b.position_at_end(body_bb)
+        self._emit_foreach_body(stmt, i, T.INT, (update_bb, end_bb), ctx)
+        if not b.block.is_terminated:
+            b.branch(update_bb)
+        b.position_at_end(update_bb)
+        b.store(b.add(i, step), slot)
+        b.branch(cond_bb)
+        b.position_at_end(end_bb)
+
+    def _emit_list_comp(self, expr: A.ListComp, ctx: "FunctionCtx") -> ir.Value:
+        """The loop of a comprehension, appending to a list no one else sees."""
+        out = ctx.alloca(RW_LIST_INT_TY)
+        ctx.builder.store(ir.Constant(RW_LIST_INT_TY, None), out)
+        ctx.comp_lists.append(out)
+        self._emit_foreach(expr.loop, ctx)
+        ctx.comp_lists.pop()
+        return ctx.builder.load(out)
+
+    def _emit_comp_append(self, stmt: A.CompAppend, ctx: "FunctionCtx") -> None:
+        b = ctx.builder
+        next_bb = None
+        if stmt.cond is not None:
+            keep_bb, next_bb = (ctx.function.append_basic_block(f"comp.{n}") for n in ("keep", "next"))
+            b.cbranch(b.icmp_unsigned("!=", self._emit_expr(stmt.cond, ctx), ir.Constant(I8, 0)), keep_bb, next_bb)
+            b.position_at_end(keep_bb)
+        ty = self.sema.expr_types[id(stmt.elem)]
+        out = ctx.comp_lists[-1]
+        elem = self._spill(ctx, self._emit_expr(stmt.elem, ctx), ty)
+        atomic = T.is_integer(ty) or ty is T.FLOAT or ty is T.BOOL
+        b.call(self._rw_list_append, [out, elem, self._sizeof(llvm_type_of(ty), b), ir.Constant(I8, int(atomic))])
+        if next_bb is not None:
+            b.branch(next_bb)
+            b.position_at_end(next_bb)
+
+    def _emit_next_foreach(self, stmt: A.ForEach, ctx: "FunctionCtx", rec: ir.Value,
+                           cls: T.ClassType) -> None:
+        """for x in <record>: call its `next` until that gives None (spec 99)."""
+        b = ctx.builder
+        next_bb = ctx.function.append_basic_block("next.call")
+        body_bb = ctx.function.append_basic_block("next.body")
+        end_bb = ctx.function.append_basic_block("next.end")
+        b.branch(next_bb)
+        b.position_at_end(next_bb)
+        self._emit_safepoint(ctx)
+        opt = b.call(self.funcs[cls.methods["next"]], [rec])
+        b.cbranch(b.icmp_signed("!=", b.extract_value(opt, 0), ir.Constant(I64, 0)), body_bb, end_bb)
+        b.position_at_end(body_bb)
+        self._emit_foreach_body(stmt, b.extract_value(opt, 1), self.sema.foreach_types[id(stmt)],
+                                (next_bb, end_bb), ctx)
+        if not b.block.is_terminated:
+            b.branch(next_bb)
+        b.position_at_end(end_bb)
+
     def _emit_generic_list_op(self, call: A.Call, ctx: "FunctionCtx") -> ir.Value:
         """list_push / list_at for List[T] with T != int (spec 22)."""
         b = ctx.builder
@@ -1517,7 +1617,7 @@ class IRGen:
         b = ctx.builder
         cdef = self.sema.const_refs.get(id(expr))
         if cdef is not None:
-            # A module constant: emit its literal in place (spec 35).
+            # A module constant: emit its value in place (spec 35).
             return self._emit_expr(cdef.value, ctx)
         variant = self.sema.variant_refs.get(id(expr))
         if variant is not None:
@@ -1528,10 +1628,24 @@ class IRGen:
             # A function used as a value (a Name or `mod.f`, spec 21): its
             # environment-taking thunk with no environment (spec 71).
             return self._fn_value_of(ref)
+        method = self.sema.method_refs.get(id(expr))
+        if method is not None:
+            # `p.m` as a value (spec 98): a method takes the record as an i8*
+            # first, just as closure code takes its environment, so the record
+            # is the environment.
+            assert isinstance(expr, A.FieldAccess)
+            recv = self._emit_expr(expr.obj, ctx)
+            code = ir.Constant.literal_struct([self.funcs[method].bitcast(I8P), ir.Constant(I8P, None)])
+            return b.insert_value(code, recv, 1)
         if isinstance(expr, A.FieldAccess):
             obj_ty = self.sema.expr_types[id(expr.obj)]
             assert isinstance(obj_ty, T.ClassType)
             return b.load(self._field_ptr(self._emit_expr(expr.obj, ctx), obj_ty, expr.field, b))
+        if isinstance(expr, A.ConstValue):
+            const = self._const_values.get(id(expr))
+            if const is None:
+                const = self._const_values[id(expr)] = self._constant(expr.value, expr.type)
+            return const
         if isinstance(expr, A.IntLit):
             ity = self.sema.expr_types[id(expr)]
             assert isinstance(ity, T.IntType)
@@ -1556,6 +1670,8 @@ class IRGen:
             return b.extract_value(self._emit_expr(expr.obj, ctx), self.sema.tuple_index[id(expr)])
         if isinstance(expr, A.ListLit):
             return self._emit_list_lit(expr, ctx)
+        if isinstance(expr, A.ListComp):
+            return self._emit_list_comp(expr, ctx)
         if isinstance(expr, A.DictLit):
             # rw_dict_new, then one rw_dict_set per entry (spec 36).
             dt = self.sema.expr_types[id(expr)]
@@ -1576,6 +1692,10 @@ class IRGen:
             recv = self._emit_expr(expr.callee.obj, ctx)
             fn = self.funcs[self.sema.method_calls[id(expr)]]
             return b.call(fn, [recv] + [self._emit_expr(a, ctx) for a in expr.args])
+        if isinstance(expr, A.CallValue) and id(expr) in self.sema.call_resolution:
+            # `mod.Class.f(args)`, a static method (spec 98)
+            fn = self.funcs[self.sema.call_resolution[id(expr)]]
+            return b.call(fn, [self._emit_expr(a, ctx) for a in expr.args])
         if isinstance(expr, A.CallValue):
             callee, fty = self._called_fn_value(expr, ctx)
             return self._call_fn_value(callee, fty, [self._emit_expr(a, ctx) for a in expr.args], b)
@@ -2761,6 +2881,52 @@ class IRGen:
             else:
                 ctx.builder.unreachable()
 
+    def _static(self, value: ir.Constant) -> ir.Constant:
+        """An i8* to `value`, stored in the program's read-only data."""
+        g = ir.GlobalVariable(self.mod, value.type, name=f".const.{self._string_const_counter}")
+        self._string_const_counter += 1
+        g.global_constant = True
+        g.linkage = "private"
+        g.initializer = value
+        return g.bitcast(I8P)
+
+    def _constant(self, v: Any, ty: T.Type) -> ir.Constant:
+        """The LLVM constant for a value computed by consteval (spec 97).
+        Contents of lists, strings, and enum payloads are static data, so using
+        a constant allocates nothing."""
+        llty = llvm_type_of(ty)
+
+        def struct(*parts: ir.Constant) -> ir.Constant:
+            return ir.Constant(llty, list(parts))
+
+        def tag(n: int) -> ir.Constant:
+            return ir.Constant(I64, n)
+
+        if ty is T.STRING or ty is T.BYTES:
+            data = v.encode("utf-8") if isinstance(v, str) else v
+            return struct(tag(len(data)), self._static(ir.Constant(ir.ArrayType(I8, len(data)), bytearray(data))))
+        if isinstance(ty, T.ListType):
+            elem = llvm_type_of(ty.elem)
+            items = ir.Constant(ir.ArrayType(elem, len(v)), [self._constant(x, ty.elem) for x in v])
+            # The capacity equals the length, so a push copies the elements.
+            return struct(tag(len(v)), tag(len(v)), self._static(items).bitcast(I64.as_pointer()))
+        if isinstance(ty, T.TupleType):
+            return struct(*(self._constant(x, t) for x, t in zip(v, ty.elems, strict=True)))
+        if isinstance(ty, T.OptionType):
+            return struct(tag(1), self._constant(v[0], ty.inner)) if v else ir.Constant(llty, None)
+        if isinstance(ty, T.ResultType):
+            ok, x = v
+            none_ok, none_err = (ir.Constant(llvm_type_of(t), None) for t in (ty.ok, ty.err))
+            return struct(tag(1), self._constant(x, ty.ok), none_err) if ok else struct(
+                tag(0), none_ok, self._constant(x, ty.err))
+        if isinstance(ty, T.EnumType) and ty.has_data:
+            idx, values = v
+            if not values:
+                return struct(tag(idx), ir.Constant(I8P, None))
+            box = [self._constant(x, t) for x, t in zip(values, ty.payloads[idx], strict=True)]
+            return struct(tag(idx), self._static(ir.Constant(self._payload_type(ty, idx), box)))
+        return ir.Constant(llty, int(v) if ty is T.BOOL else v)
+
     def _emit_string_literal(self, s: Union[str, bytes], b: ir.IRBuilder) -> ir.Value:
         data = s.encode("utf-8") if isinstance(s, str) else s
         arr_ty = ir.ArrayType(I8, len(data))
@@ -2805,6 +2971,8 @@ class FunctionCtx:
         # or ("with", (value, type), depth), where depth is len(loop_stack)
         # when pushed. Emitted before return / break / continue leaves them.
         self.cleanups: list = []
+        # The lists under construction by comprehensions (spec 102), innermost last.
+        self.comp_lists: List[ir.AllocaInstr] = []
 
     def alloca(self, ty: ir.Type, name: str = "") -> ir.AllocaInstr:
         """Allocate a stack slot at the start of the entry block. An alloca

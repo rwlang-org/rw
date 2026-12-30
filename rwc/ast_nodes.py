@@ -8,7 +8,7 @@ are represented by `TypeExpr` nodes here; they are resolved to concrete
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import List, Optional, Union
+from typing import Any, List, Optional, Union
 
 
 # ----- Type expressions (as written in source) -----
@@ -252,6 +252,27 @@ class ListLit:
 
 
 @dataclass
+class RangeExpr:
+    """`range(start, stop, step)` as the iterable of a comprehension (spec 102)."""
+    start: "Expr"
+    stop: "Expr"
+    step: "Expr"
+    line: int
+    col: int
+
+
+@dataclass
+class ListComp:
+    """`[elem for names in iterable if cond]` (spec 102). The body of `loop` is
+    one CompAppend."""
+    elem: "Expr"
+    cond: Optional["Expr"]
+    loop: "ForEach"
+    line: int
+    col: int
+
+
+@dataclass
 class KeywordArg:
     """`name=value` in a call's argument list (spec 41). Sema replaces the
     call's arguments with the bound positional list before type checking."""
@@ -338,12 +359,25 @@ class FormatExpr:
     col: int
 
 
+@dataclass
+class ConstValue:
+    """A constant expression that sema has computed: a value of `type` in the
+    form described in consteval.py (spec 97). `source` is the expression it
+    replaces: sema's tables are keyed by id(), so its nodes must stay alive."""
+    value: Any
+    type: Any   # types.Type
+    source: "Expr"
+    line: int
+    col: int
+
+
 Expr = Union[
     IntLit, FloatLit, BoolLit, StringLit, BytesLit, Name,
     UnaryOp, BinOp, IfExpr, Call, SpawnExpr, AwaitExpr, TryExpr,
     SomeExpr, NoneExpr,
     OkExpr, ErrExpr,
     FieldAccess, CallValue, ListLit, Index, Slice, DictLit, TupleLit, KeywordArg, Lambda, FormatExpr,
+    ConstValue, RangeExpr, ListComp,
 ]
 
 
@@ -448,6 +482,16 @@ class ForEach:
 
 
 @dataclass
+class CompAppend:
+    """Append `elem` to the list the innermost comprehension builds, if `cond`
+    holds (spec 102). Only the parser makes these."""
+    elem: Expr
+    cond: Optional[Expr]
+    line: int
+    col: int
+
+
+@dataclass
 class MatchStmt:
     target: Expr
     style: str                              # "option" or "result"
@@ -513,18 +557,25 @@ class ValueMatch:
 
 @dataclass
 class SelectArm:
-    """One `case` of a select (spec 78): `case chan_recv(chan) [as bind]:`,
-    or the default `case _:` when chan is None."""
+    """One `case` of a select (specs 78 and 103): `chan_recv(chan) [as bind]`,
+    `chan_send(chan, value)` if value is set, `timeout(ms)` if timeout is set,
+    or the default `_`."""
     chan: Optional[Expr]
     bind: Optional[str]
     body: List["Stmt"]
     line: int
     col: int
+    value: Optional[Expr] = None
+    timeout: Optional[Expr] = None
+
+    @property
+    def is_default(self) -> bool:
+        return self.chan is None and self.timeout is None
 
 
 @dataclass
 class SelectStmt:
-    """`select:` over channel receives (spec 78)."""
+    """`select:` over channel operations (specs 78 and 103)."""
     arms: List[SelectArm]
     line: int
     col: int
@@ -590,6 +641,7 @@ class LocalFunc:
 Stmt = Union[
     VarDecl, Assign, ExprStmt, Return, If, While, For, MatchStmt, Break, Continue, Assert,
     FieldAssign, ForEach, IndexAssign, TupleAssign, ValueMatch, SelectStmt, Defer, With, LocalFunc,
+    CompAppend,
 ]
 
 
@@ -642,19 +694,22 @@ class FieldDecl:
     type_expr: TypeExpr
     line: int
     col: int
+    default: Optional[Expr] = None   # a constant expression (spec 98)
 
 
 @dataclass
 class ClassDef:
     """A record type: `class Name:` with typed fields (spec 20) and methods
     (spec 33). Each method is also lowered to a module-level FuncDef named
-    `Name.method` whose first parameter is `self: Name`."""
+    `Name.method` whose first parameter is `self: Name`. `statics` are those
+    without `self` (spec 98); they are not in `methods`."""
     name: str
     fields: List[FieldDecl]
     line: int
     col: int
     methods: List[str] = field(default_factory=list)
     method_defs: List["FuncDef"] = field(default_factory=list)
+    statics: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -671,7 +726,8 @@ class EnumDef:
 
 @dataclass
 class ConstDef:
-    """Module-level `NAME: T = literal` (spec 35)."""
+    """Module-level `NAME: T = expr` (specs 35 and 97). Sema replaces the value
+    by a ConstValue."""
     name: str
     type_expr: TypeExpr
     value: Expr

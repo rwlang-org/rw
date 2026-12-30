@@ -148,6 +148,7 @@ def reader(fd: int) -> Reader
 | メソッド | 戻り値 |
 |---|---|
 | `read_line(self) -> Option[string]` | 次の行。末尾の `"\n"` または `"\r\n"` は取り除かれます。改行で終わらない最終行もそのまま返します。EOF で `None` |
+| `next(self) -> Option[string]` | `read_line` と同じです。`for line in r:` で残りの行を読めます |
 | `read_until(self, delim: string, limit: int = 0) -> string` | 最初の `delim` まで（`delim` を含む）。下記参照 |
 | `read_exact(self, n: int) -> Bytes` | ちょうど `n` バイト。fd が先に終われば、それより短くなります |
 | `read_some(self, max: int) -> Bytes` | バッファにあるデータ（最大 `max` バイト）。バッファが空なら fd を 1 回だけ読みます。EOF では空の `Bytes` |
@@ -223,13 +224,9 @@ def main() -> int:
     fd = open("request.txt", "r")
     r = bufio.reader(fd)
     n = 0
-    while true:
-        match r.read_line():
-            case Some(line):
-                n += 1
-                print(f"{n}: [{line}]")
-            case None:
-                break
+    for line in r:
+        n += 1
+        print(f"{n}: [{line}]")
     if r.err != 0:
         print("read error: " + error_name(r.err))
     close(fd)
