@@ -1,0 +1,46 @@
+# Unpacking in `for`, with enumerate, zip and dict_items (spec 91).
+def main() -> int:
+    for a, b in [(1, "x"), (2, "y")]:
+        print(f"{a} {b}")
+
+    for i, name in enumerate(["ann", "bob"]):
+        print(f"{i}: {name}")
+    for i, ch in enumerate("hi"):
+        print(f"{i}: {ch}")
+
+    # zip stops at the end of the shortest.
+    for x, y, z in zip([1, 2, 3], ["a", "b"], "pqr"):
+        print(f"{x}{y}{z}")
+
+    ages = {"ann": 30, "bob": 25}
+    total = 0
+    for name, age in dict_items(ages):
+        if name == "bob":
+            continue
+        total += age
+        ages["new " + name] = age       # the loop runs over a snapshot
+    print(total)
+    print(len(ages))
+
+    # `_` drops an element. A name may have another type in the next loop.
+    for _, b in [(1, 1.5), (2, 2.5)]:
+        if b > 2.0:
+            break
+        print(b)
+
+    # They are ordinary functions that return lists of tuples.
+    pairs = zip([1, 2], [true, false])
+    print(pairs)
+    print(enumerate([Some(1), None]))
+    print(dict_items(ages)[-1])
+    empty: List[string] = []
+    print(enumerate(empty))
+
+    # Tuples also come from channels.
+    ch: Channel[tuple[int, string]] = chan_new(2)
+    chan_send(ch, (1, "one"))
+    chan_send(ch, (2, "two"))
+    chan_close(ch)
+    for n, w in ch:
+        print(f"{n}={w}")
+    return 0

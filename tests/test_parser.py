@@ -563,7 +563,7 @@ def test_parse_list_literal_index_slice():
 def test_parse_for_each():
     mod = parse_src("def main() -> int:\n    for x in xs:\n        print(x)\n    return 0\n")
     loop = mod.functions[0].body[0]
-    assert isinstance(loop, A.ForEach) and loop.var == "x"
+    assert isinstance(loop, A.ForEach) and loop.names == ["x"]
     assert isinstance(loop.iterable, A.Name) and loop.iterable.name == "xs"
 
 

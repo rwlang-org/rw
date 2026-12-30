@@ -408,8 +408,9 @@ class For:
 
 @dataclass
 class ForEach:
-    """`for var in iterable:` over a list or a string (spec 29)."""
-    var: str
+    """`for x in iterable:` (spec 29); several names unpack each element,
+    which is a tuple (spec 91)."""
+    names: List[str]
     iterable: Expr
     body: List["Stmt"]
     line: int
