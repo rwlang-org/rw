@@ -966,6 +966,18 @@ class Sema:
             raise CompileError(Diagnostic(self.filename, err.node.line, err.node.col, 1, err.message)) from None
         return A.ConstValue(value, declared, expr, expr.line, expr.col)
 
+    def _next_type(self, cls: T.ClassType, stmt: A.ForEach) -> T.Type:
+        """What `for x in r` gives for a record with `next(self) -> Option[T]`:
+        T (spec 99)."""
+        sig = self.result.functions[cls.methods["next"]] if "next" in cls.methods else None
+        if sig is None or len(sig.params) != 1 or not isinstance(sig.return_type, T.OptionType):
+            raise CompileError(Diagnostic(
+                self.filename, stmt.line, stmt.col, 3,
+                f"cannot iterate over `{cls}`",
+                help="a record can be iterated over when it has a method `next(self) -> Option[T]`",
+            ))
+        return sig.return_type.inner
+
     def _fold_default(self, expr: A.Expr, ty: T.Type, name: str, line: int, col: int) -> A.ConstValue:
         return self._fold_constant(expr, ty, lambda dt: CompileError(Diagnostic(
             self.filename, line, col, len(name), f"default value of `{name}` must be {ty}, found `{dt}`",
@@ -1751,6 +1763,8 @@ class Sema:
                 elem = T.STRING
             elif it_ty is T.BYTES:
                 elem = T.U8
+            elif isinstance(it_ty, T.ClassType):
+                elem = self._next_type(it_ty, stmt)
             else:
                 raise CompileError(Diagnostic(
                     self.filename, stmt.line, stmt.col, 3,

@@ -1,0 +1,78 @@
+# `for` over a record with `next(self) -> Option[T]` (spec 99).
+import bufio
+
+class Countdown:
+    n: int
+
+    def next(self) -> Option[int]:
+        if self.n == 0:
+            return None
+        self.n -= 1
+        return Some(self.n + 1)
+
+# Walks a binary tree in order without building a list.
+class Tree:
+    value: string
+    left: Option[Tree] = None
+    right: Option[Tree] = None
+
+    def walk(self) -> Walk:
+        w = Walk([])
+        w.descend(Some(self))
+        return w
+
+class Walk:
+    path: List[Tree]
+    depth: int = 0
+
+    def descend(self, t: Option[Tree]) -> void:
+        at = t
+        while case Some(node) = at:
+            self.path = list_push(self.path, node)
+            self.depth += 1
+            at = node.left
+
+    def next(self) -> Option[tuple[int, string]]:
+        if len(self.path) == 0:
+            return None
+        node = self.path[-1]
+        depth = self.depth
+        self.path = self.path[:-1]
+        self.depth -= 1
+        self.descend(node.right)
+        return Some((depth, node.value))
+
+def first_over(c: Countdown, limit: int) -> int:
+    for x in c:
+        if x < limit:
+            return x
+    return -1
+
+def main() -> int:
+    for x in Countdown(5):
+        if x == 4:
+            continue
+        if x == 1:
+            break
+        print(x)
+
+    # The record keeps its state: a second loop goes on where the first ended.
+    c = Countdown(9)
+    print(first_over(c, 7))
+    for x in c:
+        print(x)
+        break
+    print(c.n)
+
+    t = Tree("d", Some(Tree("b", Some(Tree("a")), Some(Tree("c")))), Some(Tree("e")))
+    for depth, v in t.walk():
+        print(f"{depth} {v}")
+
+    fd = open("examples/iterator.rw", "r")
+    count = 0
+    for line in bufio.reader(fd):
+        if str_starts_with(line, "class "):
+            count += 1
+    close(fd)
+    print(count)
+    return 0

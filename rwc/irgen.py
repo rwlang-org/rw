@@ -1378,6 +1378,9 @@ class IRGen:
         if isinstance(it_ty, T.ChannelType):
             self._emit_chan_foreach(stmt, ctx, it_val, it_ty)
             return
+        if isinstance(it_ty, T.ClassType):
+            self._emit_next_foreach(stmt, ctx, it_val, it_ty)
+            return
         if isinstance(it_ty, T.DictType):
             # Iterate over a snapshot of the keys (spec 31).
             it_val = self._dict_keys_list(ctx, it_val)
@@ -1493,6 +1496,25 @@ class IRGen:
         self._emit_foreach_body(stmt, b.load(var_slot), ct.elem, (cond_bb, end_bb), ctx)
         if not b.block.is_terminated:
             b.branch(cond_bb)
+        b.position_at_end(end_bb)
+
+    def _emit_next_foreach(self, stmt: A.ForEach, ctx: "FunctionCtx", rec: ir.Value,
+                           cls: T.ClassType) -> None:
+        """for x in <record>: call its `next` until that gives None (spec 99)."""
+        b = ctx.builder
+        next_bb = ctx.function.append_basic_block("next.call")
+        body_bb = ctx.function.append_basic_block("next.body")
+        end_bb = ctx.function.append_basic_block("next.end")
+        b.branch(next_bb)
+        b.position_at_end(next_bb)
+        self._emit_safepoint(ctx)
+        opt = b.call(self.funcs[cls.methods["next"]], [rec])
+        b.cbranch(b.icmp_signed("!=", b.extract_value(opt, 0), ir.Constant(I64, 0)), body_bb, end_bb)
+        b.position_at_end(body_bb)
+        self._emit_foreach_body(stmt, b.extract_value(opt, 1), self.sema.foreach_types[id(stmt)],
+                                (next_bb, end_bb), ctx)
+        if not b.block.is_terminated:
+            b.branch(next_bb)
         b.position_at_end(end_bb)
 
     def _emit_generic_list_op(self, call: A.Call, ctx: "FunctionCtx") -> ir.Value:
