@@ -461,9 +461,8 @@ class Sema:
         self._closure_counter = 0
         # Function / closure bodies being checked, innermost last (spec 73).
         self._frames: List[_Frame] = []
-        # User-declared type aliases (name -> resolved concrete Type), one map
-        # per module. Aliases are module-local: type-alias import is a Non-Goal,
-        # so `type_alias_map` always points at the current module's map.
+        # Type aliases (name -> resolved concrete Type), one map per module, with
+        # the imported ones (spec 100); `type_alias_map` is the current one.
         self._aliases_by_module: Dict[Optional[str], Dict[str, T.Type]] = {}
         self.type_alias_map: Dict[str, T.Type] = {}
         # Record types per module (spec 20); `class_map` is the current one.
@@ -522,7 +521,7 @@ class Sema:
 
     def _resolve_type(self, ty: A.TypeExpr) -> T.Type:
         if isinstance(ty, A.TypeName) and ty.module is not None:
-            return self._qualified_class(ty.module, ty.name, ty.line, ty.col)
+            return self._qualified_type(ty.module, ty.name, ty.line, ty.col)
         if isinstance(ty, A.TypeName):
             if ty.name in _BUILTIN_TYPES:
                 return _BUILTIN_TYPES[ty.name]
@@ -696,8 +695,21 @@ class Sema:
                 self._bind_imported_classes(mod)
         self._end_phase()
 
-        for mod_name, mod in self._all_modules:
+        modules = dict(self._all_modules)
+        visited: set = set()
+
+        def resolve_aliases(mod_name: Optional[str]) -> None:
+            """Imported modules first: an alias may be made of theirs. The
+            loader has rejected import cycles."""
+            if mod_name in visited:
+                return
+            visited.add(mod_name)
+            mod = modules[mod_name]
+            for imp in mod.imports:
+                resolve_aliases(imp.module)
             self._enter_module(mod_name)
+            with self._recovering():
+                self._bind_imported_aliases(mod)
             for alias in mod.type_aliases:
                 with self._recovering():
                     if alias.name in self.class_map:
@@ -712,6 +724,9 @@ class Sema:
                         ))
                     self.type_alias_map[alias.name] = T.ERROR   # if the next line fails
                     self.type_alias_map[alias.name] = self._resolve_type(alias.target)
+
+        for mod_name, _ in self._all_modules:
+            resolve_aliases(mod_name)
         self._end_phase()
 
         # Record fields, now that every class and alias name is known.
@@ -1032,28 +1047,48 @@ class Sema:
             for src_name, alias in imp.names:
                 if src_name in src:
                     local = alias or src_name
-                    if local in self.const_map or local in self.class_map:
+                    if local in self.const_map or local in self.class_map or local in self.type_alias_map:
                         raise CompileError(Diagnostic(
                             self.filename, imp.line, imp.col, max(1, len(local)),
                             f"imported name `{local}` collides with a local definition",
                         ))
                     self.const_map[local] = src[src_name]
 
-    def _qualified_class(self, qualifier: str, name: str, line: int, col: int) -> _UserType:
-        """Resolve `qualifier.Name` to a class of an imported module."""
+    def _qualified_type(self, qualifier: str, name: str, line: int, col: int) -> T.Type:
+        """Resolve `qualifier.Name` to a class, enum, or alias of an imported module."""
         if qualifier not in self._import_env:
             raise CompileError(Diagnostic(
                 self.filename, line, col, len(qualifier),
                 f"module '{qualifier}' is not imported here",
             ))
         real = self._import_env[qualifier]
-        cls = self._classes_by_module.get(real, {}).get(name)
-        if cls is None:
+        classes, aliases = self._classes_by_module.get(real, {}), self._aliases_by_module.get(real, {})
+        found = classes.get(name) or aliases.get(name)
+        if found is None:
             raise CompileError(Diagnostic(
                 self.filename, line, col, len(qualifier) + 1 + len(name),
-                f"module '{qualifier}' has no class `{name}`",
+                f"module '{qualifier}' has no type `{name}`",
+                help=did_you_mean(name, [*classes, *aliases]),
             ))
-        return cls
+        return found
+
+    def _bind_imported_aliases(self, mod: A.Module) -> None:
+        """`from x import H [as J]` where H is a type alias of x (spec 100)."""
+        local_funcs = {fn.name for fn in mod.functions}
+        for imp in mod.imports:
+            if imp.names is None:
+                continue
+            src = self._aliases_by_module[imp.module]
+            for src_name, alias in imp.names:
+                if src_name not in src:
+                    continue
+                local = alias or src_name
+                if local in self.class_map or local in self.type_alias_map or local in local_funcs:
+                    raise CompileError(Diagnostic(
+                        self.filename, imp.line, imp.col, max(1, len(local)),
+                        f"imported name `{local}` collides with a local function or type",
+                    ))
+                self.type_alias_map[local] = src[src_name]
 
     def _bind_imported_classes(self, mod: A.Module) -> None:
         """`from x import C [as D]` where C is a class of x: make it visible in
@@ -1106,18 +1141,24 @@ class Sema:
                     continue  # a class import; bound by _bind_imported_classes
                 if src_name in self._consts_by_module.get(imp.module, {}):
                     continue  # a constant import; bound by _bind_imported_consts
+                if src_name in self._aliases_by_module.get(imp.module, {}):
+                    continue  # an alias import; bound by _bind_imported_aliases
                 src_key: FuncKey = (imp.module, src_name)
                 if src_key not in self.result.functions:
                     raise CompileError(Diagnostic(
                         self.filename, imp.line, imp.col, max(1, len(src_name)),
-                        f"module '{imp.module}' has no function or class `{src_name}`",
+                        f"module '{imp.module}' has no function, type, or constant `{src_name}`",
+                        help=did_you_mean(src_name, [
+                            *self._module_funcs(imp.module), *self._classes_by_module.get(imp.module, {}),
+                            *self._aliases_by_module.get(imp.module, {}),
+                            *self._consts_by_module.get(imp.module, {})]),
                     ))
                 if local in _BUILTIN_FUNCS and local not in _SHADOWABLE:
                     raise CompileError(Diagnostic(
                         self.filename, imp.line, imp.col, max(1, len(local)),
                         f"imported name `{local}` collides with a builtin",
                     ))
-                if local in local_names:
+                if local in local_names or local in self.type_alias_map:
                     raise CompileError(Diagnostic(
                         self.filename, imp.line, imp.col, max(1, len(local)),
                         f"imported name `{local}` collides with a local function or class",

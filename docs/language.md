@@ -627,8 +627,12 @@ type Handler = Callable[[string], string]
 type Score = Dict[string, int]
 ```
 
-An alias is visible only in its own module and cannot be imported. Forward
-references are not allowed; a later alias may refer to an earlier one.
+Forward references are not allowed; a later alias may refer to an earlier one.
+Another module uses an alias as `m.Handler` or with `from m import Handler`
+([7.1](#71-import-forms)). It does not need to import the types the alias is made
+of. An alias is only a type: `Handler(...)` does not construct anything.
+
+Details: [spec 100](specs/100-alias-imports.md)
 
 ### 3.12 Value and reference semantics
 
@@ -1746,14 +1750,13 @@ import geo as g                     # g.f(...)
 from geo import Vec, area as circle_area, PI
 ```
 
-- `import m` loads module `m` and makes `m.f(...)`, `m.Class(...)`, the type
-  `m.Class`, the constant `m.NAME`, and the function value `m.f` available.
+- `import m` loads module `m` and makes `m.f(...)`, `m.Class(...)`, the types
+  `m.Class` and `m.Alias`, the constant `m.NAME`, and the function value `m.f` available.
 - `import m as a` uses `a` as the qualifier. Using the same qualifier twice is
   an error.
-- `from m import x [as y], ...` brings functions, classes, enums, and constants in
-  under unqualified names. Type aliases cannot be imported. An imported name
-  that clashes with a function or class of the module, a builtin, or another
-  imported name is an error.
+- `from m import x [as y], ...` brings functions, classes, enums, type aliases,
+  and constants in under unqualified names. An imported name that clashes with a
+  function or type of the module, a builtin, or another imported name is an error.
 - `import`s go at the top of the module, before any `def`, `type`, `class`,
   `enum`, or constant.
 - Each module has its own namespace, so functions with the same name in
@@ -2192,7 +2195,7 @@ inference, no `for`, and so on).
 | Records, function values, closures | [20](specs/20-records.md), [21](specs/21-function-values.md), [33](specs/33-methods.md), [71](specs/71-closures.md), [98](specs/98-record-extras.md) |
 | Conversions and arithmetic | [26](specs/26-conversions.md), [42](specs/42-checked-division.md), [80](specs/80-sized-integers.md), [83](specs/83-overflow-arithmetic.md), [88](specs/88-structural-equality.md) |
 | C interop | [81](specs/81-extern-c.md) |
-| Modules | [17](specs/17-namespaced-imports.md), [54](specs/54-stdlib-bufio.md) |
+| Modules | [17](specs/17-namespaced-imports.md), [54](specs/54-stdlib-bufio.md), [100](specs/100-alias-imports.md) |
 | Concurrency | [39](specs/39-sleep-and-clocks.md), [44](specs/44-channels.md), [45](specs/45-await-all-any.md), [46](specs/46-mutex.md), [76](specs/76-rwlock-condvar.md), [78](specs/78-select.md), [82](specs/82-cancel-timeout.md), [86](specs/86-spawn-any-call.md) |
 | I/O and networking | [12](specs/12-netpoller-tcp.md), [15](specs/15-file-io.md), [16](specs/16-async-file-io.md), [25](specs/25-blocking-fd-offload.md), [50](specs/50-dial-listen-open.md), [51](specs/51-io-errors.md), [52](specs/52-write-all.md), [53](specs/53-io-timeouts.md), [56](specs/56-socket-options.md), [69](specs/69-udp.md) |
 | OS, processes, file system | [40](specs/40-os-api.md), [43](specs/43-random.md), [57](specs/57-signals-graceful-shutdown.md), [59](specs/59-fs-path.md), [61](specs/61-process.md) |
