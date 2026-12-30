@@ -245,14 +245,6 @@ class Parser:
         self.eat(TokenKind.ASSIGN, "'=' in constant definition")
         value = self.parse_expr()
         self.eat(TokenKind.NEWLINE)
-        lit = value.operand if isinstance(value, A.UnaryOp) and value.op == "-" else value
-        if not isinstance(lit, (A.IntLit, A.FloatLit, A.StringLit, A.BoolLit)) or (
-            value is not lit and not isinstance(lit, (A.IntLit, A.FloatLit))
-        ):
-            raise ParserError(
-                "a constant must be initialised with a literal",
-                name_tok.line, name_tok.col, len(name_tok.value),
-            )
         return A.ConstDef(name_tok.value, ty, value, name_tok.line, name_tok.col)
 
     # ------- records (spec 20) -------
@@ -414,15 +406,9 @@ class Parser:
         ty = self.parse_type()
         default: Optional[A.Expr] = None
         if self.match(TokenKind.ASSIGN):
-            # A literal default (spec 41), inlined at each call that omits it.
+            # A constant expression (specs 41 and 97), inserted at each call
+            # that omits the argument.
             default = self.parse_expr()
-            lit = default.operand if isinstance(default, A.UnaryOp) and default.op == "-" else default
-            ok = isinstance(lit, (A.IntLit, A.FloatLit, A.StringLit, A.BoolLit)) and (
-                lit is default or isinstance(lit, (A.IntLit, A.FloatLit))
-            )
-            if not ok:
-                raise ParserError("a default value must be a literal",
-                                  name_tok.line, name_tok.col, len(name_tok.value))
         return A.Param(name_tok.value, ty, name_tok.line, name_tok.col, default=default)
 
     def parse_type(self) -> A.TypeExpr:

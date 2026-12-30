@@ -263,8 +263,7 @@ def usage() -> string:
 
 `b"..."` はバイト列です。ASCII 文字と、`\u{...}` を除く文字列のエスケープを
 書けます。`\xNN` は `ff` まで使えます（`b"\x89PNG\r\n"`）。`b"""..."""` は
-`"""..."""` と同じ規則です。定数、デフォルト値、`match` のパターンには
-使えません。
+`"""..."""` と同じ規則です。`match` のパターンには使えません。
 
 **真偽値と None**
 
@@ -753,9 +752,9 @@ def greet(name: string, greeting: string = "hello", times: int = 1) -> string:
 ```
 
 - 引数と戻り値の型注釈は必須です。戻り値がなければ `-> void` と書きます。
-- 既定値はリテラル（`int`、`float`、`string`、`bool`、負の数値）に限られ、
-  型が引数と一致しなければなりません。既定値のある引数は後ろにまとめます。
-  既定値は省略した呼び出しごとにその場に展開されます。
+- 既定値は、引数と同じ型の定数式（[4.3](#43-定数)）です。式の中の名前は、
+  関数を定義したモジュールのものになります。既定値のある引数は後ろに
+  まとめます。
 - 呼び出しでは位置引数の後に `name=value` のキーワード引数を書けます。
   未知のキーワード、同じ引数への二重指定、必須引数の欠落はエラーです。
   キーワード引数はユーザー定義の関数、メソッド、コンストラクタ、`spawn` で
@@ -822,16 +821,23 @@ def main() -> int:
 MAX_BODY: int = 1048576
 GREETING: string = "hello"
 RATIO: float = -0.5
+LIMIT: int = 4 * MAX_BODY
+PORTS: List[int] = [80, 8000 + 80]
 ```
 
-- モジュールのトップレベルに `NAME: T = リテラル` と書きます。値は `int`、
-  `float`、`string`、`bool` のリテラル（負の数値を含む）だけです。
-- 定数はコンパイル時に値へ置き換えられます。代入するとエラーですが、
-  型注釈付きの宣言で同じ名前のローカル変数を作って隠すことはできます。
+- モジュールのトップレベルに `NAME: T = 定数式` と書きます。
+- 定数式に使えるのは、リテラル、他の定数、列挙型の値（中身のあるものも可）、
+  [5 章](#5-式と演算子) の演算子、リスト、タプル、`Some` / `None` / `Ok` /
+  `Err` です。関数呼び出し、f-string、辞書、レコード、関数は使えません。
+- 値はコンパイラが計算します。定数を並べる順序は自由ですが、自分自身に
+  依存する定数はエラーです。整数の桁あふれと 0 除算、範囲外のシフト量も
+  エラーになります。
+- 定数を使っても、リストを含めてメモリは確保されません。代入するとエラー
+  ですが、型注釈付きの宣言で同じ名前のローカル変数を作って隠すことはできます。
 - 他のモジュールからは `mod.NAME` または `from mod import NAME` で使えます。
 - 名前は関数、クラス、エイリアス、他の定数、組み込み関数と重複できません。
 
-詳細: [spec 35](../specs/35-constants.md)
+詳細: [spec 35](../specs/35-constants.md)、[spec 97](../specs/97-constant-expressions.md)
 
 ### 4.4 型エイリアスとレコード
 
@@ -2081,7 +2087,7 @@ def test_add() -> void:
 | 文字列と Bytes | [07](../specs/07-string-builtins.md), [08](../specs/08-bytes-type.md), [18](../specs/18-string-search.md), [28](../specs/28-string-builtins.md), [55](../specs/55-string-extras.md), [94](../specs/94-bytes-operations.md) |
 | コレクション | [09](../specs/09-list-type.md), [22](../specs/22-generic-list.md), [29](../specs/29-list-syntax.md), [31](../specs/31-dict.md), [36](../specs/36-dict-literals.md), [37](../specs/37-tuples.md), [90](../specs/90-dict-keys.md) |
 | Option / Result / match | [10](../specs/10-option-type.md), [11](../specs/11-result-type.md), [30](../specs/30-generic-option-result.md), [38](../specs/38-value-match.md), [74](../specs/74-tuple-patterns.md), [75](../specs/75-match-exhaustiveness.md), [77](../specs/77-enums.md), [79](../specs/79-error-handling.md), [87](../specs/87-enum-payloads.md), [96](../specs/96-if-case-unwrap.md) |
-| 構文 | [13](../specs/13-for-range-loop.md), [14](../specs/14-ternary-expr.md), [27](../specs/27-compound-assignment.md), [32](../specs/32-local-inference.md), [34](../specs/34-fstrings.md), [35](../specs/35-constants.md), [41](../specs/41-default-keyword-args.md), [47](../specs/47-with-defer.md), [85](../specs/85-multi-line-brackets.md), [89](../specs/89-in-operator.md), [91](../specs/91-for-unpacking.md), [92](../specs/92-format-specs.md), [93](../specs/93-string-literals.md), [95](../specs/95-panic-never.md) |
+| 構文 | [13](../specs/13-for-range-loop.md), [14](../specs/14-ternary-expr.md), [27](../specs/27-compound-assignment.md), [32](../specs/32-local-inference.md), [34](../specs/34-fstrings.md), [35](../specs/35-constants.md), [41](../specs/41-default-keyword-args.md), [47](../specs/47-with-defer.md), [85](../specs/85-multi-line-brackets.md), [89](../specs/89-in-operator.md), [91](../specs/91-for-unpacking.md), [92](../specs/92-format-specs.md), [93](../specs/93-string-literals.md), [95](../specs/95-panic-never.md), [97](../specs/97-constant-expressions.md) |
 | レコード・関数値・クロージャ | [20](../specs/20-records.md), [21](../specs/21-function-values.md), [33](../specs/33-methods.md), [71](../specs/71-closures.md) |
 | 変換と演算 | [26](../specs/26-conversions.md), [42](../specs/42-checked-division.md), [80](../specs/80-sized-integers.md), [83](../specs/83-overflow-arithmetic.md), [88](../specs/88-structural-equality.md) |
 | C との連携 | [81](../specs/81-extern-c.md) |

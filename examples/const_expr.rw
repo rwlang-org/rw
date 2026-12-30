@@ -1,0 +1,55 @@
+# Constant expressions: computed by the compiler, in any order (spec 97).
+enum Color:
+    Red
+    Green
+
+enum Shape:
+    Empty
+    Circle(int)
+    Label(string, List[int])
+
+KIB: int = 1024
+MAX_BODY: int = 4 * MIB
+MIB: int = KIB * KIB
+MASK: u8 = ~0 & 0xf0
+HALF: float = 1.0 / 2.0
+BANNER: string = "rw " + VERSION
+VERSION: string = "0.2"
+BIG: bool = MAX_BODY > MIB and not (KIB == 0)
+LEVEL: string = "big" if BIG else "small"
+
+DEFAULT: Color = Color.Green
+SHAPES: List[Shape] = [Shape.Circle(KIB), Shape.Empty, Shape.Label("x", [1, 2])]
+PORTS: List[int] = [80, 443, 8000 + 80]
+ROUTES: List[tuple[string, Option[int]]] = [("/", Some(1)), ("/x", None)]
+LIMIT: Result[int, string] = Ok(MIB)
+MAGIC: Bytes = b"\x89" + b"PNG"
+
+def serve(ports: List[int] = PORTS, color: Color = DEFAULT, name: string = BANNER + "!") -> string:
+    return f"{ports} {color} {name}"
+
+def main() -> int:
+    print(MAX_BODY)
+    print(MASK)
+    print(HALF)
+    print(f"{BANNER} {LEVEL} {BIG}")
+    print(DEFAULT)
+    print(SHAPES)
+    print(ROUTES)
+    print(LIMIT)
+    print(MAGIC)
+    print(serve())
+    print(serve([1], name="n"))
+
+    # A constant never changes: a push gives a new list.
+    more = list_push(PORTS, 1)
+    print(len(more) + len(PORTS))
+    for p in PORTS:
+        if p in [443]:
+            print(p)
+    match SHAPES[2]:
+        case Shape.Label(s, ns):
+            print(f"{s} {ns[1]}")
+        case _:
+            print("other")
+    return 0

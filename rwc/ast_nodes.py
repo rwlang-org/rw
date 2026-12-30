@@ -8,7 +8,7 @@ are represented by `TypeExpr` nodes here; they are resolved to concrete
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import List, Optional, Union
+from typing import Any, List, Optional, Union
 
 
 # ----- Type expressions (as written in source) -----
@@ -338,12 +338,25 @@ class FormatExpr:
     col: int
 
 
+@dataclass
+class ConstValue:
+    """A constant expression that sema has computed: a value of `type` in the
+    form described in consteval.py (spec 97). `source` is the expression it
+    replaces: sema's tables are keyed by id(), so its nodes must stay alive."""
+    value: Any
+    type: Any   # types.Type
+    source: "Expr"
+    line: int
+    col: int
+
+
 Expr = Union[
     IntLit, FloatLit, BoolLit, StringLit, BytesLit, Name,
     UnaryOp, BinOp, IfExpr, Call, SpawnExpr, AwaitExpr, TryExpr,
     SomeExpr, NoneExpr,
     OkExpr, ErrExpr,
     FieldAccess, CallValue, ListLit, Index, Slice, DictLit, TupleLit, KeywordArg, Lambda, FormatExpr,
+    ConstValue,
 ]
 
 
@@ -671,7 +684,8 @@ class EnumDef:
 
 @dataclass
 class ConstDef:
-    """Module-level `NAME: T = literal` (spec 35)."""
+    """Module-level `NAME: T = expr` (specs 35 and 97). Sema replaces the value
+    by a ConstValue."""
     name: str
     type_expr: TypeExpr
     value: Expr
