@@ -1610,12 +1610,11 @@ def test_record_declaration_errors(src, msg):
     assert msg in e.diagnostic.message
 
 
-def test_spawn_returning_record_is_error():
-    e = err(
+def test_spawn_returning_record():
+    check(
         "class P:\n    x: int\n\ndef mk() -> P:\n    return P(1)\n\n"
-        "def main() -> int:\n    f: Future[P] = spawn mk()\n    return 0\n"
+        "def main() -> int:\n    f: Future[P] = spawn mk()\n    return (await f).x\n"
     )
-    assert "cannot spawn a function returning a record" in e.diagnostic.message
 
 
 def test_record_needs_import_or_qualifier(tmp_path):
@@ -1750,8 +1749,10 @@ def test_function_values_ok():
         ('    rt: Route = Route("/", hello)\n    rt.path(Request("/"))\n', "`string` is not callable"),
         ("    n: int = 1\n    n.f(1)\n", "`int` has no fields"),
         ("    h: Callable[[Request], Response] = hello\n    print(h == h)\n", "cannot compare"),
-        ('    h: Callable[[Request], Response] = hello\n    f: Future[Response] = spawn h(Request("/"))\n',
-         "cannot spawn a function value"),
+        ('    h: Callable[[Request], Response] = hello\n    f: Future[int] = spawn h(Request("/"))\n',
+         "type mismatch"),
+        ("    h: Callable[[Request], Response] = hello\n    spawn h(1)\n", "argument 1"),
+        ("    spawn Request(\"/\")\n", "undefined function: Request"),
     ],
 )
 def test_function_value_errors(body, msg):
@@ -1956,14 +1957,13 @@ def test_generic_option_result_errors(body, msg):
     assert msg in e.diagnostic.message
 
 
-@pytest.mark.parametrize("ret", ["Option[int]", "Result[string, int]", "List[int]"])
-def test_spawn_with_unsupported_return_type_is_error(ret):
-    e = err(f"def f() -> {ret}:\n    return list_new()\n\ndef main() -> int:\n    spawn f()\n    return 0\n"
-            if ret.startswith("List") else
-            f"def f() -> {ret}:\n    return None\n\ndef main() -> int:\n    spawn f()\n    return 0\n"
-            if ret.startswith("Option") else
-            f"def f() -> {ret}:\n    return Err(1)\n\ndef main() -> int:\n    spawn f()\n    return 0\n")
-    assert f"cannot spawn a function returning `{ret}`" in e.diagnostic.message
+@pytest.mark.parametrize("ret, value", [
+    ("Option[int]", "None"), ("Result[string, int]", "Err(1)"), ("List[int]", "[1]"),
+    ("Dict[string, int]", "{}"), ("tuple[int, string]", '(1, "a")'), ("Callable[[], int]", "lambda: 1"),
+])
+def test_spawn_with_any_return_type(ret, value):
+    check(f"def f() -> {ret}:\n    return {value}\n\n"
+       f"def main() -> int:\n    t: Future[{ret}] = spawn f()\n    r: {ret} = await t\n    return 0\n")
 
 
 # ----- Dict[K, V] (spec 31) -----
@@ -2084,7 +2084,9 @@ def test_methods_ok():
         ("    c = Counter(0)\n    c.nope()\n", "Counter has no field or method `nope`"),
         ('    c = Counter(0)\n    c.inc("a")\n', "argument 1 of `inc`"),
         ("    c = Counter(0)\n    c.inc()\n", "`inc` expects 1 argument(s), got 0"),
-        ("    c = Counter(0)\n    f: Future[int] = spawn c.double()\n", "cannot spawn"),
+        ("    c = Counter(0)\n    f: Future[string] = spawn c.double()\n", "type mismatch"),
+        ("    c = Counter(0)\n    spawn c.inc()\n", "`inc` expects 1 argument(s), got 0"),
+        ("    c = Counter(0)\n    spawn c.nope()\n", "Counter has no field or method `nope`"),
     ],
 )
 def test_method_errors(body, msg):

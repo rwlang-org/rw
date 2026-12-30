@@ -965,7 +965,7 @@ def main() -> int:
 - メソッドから `self.other()` で他のメソッドを呼んだり、`self.f` を読み書き
   したりできます。既定値とキーワード引数も使えます。
 - 同じ名前のフィールドとメソッドは持てません。メソッドを値として取り出す
-  こと、`spawn obj.m()`、継承、静的メソッド、`__init__` はありません。
+  こと、継承、静的メソッド、`__init__` はありません。
 - 関数値を持つフィールドも `r.handler(x)` の形で呼べます。
 
 詳細: [spec 33](../specs/33-methods.md)
@@ -1005,7 +1005,7 @@ def main() -> int:
 - キャプチャした変数にクロージャの中で代入するとコンパイルエラーです。
   共有して変更したい状態は、レコード、辞書、チャネルのような参照型に入れます。
 - クロージャの中のクロージャは、両方の階層からキャプチャできます。
-- `spawn` でクロージャを起動することはできません。
+- クロージャは `spawn` で起動できます（[6.1](#61-spawn-と-await)）。
 
 詳細: [spec 71](../specs/71-closures.md)
 
@@ -1208,11 +1208,12 @@ def main() -> int:
 ```
 
 - `spawn f(args)` は引数をその場で評価し、`f` を新しいファイバーで実行して
-  `Future[R]` を返します。`f` はユーザー定義関数（`mod.f` も可）でなければ
-  ならず、組み込み関数、関数値、クロージャ、メソッドは起動できません。
-  キーワード引数と既定値は使えます。
-- 起動できる関数の戻り値の型は `int`、`float`、`bool`、`string`、`Bytes`、
-  `void` だけです。引数の型に制限はありません（レコードも渡せます）。
+  `Future[R]` を返します。`f` に書けるのは、ユーザー定義関数（`mod.f` も可）、
+  メソッド（`spawn obj.m(args)`）、クロージャを含む関数値です。組み込み関数と
+  コンストラクタは起動できません。
+- 引数と戻り値の型に制限はありません。`parse(s: string) -> Result[int, string]`
+  に対する `spawn parse(s)` は `Future[Result[int, string]]` です。
+- 関数とメソッドでは、キーワード引数と既定値が使えます。
 - `await e` は `Future[T]` の完了を待って `T` を返します。ファイバーの中では
   そのファイバーだけが待ち（ワーカーは他のファイバーを実行します）、
   メインスレッドではブロックします。1 つの `Future` を `await` できるのは
@@ -1222,7 +1223,7 @@ def main() -> int:
   入れたまま `await` しなければ、そのファイバーの資源は解放されません。
 - `main` が戻るとプロセスは終了し、実行中のファイバーは待たれません。
 
-詳細: [spec 19](../specs/19-fiber-lifecycle.md)
+詳細: [spec 19](../specs/19-fiber-lifecycle.md)、[spec 86](../specs/86-spawn-any-call.md)
 
 ### 6.2 await_all と await_any
 
@@ -1870,7 +1871,7 @@ def test_add() -> void:
 | 変換と演算 | [26](../specs/26-conversions.md), [42](../specs/42-checked-division.md), [80](../specs/80-sized-integers.md), [83](../specs/83-overflow-arithmetic.md) |
 | C との連携 | [81](../specs/81-extern-c.md) |
 | モジュール | [17](../specs/17-namespaced-imports.md), [54](../specs/54-stdlib-bufio.md) |
-| 並行処理 | [39](../specs/39-sleep-and-clocks.md), [44](../specs/44-channels.md), [45](../specs/45-await-all-any.md), [46](../specs/46-mutex.md), [76](../specs/76-rwlock-condvar.md), [78](../specs/78-select.md), [82](../specs/82-cancel-timeout.md) |
+| 並行処理 | [39](../specs/39-sleep-and-clocks.md), [44](../specs/44-channels.md), [45](../specs/45-await-all-any.md), [46](../specs/46-mutex.md), [76](../specs/76-rwlock-condvar.md), [78](../specs/78-select.md), [82](../specs/82-cancel-timeout.md), [86](../specs/86-spawn-any-call.md) |
 | I/O とネットワーク | [12](../specs/12-netpoller-tcp.md), [15](../specs/15-file-io.md), [16](../specs/16-async-file-io.md), [25](../specs/25-blocking-fd-offload.md), [50](../specs/50-dial-listen-open.md), [51](../specs/51-io-errors.md), [52](../specs/52-write-all.md), [53](../specs/53-io-timeouts.md), [56](../specs/56-socket-options.md), [69](../specs/69-udp.md) |
 | OS・プロセス・ファイルシステム | [40](../specs/40-os-api.md), [43](../specs/43-random.md), [57](../specs/57-signals-graceful-shutdown.md), [59](../specs/59-fs-path.md), [61](../specs/61-process.md) |
 | 標準ライブラリ・Web | [58](../specs/58-json.md), [60](../specs/60-log.md), [62](../specs/62-url-web-requests.md), [63](../specs/63-web-static-middleware.md), [64](../specs/64-web-keepalive.md), [65](../specs/65-web-chunked-requests.md), [66](../specs/66-template.md) |

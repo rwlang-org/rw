@@ -269,7 +269,7 @@ caller:                                        rw_trampoline_f(i8* args):
                                                  return r
 ```
 
-`rw_spawn_<T>` と `rw_await_<T>` は戻り値の型ごとに `i64` / `f64` / `bool` / `str` / `void` の 5 種類があり、`Bytes` は `str` を使います。これ以外の型（レコード、リストなど）を返す関数は spawn できず、irgen が `RuntimeError` を出します。式文として書いた `spawn`（Future を捨てる形）の直後には `rw_detach(fut)` を挿入します（詳細: spec 19）。
+`rw_spawn_<T>` と `rw_await_<T>` は戻り値の型ごとに `i64` / `f64` / `bool` / `str` / `void` の 5 種類があり、`Bytes` は `str` を使います。これ以外の型（レコード、リストなど）の結果は GC ヒープの箱にコピーし、そのアドレスを `str` のポインタとして渡します（詳細: spec 86）。式文として書いた `spawn`（Future を捨てる形）の直後には `rw_detach(fut)` を挿入します（詳細: spec 19）。
 
 ---
 

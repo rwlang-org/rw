@@ -11,7 +11,7 @@ delegated to a dedicated routine in Step 8.
 
 from __future__ import annotations
 
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple, Union
 
 from llvmlite import ir
 
@@ -40,8 +40,18 @@ FN_VALUE_TY = ir.LiteralStructType([I8P, I8P])
 
 def _spawn_slot(t: T.Type) -> T.Type:
     """The type a Future carries through the runtime: every integer type
-    travels as int (spec 80)."""
-    return T.INT if isinstance(t, T.IntType) else t
+    travels as int (spec 80), Bytes as string, and a type the runtime has no
+    slot for as a string whose pointer is a GC box (spec 86)."""
+    if isinstance(t, T.IntType):
+        return T.INT
+    if t is T.FLOAT or t is T.BOOL or t is T.VOID:
+        return t
+    return T.STRING
+
+
+def _spawn_boxed(t: T.Type) -> bool:
+    """Whether a `t` result travels in a GC box (spec 86)."""
+    return _spawn_slot(t) is T.STRING and t is not T.STRING and t is not T.BYTES
 
 
 def llvm_type_of(t: T.Type) -> ir.Type:
@@ -403,6 +413,8 @@ class IRGen:
         # spawn / await: declared lazily as needed
         self._spawn_funcs: Dict[str, ir.Function] = {}
         self._await_funcs: Dict[str, ir.Function] = {}
+        # One per spawned function, and one per spawned Callable type (spec 86).
+        self._trampolines: Dict[object, ir.Function] = {}
         # Preemption at safe points (spec 23): a counter of pending requests
         # owned by the runtime, and the slow path that yields.
         self._rw_preempt_flag = ir.GlobalVariable(m, I32, "rw_preempt_flag")
@@ -422,7 +434,7 @@ class IRGen:
             name, ret_llvm = "rw_spawn_f64", F64
         elif ret_ty is T.BOOL:
             name, ret_llvm = "rw_spawn_bool", I8
-        elif ret_ty is T.STRING or ret_ty is T.BYTES:
+        elif ret_ty is T.STRING:
             name, ret_llvm = "rw_spawn_str", RW_STR_TY
         elif ret_ty is T.VOID:
             name, ret_llvm = "rw_spawn_void", ir.VoidType()
@@ -446,7 +458,7 @@ class IRGen:
             name, ret_llvm = "rw_await_f64", F64
         elif ret_ty is T.BOOL:
             name, ret_llvm = "rw_await_bool", I8
-        elif ret_ty is T.STRING or ret_ty is T.BYTES:
+        elif ret_ty is T.STRING:
             name, ret_llvm = "rw_await_str", RW_STR_TY
         elif ret_ty is T.VOID:
             name, ret_llvm = "rw_await_void", ir.VoidType()
@@ -1380,8 +1392,7 @@ class IRGen:
             fn = self.funcs[self.sema.method_calls[id(expr)]]
             return b.call(fn, [recv] + [self._emit_expr(a, ctx) for a in expr.args])
         if isinstance(expr, A.CallValue):
-            callee = self._emit_expr(expr.callee, ctx)
-            fty = self.sema.expr_types[id(expr.callee)]
+            callee, fty = self._called_fn_value(expr, ctx)
             return self._call_fn_value(callee, fty, [self._emit_expr(a, ctx) for a in expr.args], b)
         if isinstance(expr, A.Lambda):
             return self._make_closure(self.sema.closures[id(expr)], ctx)
@@ -1650,16 +1661,8 @@ class IRGen:
             recv = b.load(ctx.locals[call.module])
             return b.call(self.funcs[method_key],
                           [recv] + [self._emit_expr(a, ctx) for a in call.args])
-        if id(call) in self.sema.local_fn_calls:
-            callee = b.load(ctx.locals[call.callee])
-            fty = self.sema.local_fn_call_types[id(call)]
-            return self._call_fn_value(callee, fty, [self._emit_expr(a, ctx) for a in call.args], b)
-        rec_cls = self.sema.field_fn_calls.get(id(call))
-        if rec_cls is not None:
-            assert call.module is not None
-            obj = b.load(ctx.locals[call.module])
-            callee = b.load(self._field_ptr(obj, rec_cls, call.callee, b))
-            fty = rec_cls.fields[rec_cls.field_index(call.callee)][1]
+        if id(call) in self.sema.local_fn_calls or id(call) in self.sema.field_fn_calls:
+            callee, fty = self._called_fn_value(call, ctx)
             return self._call_fn_value(callee, fty, [self._emit_expr(a, ctx) for a in call.args], b)
         cls = self.sema.constructor_calls.get(id(call))
         if cls is not None:
@@ -1919,46 +1922,48 @@ class IRGen:
 
     # ---------- spawn / await ----------
     def _emit_spawn(self, expr: A.SpawnExpr, ctx: "FunctionCtx") -> ir.Value:
-        """Generate a closure struct + trampoline + rw_spawn_* call."""
+        """Pack the arguments into a heap block and start a fiber that runs a
+        trampoline on it: rw_spawn_<slot>(trampoline, block)."""
         b = ctx.builder
-        call = expr.call
-        key = self.sema.call_resolution[id(call)]
-        sig = self.sema.functions[key]
-        ret_ty = sig.return_type
+        key, values, param_tys, ret_ty = self._spawn_target(expr.call, ctx)
+        block_ty = ir.LiteralStructType([llvm_type_of(t) for t in param_tys])
+        # The block may be empty; allocate at least one byte.
+        size = self._sizeof(block_ty, b)
+        zero = ir.Constant(I64, 0)
+        raw = b.call(self._malloc, [b.select(b.icmp_unsigned(">", size, zero), size, ir.Constant(I64, 1))])
+        block = b.bitcast(raw, block_ty.as_pointer())
+        for i, v in enumerate(values):
+            b.store(v, b.gep(block, [ir.Constant(I32, 0), ir.Constant(I32, i)]))
+        tramp = self._get_or_make_trampoline(key, block_ty, ret_ty)
+        return b.call(self._decl_spawn(ret_ty), [tramp, raw])  # i8*
 
-        # 1. Build a closure struct type with the LLVM types of each argument.
-        arg_llvm_types = [llvm_type_of(pt) for _, pt in sig.params]
-        closure_ty = ir.LiteralStructType(arg_llvm_types) if arg_llvm_types else ir.LiteralStructType([])
-        closure_ptr_ty = closure_ty.as_pointer()
-
-        # 2. Evaluate the call args in the *caller* and pack them into a heap struct.
-        evaluated = [self._emit_expr(a, ctx) for a in call.args]
-        # malloc enough bytes
-        # llvmlite has no portable sizeof, so use gep on null trick.
-        null = ir.Constant(closure_ptr_ty, None)
-        size_ptr = b.gep(null, [ir.Constant(I32, 1)])
-        size_i64 = b.ptrtoint(size_ptr, I64)
-        # When the closure has no fields, sizeof is 0; malloc(0) is implementation-defined.
-        # Guard by passing at least 1 byte.
-        one = ir.Constant(I64, 1)
-        ugt = b.icmp_unsigned(">", size_i64, ir.Constant(I64, 0))
-        size_to_alloc = b.select(ugt, size_i64, one)
-        raw = b.call(self._malloc, [size_to_alloc])
-        closure = b.bitcast(raw, closure_ptr_ty)
-        for i, v in enumerate(evaluated):
-            field_ptr = b.gep(closure, [ir.Constant(I32, 0), ir.Constant(I32, i)])
-            b.store(v, field_ptr)
-
-        # 3. Generate (or reuse) a trampoline for this callee.
-        tramp = self._get_or_make_trampoline(key, sig)
-
-        # 4. Call rw_spawn_<retty>(tramp, raw)
-        spawn_fn = self._decl_spawn(ret_ty)
-        # tramp's type must match the spawn argument; bitcast if needed.
-        tramp_param_ty = spawn_fn.function_type.args[0]
-        tramp_cast = b.bitcast(tramp, tramp_param_ty)
-        fut = b.call(spawn_fn, [tramp_cast, raw])
-        return fut  # i8*
+    def _spawn_target(
+        self, call: Union[A.Call, A.CallValue], ctx: "FunctionCtx",
+    ) -> Tuple[Union[FuncKey, T.FunctionType], List[ir.Value], List[T.Type], T.Type]:
+        """Evaluate what `spawn call` needs in the spawning fiber (spec 86).
+        Returns what to run (a function, or the type of a function value), the
+        values of the argument block, their types, and the return type. A
+        method's receiver, or the function value itself, comes first."""
+        b = ctx.builder
+        first: List[ir.Value] = []
+        key = self.sema.method_calls.get(id(call))
+        if key is not None:
+            if isinstance(call, A.CallValue):
+                assert isinstance(call.callee, A.FieldAccess)
+                first = [self._emit_expr(call.callee.obj, ctx)]
+            else:
+                assert call.module is not None
+                first = [b.load(ctx.locals[call.module])]
+        else:
+            key = self.sema.call_resolution.get(id(call))
+        if key is not None:
+            sig = self.sema.functions[key]
+            values = first + [self._emit_expr(a, ctx) for a in call.args]
+            return key, values, [t for _, t in sig.params], sig.return_type
+        fv, fty = self._called_fn_value(call, ctx)
+        assert isinstance(fty, T.FunctionType)
+        values = [fv] + [self._emit_expr(a, ctx) for a in call.args]
+        return fty, values, [fty, *fty.params], fty.ret
 
     def _emit_await(self, expr: A.AwaitExpr, ctx: "FunctionCtx") -> ir.Value:
         b = ctx.builder
@@ -1968,38 +1973,46 @@ class IRGen:
         return self._await_value(fut, target_ty.inner, b)
 
     def _await_value(self, fut: ir.Value, ty: T.Type, b: ir.IRBuilder) -> ir.Value:
-        """rw_await_<slot>(fut), narrowed back to a sized integer (spec 80)."""
+        """rw_await_<slot>(fut), narrowed back to a sized integer (spec 80) or
+        loaded from its box (spec 86)."""
         v = b.call(self._decl_await(ty), [fut])
+        if _spawn_boxed(ty):
+            return b.load(b.bitcast(b.extract_value(v, 1), llvm_type_of(ty).as_pointer()))
         return self._int_cast(b, v, T.INT, ty) if isinstance(ty, T.IntType) else v
 
-    def _get_or_make_trampoline(self, key: FuncKey, sig) -> ir.Function:
-        # Each callee gets exactly one trampoline reused at every spawn site.
-        module, callee = key
-        name = f"rw_trampoline_{callee}" if module is None else f"rw_trampoline_{module}.{callee}"
-        if name in self.mod.globals:
-            return self.mod.get_global(name)
-        ret_ty = sig.return_type
-        arg_llvm_types = [llvm_type_of(pt) for _, pt in sig.params]
-        closure_ty = ir.LiteralStructType(arg_llvm_types) if arg_llvm_types else ir.LiteralStructType([])
-        closure_ptr_ty = closure_ty.as_pointer()
-        ret_llvm = llvm_type_of(_spawn_slot(ret_ty))
-        fty = ir.FunctionType(ret_llvm, [I8P])
-        fn = ir.Function(self.mod, fty, name)
-        bb = fn.append_basic_block("entry")
-        b = ir.IRBuilder(bb)
-        closure = b.bitcast(fn.args[0], closure_ptr_ty)
-        # Load each field
-        loaded = []
-        for i, _ in enumerate(arg_llvm_types):
-            field_ptr = b.gep(closure, [ir.Constant(I32, 0), ir.Constant(I32, i)])
-            loaded.append(b.load(field_ptr))
-        result = b.call(self.funcs[key], loaded)
-        # Free the closure memory.
+    def _get_or_make_trampoline(self, key: Union[FuncKey, T.FunctionType],
+                                block_ty: ir.LiteralStructType, ret_ty: T.Type) -> ir.Function:
+        """The function a fiber runs: load the argument block, free it, and
+        call. One per function; function values share one per type (spec 86)."""
+        cache_key = str(key) if isinstance(key, T.FunctionType) else key
+        fn = self._trampolines.get(cache_key)
+        if fn is not None:
+            return fn
+        if isinstance(key, T.FunctionType):
+            name = "rw_trampoline_fnval"
+        else:
+            name = "rw_trampoline_" + self._symbol(key)[len("rw_user_"):]
+        fty = ir.FunctionType(llvm_type_of(_spawn_slot(ret_ty)), [I8P])
+        fn = ir.Function(self.mod, fty, self.mod.get_unique_name(name))
+        self._trampolines[cache_key] = fn
+        b = ir.IRBuilder(fn.append_basic_block("entry"))
+        block = b.bitcast(fn.args[0], block_ty.as_pointer())
+        args = [b.load(b.gep(block, [ir.Constant(I32, 0), ir.Constant(I32, i)]))
+                for i in range(len(block_ty.elements))]
+        if isinstance(key, T.FunctionType):
+            result = self._call_fn_value(args[0], key, args[1:], b)
+        else:
+            result = b.call(self.funcs[key], args)
         b.call(self._free, [fn.args[0]])
         if ret_ty is T.VOID:
             b.ret_void()
         elif isinstance(ret_ty, T.IntType):
             b.ret(self._int_cast(b, result, ret_ty, T.INT))   # widened for rw_spawn_i64
+        elif _spawn_boxed(ret_ty):
+            llty = llvm_type_of(ret_ty)
+            box = b.call(self._malloc, [self._sizeof(llty, b)])
+            b.store(result, b.bitcast(box, llty.as_pointer()))
+            b.ret(b.insert_value(ir.Constant(RW_STR_TY, None), box, 1))
         else:
             b.ret(result)
         return fn
@@ -2072,6 +2085,21 @@ class IRGen:
         return ir.Constant(I64, 0)
 
     # ---------- function values and closures (spec 71) ----------
+    def _called_fn_value(self, call: Union[A.Call, A.CallValue],
+                         ctx: "FunctionCtx") -> Tuple[ir.Value, T.Type]:
+        """The function value a call goes through, and its type: a local
+        (`f(x)`), a field of a local (`r.f(x)`), or any expression."""
+        b = ctx.builder
+        if isinstance(call, A.CallValue):
+            return self._emit_expr(call.callee, ctx), self.sema.expr_types[id(call.callee)]
+        if id(call) in self.sema.local_fn_calls:
+            return b.load(ctx.locals[call.callee]), self.sema.local_fn_call_types[id(call)]
+        cls = self.sema.field_fn_calls[id(call)]
+        assert call.module is not None
+        obj = b.load(ctx.locals[call.module])
+        return (b.load(self._field_ptr(obj, cls, call.callee, b)),
+                cls.fields[cls.field_index(call.callee)][1])
+
     def _call_fn_value(self, fv: ir.Value, fty: T.Type, args: list, b: ir.IRBuilder) -> ir.Value:
         assert isinstance(fty, T.FunctionType)
         code = b.bitcast(b.extract_value(fv, 0), closure_code_type(fty).as_pointer())

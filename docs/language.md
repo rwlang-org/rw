@@ -993,8 +993,7 @@ A `class` body may contain methods between or after its fields.
 - A method may call other methods with `self.other()` and read and write
   `self.f`. Defaults and keyword arguments work.
 - A class cannot have a field and a method with the same name. There is no
-  taking a method as a value, `spawn obj.m()`, inheritance, static methods, or
-  `__init__`.
+  taking a method as a value, inheritance, static methods, or `__init__`.
 - A field holding a function value can also be called as `r.handler(x)`.
 
 Details: [spec 33](specs/33-methods.md)
@@ -1037,7 +1036,7 @@ def main() -> int:
   Keep state that must be shared and changed in a reference type: a record, a
   dict, or a channel.
 - A closure inside a closure can capture from both levels.
-- A closure cannot be started with `spawn`.
+- A closure can be started with `spawn` ([6.1](#61-spawn-and-await)).
 
 Details: [spec 71](specs/71-closures.md)
 
@@ -1240,11 +1239,13 @@ def main() -> int:
 ```
 
 - `spawn f(args)` evaluates the arguments immediately, runs `f` in a new fiber,
-  and returns a `Future[R]`. `f` must be a user-defined function (`mod.f` is
-  fine); builtins, function values, closures, and methods cannot be spawned.
-  Keyword arguments and defaults work.
-- Only functions returning `int`, `float`, `bool`, `string`, `Bytes`, or `void`
-  can be spawned. Parameter types are unrestricted (records can be passed).
+  and returns a `Future[R]`. `f` is a user-defined function (`mod.f` is
+  fine), a method (`spawn obj.m(args)`), or a function value, including a
+  closure. Builtins and constructors cannot be spawned.
+- Parameter and return types are unrestricted: `spawn parse(s)` with
+  `parse(s: string) -> Result[int, string]` is a
+  `Future[Result[int, string]]`.
+- Keyword arguments and defaults work for functions and methods.
 - `await e` waits for a `Future[T]` to complete and returns the `T`. In a fiber
   only that fiber waits (the worker runs other fibers); on the main thread it
   blocks. A `Future` can be awaited only once.
@@ -1254,7 +1255,7 @@ def main() -> int:
   freed.
 - When `main` returns, the process exits without waiting for running fibers.
 
-Details: [spec 19](specs/19-fiber-lifecycle.md)
+Details: [spec 19](specs/19-fiber-lifecycle.md), [spec 86](specs/86-spawn-any-call.md)
 
 ### 6.2 await_all and await_any
 
@@ -1910,7 +1911,7 @@ inference, no `for`, and so on).
 | Conversions and arithmetic | [26](specs/26-conversions.md), [42](specs/42-checked-division.md), [80](specs/80-sized-integers.md), [83](specs/83-overflow-arithmetic.md) |
 | C interop | [81](specs/81-extern-c.md) |
 | Modules | [17](specs/17-namespaced-imports.md), [54](specs/54-stdlib-bufio.md) |
-| Concurrency | [39](specs/39-sleep-and-clocks.md), [44](specs/44-channels.md), [45](specs/45-await-all-any.md), [46](specs/46-mutex.md), [76](specs/76-rwlock-condvar.md), [78](specs/78-select.md), [82](specs/82-cancel-timeout.md) |
+| Concurrency | [39](specs/39-sleep-and-clocks.md), [44](specs/44-channels.md), [45](specs/45-await-all-any.md), [46](specs/46-mutex.md), [76](specs/76-rwlock-condvar.md), [78](specs/78-select.md), [82](specs/82-cancel-timeout.md), [86](specs/86-spawn-any-call.md) |
 | I/O and networking | [12](specs/12-netpoller-tcp.md), [15](specs/15-file-io.md), [16](specs/16-async-file-io.md), [25](specs/25-blocking-fd-offload.md), [50](specs/50-dial-listen-open.md), [51](specs/51-io-errors.md), [52](specs/52-write-all.md), [53](specs/53-io-timeouts.md), [56](specs/56-socket-options.md), [69](specs/69-udp.md) |
 | OS, processes, file system | [40](specs/40-os-api.md), [43](specs/43-random.md), [57](specs/57-signals-graceful-shutdown.md), [59](specs/59-fs-path.md), [61](specs/61-process.md) |
 | Standard library and web | [58](specs/58-json.md), [60](specs/60-log.md), [62](specs/62-url-web-requests.md), [63](specs/63-web-static-middleware.md), [64](specs/64-web-keepalive.md), [65](specs/65-web-chunked-requests.md), [66](specs/66-template.md) |

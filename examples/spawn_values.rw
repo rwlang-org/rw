@@ -1,0 +1,120 @@
+# spawn of functions with any return type, methods, and function values
+# (spec 86).
+
+enum Level:
+    Low
+    High
+
+class Point:
+    x: int
+    y: int
+
+    def scaled(self, k: int, dy: int = 0) -> tuple[int, int]:
+        return self.x * k, self.y * k + dy
+
+class Job:
+    at: Point
+    run: Callable[[int], List[int]]
+
+def parse(s: string) -> Result[int, string]:
+    match str_to_int(s):
+        case Some(n):
+            return Ok(n)
+        case None:
+            return Err("not a number: " + s)
+
+def total(a: string, b: string) -> Result[int, string]:
+    fa = spawn parse(a)
+    fb = spawn parse(b)
+    return Ok((await fa)? + (await fb)?)
+
+def show(r: Result[int, string]) -> void:
+    match r:
+        case Ok(n):
+            print(n)
+        case Err(e):
+            print(e)
+
+def upto(n: int) -> List[int]:
+    out: List[int] = []
+    for i in range(n):
+        out = list_push(out, i)
+    return out
+
+def index(word: string, n: int) -> Dict[string, int]:
+    return {word: n}
+
+def shift(p: Point) -> Point:
+    p.x += 100
+    return p
+
+def level(n: int) -> Level:
+    return Level.High if n > 10 else Level.Low
+
+def name() -> string:
+    return "name"
+
+def raw() -> Bytes:
+    return bytes_from_str("raw")
+
+def adder(n: int) -> Callable[[int], int]:
+    return lambda x: x + n
+
+def main() -> int:
+    show(total("40", "2"))
+    show(total("40", "x"))
+
+    print(len(await spawn upto(5)))
+    d = await spawn index("k", 7)
+    print(d["k"])
+
+    # A record is a reference: the fiber returns the same one.
+    p = Point(1, 2)
+    q = await spawn shift(p)
+    q.x += 1
+    print(p.x)
+
+    print((await spawn level(11)) == Level.High)
+
+    # string and Bytes results in one program.
+    print(await spawn name())
+    print(len(await spawn raw()))
+
+    # Methods, with defaults and keywords; the receiver is evaluated now.
+    f = spawn p.scaled(2, dy=5)
+    a, b = await f
+    print(f"{a} {b}")
+
+    # Function values: a local, a field, a call result, a closure.
+    job = Job(p, upto)
+    print(len(await spawn job.run(3)))
+    c, _ = await spawn job.at.scaled(1)
+    print(c)
+    print(await spawn adder(1)(41))
+    base = 10
+    def add(x: int, y: int) -> int:
+        return base + x + y
+    print(await spawn add(1, 2))
+    print((await spawn adder(5))(5))
+
+    lists = await_all([spawn upto(1), spawn upto(2)])
+    print(len(lists[0]) + len(lists[1]))
+    i, first = await_any([spawn upto(4)])
+    print(i + len(first))
+    match await_timeout(spawn upto(6), 5000):
+        case Some(xs):
+            print(len(xs))
+        case None:
+            print("timeout")
+
+    done: Channel[string] = chan_new(0)
+    spawn (lambda_sender(done))()
+    match chan_recv(done):
+        case Some(s):
+            print(s)
+        case None:
+            print("closed")
+    return 0
+
+def lambda_sender(ch: Channel[string]) -> Callable[[], void]:
+    return lambda: chan_send(ch, "detached")
