@@ -2,6 +2,12 @@
 
 ## [v0.1.1](https://github.com/rwlang-org/rw/compare/v0.1.0...v0.1.1) - 2026-12-30
 
+- **Syntax**: expressions over several lines inside brackets, list comprehensions, `in` / `not in`, `if case` / `while case`, unpacking in `for`, f-string format specs, triple-quoted and raw strings, constant expressions, `pass`, and `<<=` / `>>=`.
+- **Types**: enums with payloads and nested patterns, structural `==` and printing for compound types, more `Dict` key types, `Bytes` literals and operators, field defaults, static methods, `Never`, and type aliases that can be imported.
+- **Loops and concurrency**: `for` over records with a `next` method (such as the lines of a `bufio` reader), `spawn` for any call, and sends and timeouts in `select`.
+
+### Changes
+
 - feat: multi-line expressions inside brackets and trailing commas by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/282
 - feat: spawn any function, method, or function value by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/283
 - feat: enum payloads and nested patterns by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/284
