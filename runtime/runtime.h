@@ -144,6 +144,14 @@ void   rw_list_slice  (rw_list *out, const rw_list *l, int64_t start, int64_t st
  * pointer; values are val_size bytes. */
 typedef struct rw_dict rw_dict;
 rw_dict *rw_dict_new   (int64_t key_kind, int64_t val_size);
+/* Any other key type (spec 90): key_size bytes, with the hash and equality
+ * the compiler generated for it. */
+typedef uint64_t (*rw_key_hash)(const void *key);
+typedef int8_t   (*rw_key_eq)  (const void *a, const void *b);
+rw_dict *rw_dict_new_keyed(int64_t key_size, rw_key_hash hash, rw_key_eq eq, int64_t val_size);
+uint64_t rw_hash_int   (uint64_t h, int64_t v);   /* h extended with v */
+uint64_t rw_hash_str   (uint64_t h, rw_str s);
+void     rw_dict_missing(rw_str key);             /* report a missing key and abort */
 void     rw_dict_set   (rw_dict *d, const void *key, const void *val);
 int8_t   rw_dict_get   (rw_dict *d, const void *key, void *val_out);
 void     rw_dict_at    (rw_dict *d, const void *key, void *val_out);

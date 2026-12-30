@@ -770,10 +770,13 @@ void rw_list_slice(rw_list *out, const rw_list *l, int64_t start, int64_t stop, 
  * past it); the table is compacted when `entries` fills up. */
 
 struct rw_dict {
-    int64_t  key_kind;    /* 0 = int64_t, 1 = rw_str */
+    int64_t  key_kind;    /* 0 = int64_t, 1 = rw_str, 2 = hash and eq below */
+    rw_key_hash hash;
+    rw_key_eq   eq;
     int64_t  key_size;
     int64_t  val_size;
-    int64_t  entry_size;  /* 16 + key_size + val_size rounded up to 8 */
+    int64_t  val_offset;  /* 16 + key_size rounded up to 8 */
+    int64_t  entry_size;  /* val_offset + val_size rounded up to 8 */
     int64_t  len;         /* live entries */
     int64_t  used;        /* entries in use, live or removed */
     int64_t  cap;         /* entry capacity */
@@ -784,39 +787,65 @@ struct rw_dict {
 
 #define RW_DICT_ENTRY(d, i) ((d)->entries + (i) * (d)->entry_size)
 
-static uint64_t dict_hash(const rw_dict *d, const void *key) {
-    if (d->key_kind == 0) {
-        uint64_t x = (uint64_t)*(const int64_t *)key;  /* splitmix64 */
-        x += 0x9E3779B97F4A7C15ull;
-        x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
-        x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
-        return x ^ (x >> 31);
-    }
-    const rw_str *s = (const rw_str *)key;  /* FNV-1a */
+static uint64_t mix64(uint64_t x) {   /* splitmix64 */
+    x += 0x9E3779B97F4A7C15ull;
+    x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
+    x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
+    return x ^ (x >> 31);
+}
+
+static uint64_t hash_bytes(rw_str s) {   /* FNV-1a */
     uint64_t h = 0xCBF29CE484222325ull;
-    for (int64_t i = 0; i < s->len; i++) {
-        h ^= (unsigned char)s->ptr[i];
+    for (int64_t i = 0; i < s.len; i++) {
+        h ^= (unsigned char)s.ptr[i];
         h *= 0x100000001B3ull;
     }
     return h;
 }
 
+uint64_t rw_hash_int(uint64_t h, int64_t v) { return mix64(h ^ mix64((uint64_t)v)); }
+uint64_t rw_hash_str(uint64_t h, rw_str s) { return mix64(h ^ hash_bytes(s)); }
+
+static uint64_t dict_hash(const rw_dict *d, const void *key) {
+    if (d->key_kind == 0) return mix64((uint64_t)*(const int64_t *)key);
+    if (d->key_kind == 1) return hash_bytes(*(const rw_str *)key);
+    return d->hash(key);
+}
+
 static int dict_key_eq(const rw_dict *d, const void *a, const void *b) {
     if (d->key_kind == 0) return *(const int64_t *)a == *(const int64_t *)b;
+    if (d->key_kind == 2) return d->eq(a, b);
     return rw_str_eq(*(const rw_str *)a, *(const rw_str *)b);
 }
 
 static char *entry_key(const rw_dict *d, char *e) { (void)d; return e + 16; }
-static char *entry_val(const rw_dict *d, char *e) { return e + 16 + d->key_size; }
+static char *entry_val(const rw_dict *d, char *e) { return e + d->val_offset; }
 
-rw_dict *rw_dict_new(int64_t key_kind, int64_t val_size) {
+static rw_dict *dict_new(int64_t key_kind, int64_t key_size, int64_t val_size) {
     rw_dict *d = (rw_dict *)rw_gc_alloc(sizeof *d);   /* zero-filled */
     if (!d) { fputs("rw: out of memory (dict)\n", stderr); abort(); }
     d->key_kind = key_kind;
-    d->key_size = key_kind == 0 ? (int64_t)sizeof(int64_t) : (int64_t)sizeof(rw_str);
+    d->key_size = key_size;
     d->val_size = val_size;
-    d->entry_size = 16 + d->key_size + ((val_size + 7) / 8) * 8;
+    d->val_offset = 16 + ((key_size + 7) / 8) * 8;
+    d->entry_size = d->val_offset + ((val_size + 7) / 8) * 8;
     return d;
+}
+
+rw_dict *rw_dict_new(int64_t key_kind, int64_t val_size) {
+    return dict_new(key_kind, key_kind == 0 ? (int64_t)sizeof(int64_t) : (int64_t)sizeof(rw_str), val_size);
+}
+
+rw_dict *rw_dict_new_keyed(int64_t key_size, rw_key_hash hash, rw_key_eq eq, int64_t val_size) {
+    rw_dict *d = dict_new(2, key_size, val_size);
+    d->hash = hash;
+    d->eq = eq;
+    return d;
+}
+
+void rw_dict_missing(rw_str key) {
+    fprintf(stderr, "rw: dict key not found: %.*s\n", (int)key.len, key.ptr);
+    abort();
 }
 
 /* Index slot holding `key`, or the empty slot where it would go. */

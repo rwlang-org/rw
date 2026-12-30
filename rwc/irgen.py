@@ -136,6 +136,10 @@ class IRGen:
         # `==` and str() of compound types, one function per type (spec 88).
         self._eq_fns: Dict[T.Type, ir.Function] = {}
         self._fmt_fns: Dict[T.Type, ir.Function] = {}
+        # Hashing of Dict keys, and the pair of callbacks each key type hands
+        # to the runtime (spec 90).
+        self._hash_fns: Dict[T.Type, ir.Function] = {}
+        self._key_fns: Dict[T.Type, Tuple[ir.Function, ir.Function]] = {}
         # All (module, A.Module) pairs: entry first (module=None), then imports.
         self._all_modules: List[Tuple[Optional[str], A.Module]] = [
             (None, program.root)
@@ -372,6 +376,10 @@ class IRGen:
             m, ir.FunctionType(ir.VoidType(), [I8P, list_ptr, I64, I64]), "rw_list_at")
         # Dict[K, V] (spec 31): keys and values by pointer.
         self._rw_dict_new = ir.Function(m, ir.FunctionType(I8P, [I64, I64]), "rw_dict_new")
+        self._rw_dict_new_keyed = ir.Function(m, ir.FunctionType(I8P, [I64, I8P, I8P, I64]), "rw_dict_new_keyed")
+        self._rw_dict_missing = ir.Function(m, ir.FunctionType(ir.VoidType(), [RW_STR_TY]), "rw_dict_missing")
+        self._rw_hash_int = ir.Function(m, ir.FunctionType(I64, [I64, I64]), "rw_hash_int")
+        self._rw_hash_str = ir.Function(m, ir.FunctionType(I64, [I64, RW_STR_TY]), "rw_hash_str")
         self._rw_dict_set = ir.Function(
             m, ir.FunctionType(ir.VoidType(), [I8P, I8P, I8P]), "rw_dict_set")
         self._rw_dict_get = ir.Function(m, ir.FunctionType(I8, [I8P, I8P, I8P]), "rw_dict_get")
@@ -1077,6 +1085,70 @@ class IRGen:
 
     # ---------- Dict[K, V] (spec 31) ----------
 
+    def _new_dict(self, b: ir.IRBuilder, dt: T.DictType) -> ir.Value:
+        val_size = self._sizeof(llvm_type_of(dt.value), b)
+        if dt.key is T.INT or dt.key is T.STRING:
+            return b.call(self._rw_dict_new, [ir.Constant(I64, 0 if dt.key is T.INT else 1), val_size])
+        hash_fn, eq_fn = self._dict_key_fns(dt.key)
+        return b.call(self._rw_dict_new_keyed, [
+            self._sizeof(llvm_type_of(dt.key), b), hash_fn.bitcast(I8P), eq_fn.bitcast(I8P), val_size])
+
+    def _dict_key_fns(self, key: T.Type) -> Tuple[ir.Function, ir.Function]:
+        """`i64 hash(key*)` and `i8 eq(key*, key*)` for the runtime (spec 90)."""
+        fns = self._key_fns.get(key)
+        if fns is None:
+            ptr = llvm_type_of(key).as_pointer()
+            hash_fn = ir.Function(self.mod, ir.FunctionType(I64, [I8P]), self.mod.get_unique_name("rw_key_hash"))
+            b = ir.IRBuilder(hash_fn.append_basic_block("entry"))
+            b.ret(self._emit_hash(b, key, b.load(b.bitcast(hash_fn.args[0], ptr)), ir.Constant(I64, 0)))
+            eq_fn = ir.Function(self.mod, ir.FunctionType(I8, [I8P, I8P]), self.mod.get_unique_name("rw_key_eq"))
+            b = ir.IRBuilder(eq_fn.append_basic_block("entry"))
+            x, y = (b.load(b.bitcast(a, ptr)) for a in eq_fn.args)
+            b.ret(b.zext(self._emit_eq(b, key, x, y, ir.Constant(I8P, None)), I8))
+            hash_fn.linkage = eq_fn.linkage = "internal"
+            fns = self._key_fns[key] = (hash_fn, eq_fn)
+        return fns
+
+    def _emit_hash(self, b: ir.IRBuilder, ty: T.Type, v: ir.Value, h: ir.Value) -> ir.Value:
+        """The hash `h` extended with `v`. Equal values give equal hashes."""
+        if ty is T.STRING:
+            return b.call(self._rw_hash_str, [h, v])
+        if isinstance(ty, T.TupleType):
+            for i, t in enumerate(ty.elems):
+                h = self._emit_hash(b, t, b.extract_value(v, i), h)
+            return h
+        if isinstance(ty, T.EnumType) and ty.has_data:
+            fn = self._hash_fns.get(ty)
+            if fn is None:
+                # A function, since the enum may contain itself.
+                fn = ir.Function(self.mod, ir.FunctionType(I64, [llvm_type_of(ty), I64]),
+                                 self.mod.get_unique_name("rw_hash"))
+                fn.linkage = "internal"
+                self._hash_fns[ty] = fn
+                self._emit_enum_hash_body(ty, fn)
+            return b.call(fn, [v, h])
+        if isinstance(v.type, ir.IntType) and v.type.width < 64:
+            v = b.zext(v, I64)
+        return b.call(self._rw_hash_int, [h, v])
+
+    def _emit_enum_hash_body(self, ty: T.EnumType, fn: ir.Function) -> None:
+        v, h = fn.args
+        b = ir.IRBuilder(fn.append_basic_block("entry"))
+        tag = b.extract_value(v, 0)
+        h = b.call(self._rw_hash_int, [h, tag])
+        plain = fn.append_basic_block("plain")
+        ir.IRBuilder(plain).ret(h)
+        sw = b.switch(tag, plain)
+        for idx, payload in enumerate(ty.payloads):
+            if payload:
+                case = fn.append_basic_block("variant")
+                sw.add_case(ir.Constant(I64, idx), case)
+                b.position_at_end(case)
+                out = h
+                for t, x in self._variant_parts(b, ty, v, idx):
+                    out = self._emit_hash(b, t, x, out)
+                b.ret(out)
+
     def _spill(self, ctx: "FunctionCtx", value: ir.Value, ty: T.Type) -> ir.Value:
         """Store value in an entry-block slot and return it as an i8*."""
         slot = ctx.alloca(llvm_type_of(ty))
@@ -1219,8 +1291,7 @@ class IRGen:
         if call.callee == "dict_new":
             dt = self.sema.expr_types[id(call)]
             assert isinstance(dt, T.DictType)
-            kind = ir.Constant(I64, 0 if dt.key is T.INT else 1)
-            return b.call(self._rw_dict_new, [kind, self._sizeof(llvm_type_of(dt.value), b)])
+            return self._new_dict(b, dt)
         d = self._emit_expr(call.args[0], ctx)
         dt = self.sema.expr_types[id(call.args[0])]
         assert isinstance(dt, T.DictType)
@@ -1250,8 +1321,14 @@ class IRGen:
         obj_ty = self.sema.expr_types[id(expr.obj)]
         if isinstance(obj_ty, T.DictType):
             val_slot = ctx.alloca(llvm_type_of(obj_ty.value))
-            b.call(self._rw_dict_at, [obj, self._spill(ctx, idx, obj_ty.key),
-                                      b.bitcast(val_slot, I8P)])
+            args = [obj, self._spill(ctx, idx, obj_ty.key), b.bitcast(val_slot, I8P)]
+            if obj_ty.key is T.INT or obj_ty.key is T.STRING:
+                b.call(self._rw_dict_at, args)
+            else:
+                # Only the compiler knows how to show this key (spec 90).
+                found = b.call(self._rw_dict_get, args)
+                with b.if_then(b.icmp_unsigned("==", found, ir.Constant(I8, 0)), likely=False):
+                    b.call(self._rw_dict_missing, [self._emit_str(b, obj_ty.key, idx)])
             return b.load(val_slot)
         if obj_ty is T.STRING:
             return b.call(self._rw_str_index, [obj, idx])
@@ -1429,8 +1506,7 @@ class IRGen:
             # rw_dict_new, then one rw_dict_set per entry (spec 36).
             dt = self.sema.expr_types[id(expr)]
             assert isinstance(dt, T.DictType)
-            kind = ir.Constant(I64, 0 if dt.key is T.INT else 1)
-            d = b.call(self._rw_dict_new, [kind, self._sizeof(llvm_type_of(dt.value), b)])
+            d = self._new_dict(b, dt)
             for k, v in zip(expr.keys, expr.values):
                 key = self._spill(ctx, self._emit_expr(k, ctx), dt.key)
                 val = self._spill(ctx, self._emit_expr(v, ctx), dt.value)
