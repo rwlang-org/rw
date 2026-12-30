@@ -1983,6 +1983,7 @@ together, up to 20 at a time ([spec 84](specs/84-multiple-errors.md)).
 | `INT64_MIN / -1` (the minimum of any signed type divided by -1) | `rw: assertion failed: integer overflow in division in <function> (line N)` | exit status 1 |
 | list index out of range (`xs[i]`, `list_at`) | `rw: list_at: index out of bounds` | abort (SIGABRT) |
 | string index out of range | `rw: string index out of range` | abort |
+| `Bytes` index out of range | `rw: Bytes index out of range` | abort |
 | missing dict key (`d[k]`) | `rw: dict key not found: <key>` | abort |
 | send on a closed channel | `rw: send on a closed channel` | abort |
 | unlocking a `Mutex` that is not locked | `rw: unlock of a mutex that is not locked` | abort |

@@ -1938,6 +1938,7 @@ rw に例外はありません。失敗しうる操作は `Option` / `Result` �
 | `INT64_MIN / -1`（符号付き型の最小値 / -1） | `rw: assertion failed: integer overflow in division in <関数> (line N)` | 終了ステータス 1 |
 | リストのインデックス範囲外（`xs[i]`、`list_at`） | `rw: list_at: index out of bounds` | abort（SIGABRT） |
 | 文字列のインデックス範囲外 | `rw: string index out of range` | abort |
+| `Bytes` のインデックス範囲外 | `rw: Bytes index out of range` | abort |
 | 辞書にキーがない（`d[k]`） | `rw: dict key not found: <キー>` | abort |
 | 閉じたチャネルへの送信 | `rw: send on a closed channel` | abort |
 | ロックされていない `Mutex` のアンロック | `rw: unlock of a mutex that is not locked` | abort |
