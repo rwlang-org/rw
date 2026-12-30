@@ -34,7 +34,6 @@ Grammar (informal):
 from __future__ import annotations
 
 import re
-
 from typing import List, Optional, Union
 
 from . import ast_nodes as A
