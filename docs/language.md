@@ -69,7 +69,7 @@ are no mutable global variables.
 |---|---|
 | `rwc build FILE [-o OUT] [-O N] [--unchecked] [-W no-RULE] [--warn-as-error] [-l LIB] [-L DIR]` | Build an executable. Without `-o`, the output is `FILE` with its extension removed. `-l` / `-L` link C libraries ([4.16](#416-calling-c-extern-c)) |
 | `rwc run FILE [-O N] [--unchecked] [-W no-RULE] [--warn-as-error] [-l LIB] [-L DIR]` | Build in a temporary directory, run it, and return its exit status. No arguments can be passed to the program |
-| `rwc check [-q] [-W no-RULE] [--warn-as-error] FILE...` | Type-check only; no IR generation or linking. Prints `FILE: ok` for each file that passes (`-q` suppresses it). Exit status 1 if any file fails |
+| `rwc check [-q] [-W no-RULE] [--warn-as-error] PATH...` | Type-check only; no IR generation or linking. A directory stands for every `.rw` file under it. A file without `main` is checked as a library. Prints `FILE: ok` for each file that passes (`-q` suppresses it). Exit status 1 if any file fails |
 | `rwc fmt [--check] PATH...` | Format files, and the `.rw` files in directories, in place. `--check` writes nothing, prints a diff, and exits with status 1 if a file is not formatted. `-` formats standard input to standard output ([spec 104](specs/104-rwc-fmt.md)) |
 | `rwc add URL [--tag TAG \| --rev COMMIT] [--name NAME]` | Add a dependency from a git repository to `rw.toml` and fetch it. Default: the newest `X.Y.Z` tag, else the current commit ([spec 107](specs/107-git-dependencies.md)) |
 | `rwc remove NAME` | Remove a dependency from `rw.toml` |
