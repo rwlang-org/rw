@@ -1,0 +1,6 @@
+-> State.Paid(500)
+-> State.Shipped("JP-1")
+Ok(State.Shipped("JP-1"))
+-> State.Paid(500)
+-> State.Shipped("JP-2")
+Err("cannot do Event.Cancel when State.Shipped(\"JP-2\")")

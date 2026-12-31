@@ -1,0 +1,57 @@
+# word_count [-l] [FILE...]: count words, or lines with -l. Without a FILE,
+# read standard input.
+import fs
+import process
+
+class Options:
+    lines: bool
+    files: List[string]
+
+def parse_args(args: List[string]) -> Result[Options, string]:
+    lines = false
+    files: List[string] = []
+    for a in args:
+        if a == "-l":
+            lines = true
+        elif a != "-" and str_starts_with(a, "-"):
+            return Err(f"unknown option {a}")
+        else:
+            files = list_push(files, a)
+    return Ok(Options(lines, files if len(files) > 0 else ["-"]))
+
+def count(text: string, lines: bool) -> int:
+    n = 0
+    for line in str_split(text, "\n"):
+        if lines:
+            n += 1
+        else:
+            n += len([w for w in str_split(str_replace(line, "\t", " "), " ") if w != ""])
+    if lines and (text == "" or str_ends_with(text, "\n")):
+        n -= 1                # nothing after the last line break
+    return n
+
+def read_input(file: string) -> Option[string]:
+    if file == "-":
+        return Some(process.read_all(0))
+    return fs.read_file(file)
+
+# Errors go to standard error (2), so they do not mix with the result.
+def warn(message: string) -> void:
+    write_all(2, bytes_from_str(message + "\n"))
+
+def main() -> int:
+    match parse_args(os_args()[1:]):
+        case Err(message):
+            warn(f"word_count: {message}")
+            warn("usage: word_count [-l] [FILE...]")
+            return 2
+        case Ok(options):
+            status = 0
+            for file in options.files:
+                match read_input(file):
+                    case Some(text):
+                        print(f"{count(text, options.lines):>7} {file}")
+                    case None:
+                        warn(f"word_count: cannot read {file}")
+                        status = 1
+            return status

@@ -1,0 +1,66 @@
+# The documentation site, https://rwlang-org.github.io/rw/
+#   uv run --extra docs mkdocs serve
+site_name: rw
+site_description: A statically typed, async-first compiled language with a Python-flavored syntax
+site_url: https://rwlang-org.github.io/rw/
+repo_url: https://github.com/rwlang-org/rw
+edit_uri: edit/main/docs/
+
+theme:
+  name: material
+  logo: assets/logo.png
+  favicon: assets/logo.png
+  font: false
+  features:
+    - navigation.tabs
+    - navigation.indexes
+    - navigation.top
+    - toc.follow
+    - content.code.copy
+    - content.action.edit
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle: {icon: material/weather-night, name: Dark mode}
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle: {icon: material/weather-sunny, name: Light mode}
+
+plugins:
+  - search:
+      lang: [en, ja]
+
+hooks:
+  - scripts/mkdocs_hooks.py
+
+markdown_extensions:
+  - tables
+  - toc: {permalink: true}
+  - pymdownx.highlight
+  - pymdownx.superfences
+
+# A broken link fails the build (`--strict`).
+validation:
+  nav: {omitted_files: warn, not_found: warn}
+  links: {not_found: warn, anchors: warn, unrecognized_links: warn}
+
+exclude_docs: |
+  plans/
+
+nav:
+  - Home: index.md
+  - Tutorial: tutorial/
+  - Cookbook: cookbook/
+  - Reference:
+      - Language: language.md
+      - Standard library: stdlib.md
+      - Web framework: web-framework.md
+      - Runtime design: runtime.md
+      - Roadmap: roadmap.md
+  - Specs: specs/
+  - 日本語:
+      - チュートリアル: ja/tutorial/
+      - レシピ集: ja/cookbook/
+      - 言語リファレンス: ja/language.md
+      - 標準ライブラリ: ja/stdlib.md
+      - ランタイム: ja/runtime.md
