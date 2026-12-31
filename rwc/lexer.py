@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
 from enum import Enum, auto
 
@@ -186,6 +186,10 @@ class Token:
     # processed, or ("expr", source, line, col) for a `{...}` part, followed
     # by ("spec", text, line, col) when it has a format spec (spec 92).
     parts: Optional[List[Tuple[str, str, int, int]]] = None
+    # Where the token is in the source, as offsets; -1 for tokens without text
+    # (NEWLINE, INDENT, DEDENT, EOF). For the formatter (spec 104).
+    start: int = field(default=-1, compare=False)
+    end: int = field(default=-1, compare=False)
 
     def __repr__(self) -> str:
         return f"Token({self.kind.name}, {self.value!r}, {self.line}:{self.col})"
@@ -253,6 +257,8 @@ class Lexer:
         # Open brackets, innermost last: (char, line, col). While one is open,
         # newlines and indentation are insignificant (spec 85).
         self.brackets: list[tuple[str, int, int]] = []
+        # Comments as (start, end) offsets, for the formatter (spec 104).
+        self.comments: list[tuple[int, int]] = []
 
     # --- public API ---
     def lex(self) -> list[Token]:
@@ -296,8 +302,7 @@ class Lexer:
         # Blank or comment-only line: skip indentation handling, just consume to newline.
         if self.i < len(self.source) and self.source[self.i] in ("\n", "#"):
             # consume to end of line including newline
-            while self.i < len(self.source) and self.source[self.i] != "\n":
-                self._advance()
+            self._skip_comment()
             if self.i < len(self.source):
                 self._advance()  # newline
             return
@@ -349,6 +354,13 @@ class Lexer:
         # Avoid lint about unused.
         _ = line_start_i
 
+    def _skip_comment(self) -> None:
+        start = self.i
+        while self.i < len(self.source) and self.source[self.i] != "\n":
+            self._advance()
+        if self.i > start:
+            self.comments.append((start, self.i))
+
     def _tokenize_line_body(self) -> None:
         while self.i < len(self.source):
             ch = self.source[self.i]
@@ -358,14 +370,12 @@ class Lexer:
                 self._advance()
                 continue
             if ch == "#":
-                # comment until end of line
-                while self.i < len(self.source) and self.source[self.i] != "\n":
-                    self._advance()
+                self._skip_comment()
                 continue
             if ch in (" ", "\t"):
                 self._advance()
                 continue
-            start_line, start_col = self.line, self.col
+            start_line, start_col, start = self.line, self.col, self.i
             if ch == '"' or (ch in "fbr" and self._peek(1) == '"'):
                 self._read_string(start_line, start_col)
             elif ch.isalpha() or ch == "_":
@@ -375,6 +385,7 @@ class Lexer:
             else:
                 self._track_bracket(ch, start_line, start_col)
                 self._read_operator(start_line, start_col)
+            self.tokens[-1].start, self.tokens[-1].end = start, self.i
         if self.brackets:
             opener, line, col = self.brackets[-1]
             raise LexerError(f"'{opener}' was never closed", line, col, 1)

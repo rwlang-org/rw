@@ -67,6 +67,7 @@ def main() -> int:
 | `rwc build FILE [-o OUT] [-O N] [--unchecked] [-W no-RULE] [--warn-as-error] [-l LIB] [-L DIR]` | 実行ファイルを作る。`-o` を省略すると `FILE` から拡張子を除いたパス。`-l` / `-L` で C ライブラリをリンクする（[4.16](#416-c-の呼び出しextern-c)） |
 | `rwc run FILE [-O N] [--unchecked] [-W no-RULE] [--warn-as-error] [-l LIB] [-L DIR]` | 一時ディレクトリでビルドして実行し、その終了ステータスを返す。プログラムへ引数は渡せない |
 | `rwc check [-q] [-W no-RULE] [--warn-as-error] FILE...` | 型検査だけを行う。IR 生成もリンクもしない。成功したファイルごとに `FILE: ok` を表示（`-q` で抑止）。1 つでも失敗すれば終了ステータス 1 |
+| `rwc fmt [--check] PATH...` | ファイルと、ディレクトリ内の `.rw` ファイルをその場で整形する。`--check` は書き込まずに差分を表示し、整形されていないファイルがあれば終了ステータス 1 を返す。`-` は標準入力を整形して標準出力に書く（[spec 104](../specs/104-rwc-fmt.md)） |
 | `rwc test [PATH...] [-k SUBSTR] [--timeout SEC] [-v] [-l LIB] [-L DIR]` | `test_*.rw` / `*_test.rw` 内の `test_*` 関数を実行する（[9.4](#94-テストrwc-test-と-assert_eq)） |
 | `rwc watch [--interval SEC] [-O N] [--unchecked] [-l LIB] [-L DIR] [-W no-RULE] [--warn-as-error] FILE [-- ARGS...]` | `FILE` をビルドして実行し、import できるファイル（[7.2](#72-探索パス)）が変わるたびに停止・再ビルド・再実行する。ビルドエラーは表示して次の変更を待つ。Ctrl-C で終了（[spec 72](../specs/72-rwc-watch.md)） |
 | `rwc emit-ir FILE [--unchecked]` | 生成した LLVM IR を標準出力に書く |
@@ -2242,4 +2243,4 @@ def test_add() -> void:
 | I/O とネットワーク | [12](../specs/12-netpoller-tcp.md), [15](../specs/15-file-io.md), [16](../specs/16-async-file-io.md), [25](../specs/25-blocking-fd-offload.md), [50](../specs/50-dial-listen-open.md), [51](../specs/51-io-errors.md), [52](../specs/52-write-all.md), [53](../specs/53-io-timeouts.md), [56](../specs/56-socket-options.md), [69](../specs/69-udp.md) |
 | OS・プロセス・ファイルシステム | [40](../specs/40-os-api.md), [43](../specs/43-random.md), [57](../specs/57-signals-graceful-shutdown.md), [59](../specs/59-fs-path.md), [61](../specs/61-process.md) |
 | 標準ライブラリ・Web | [58](../specs/58-json.md), [60](../specs/60-log.md), [62](../specs/62-url-web-requests.md), [63](../specs/63-web-static-middleware.md), [64](../specs/64-web-keepalive.md), [65](../specs/65-web-chunked-requests.md), [66](../specs/66-template.md) |
-| ツールとランタイム | [48](../specs/48-rwc-check.md), [49](../specs/49-did-you-mean.md), [67](../specs/67-garbage-collection.md), [68](../specs/68-rwc-test.md), [70](../specs/70-optimization-levels.md), [84](../specs/84-multiple-errors.md) |
+| ツールとランタイム | [48](../specs/48-rwc-check.md), [49](../specs/49-did-you-mean.md), [67](../specs/67-garbage-collection.md), [68](../specs/68-rwc-test.md), [70](../specs/70-optimization-levels.md), [84](../specs/84-multiple-errors.md), [104](../specs/104-rwc-fmt.md) |
