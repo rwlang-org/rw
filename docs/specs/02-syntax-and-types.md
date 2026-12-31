@@ -101,7 +101,7 @@ function      = "def" IDENT [ type_params ] "(" [ params ] ")" "->" type ":" blo
 type_params   = "[" type_param { "," type_param } [ "," ] "]" ;
 type_param    = IDENT [ ":" trait_name { "+" trait_name } ] ;
 params        = param { "," param } [ "," ] ;
-param         = IDENT ":" type [ "=" expr ] ;
+param         = [ "*" ] IDENT ":" type [ "=" expr ] ;
 extern        = "extern" STRING "def" IDENT "(" [ params ] ")" "->" type [ "as" STRING ] NEWLINE ;
 type_alias    = "type" IDENT "=" type NEWLINE ;
 constant      = IDENT ":" type "=" expr NEWLINE ;
@@ -218,7 +218,7 @@ unary         = ( "-" | "~" | "await" ) unary
               | postfix ;
 postfix       = atom { "(" [ args ] ")" | "[" expr "]" | "[" [ expr ] ":" [ expr ] "]" | "." IDENT | "?" } ;
 args          = arg { "," arg } [ "," ] ;
-arg           = [ IDENT "=" ] expr ;
+arg           = [ IDENT "=" | "*" ] expr ;
 
 atom          = IDENT | INT | FLOAT | STRING | BYTES | FSTRING | "true" | "false"
               | ( "int" | "float" ) "(" [ args ] ")"
@@ -260,6 +260,8 @@ or have a clearer error message this way.
 
 - A parameter or field without a default cannot follow one with a default. A
   nested `def` and an `extern` function take no defaults.
+- Only the last parameter can have a `*`, and it takes no default. A nested `def`, a
+  method of a trait, and an `extern` function cannot have one.
 - The only ABI is `extern "c"`.
 - `Some`, `None`, `Ok`, and `Err` as an expression take no postfix: write
   `(Some(1))?`.

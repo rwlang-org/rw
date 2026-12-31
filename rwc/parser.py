@@ -310,6 +310,7 @@ class Parser:
             name = fdef.name.split(".", 1)[1]
             if is_static:
                 raise ParserError(f"method `{name}` of a trait must take `self`", fdef.line, fdef.col, 3)
+            self._reject_variadic(fdef.params, "a method of a trait")
             for p in fdef.params:
                 if p.default is not None:
                     raise ParserError("a method of a trait cannot have default arguments", p.line, p.col, len(p.name))
@@ -380,6 +381,7 @@ class Parser:
             params.append(self.parse_param())
         self.eat(TokenKind.RPAREN, "')'")
         self._check_default_order(params)
+        self._reject_variadic(params[:-1], "a parameter list, except at its end,")
         self.eat(TokenKind.ARROW, "'->' after parameter list")
         ret_ty = self.parse_type()
         body: List[A.Stmt] = []
@@ -405,6 +407,7 @@ class Parser:
                 params.append(self.parse_param())
         self.eat(TokenKind.RPAREN, "')'")
         self._check_default_order(params)
+        self._reject_variadic(params[:-1], "a parameter list, except at its end,")
         self.eat(TokenKind.ARROW, "'->' after parameter list")
         ret_ty = self.parse_type()
         self.eat(TokenKind.COLON, "':' to start function body")
@@ -461,6 +464,7 @@ class Parser:
             while self._next_item(TokenKind.RPAREN):
                 params.append(self.parse_param())
         self.eat(TokenKind.RPAREN, "')'")
+        self._reject_variadic(params, "an extern function")
         for prm in params:
             if prm.default is not None:
                 raise ParserError("an extern function cannot have default values",
@@ -482,11 +486,12 @@ class Parser:
         for p in params:
             if p.default is not None:
                 seen_default = True
-            elif seen_default:
+            elif seen_default and not getattr(p, "variadic", False):
                 raise ParserError(f"a {what} without a default follows one with a default",
                                   p.line, p.col, len(p.name))
 
     def parse_param(self) -> A.Param:
+        variadic = self.match(TokenKind.STAR) is not None
         name_tok = self.eat(TokenKind.IDENT, "parameter name")
         self.eat(TokenKind.COLON, "':' after parameter name")
         ty = self.parse_type()
@@ -495,7 +500,18 @@ class Parser:
             # A constant expression (specs 41 and 97), inserted at each call
             # that omits the argument.
             default = self.parse_expr()
-        return A.Param(name_tok.value, ty, name_tok.line, name_tok.col, default=default)
+        if variadic:
+            if default is not None:
+                raise ParserError(f"`*{name_tok.value}` cannot have a default; it is an empty list without arguments",
+                                  name_tok.line, name_tok.col, len(name_tok.value))
+            ty = A.TypeList(ty, name_tok.line, name_tok.col)
+        return A.Param(name_tok.value, ty, name_tok.line, name_tok.col, default=default, variadic=variadic)
+
+    @staticmethod
+    def _reject_variadic(params: List[A.Param], what: str) -> None:
+        for p in params:
+            if p.variadic:
+                raise ParserError(f"{what} cannot have a `*` parameter", p.line, p.col, len(p.name))
 
     def _parse_type_args(self) -> List[A.TypeExpr]:
         """`[A, B]` after the name of a generic type (spec 115), if it is there."""
@@ -656,6 +672,7 @@ class Parser:
                 raise ParserError("a nested function cannot have type parameters; "
                                   "only a top-level function, a class, or an enum can",
                                   fdef.type_params[0].line, fdef.type_params[0].col, 1)
+            self._reject_variadic(fdef.params, "a nested function")
             if any(p.default is not None for p in fdef.params):
                 raise ParserError("a nested function cannot have default arguments",
                                   fdef.line, fdef.col, 3)
@@ -1547,6 +1564,9 @@ class Parser:
                     self.i += 1  # '='
                     args.append(A.KeywordArg(name.value, self.parse_expr(), name.line, name.col))
                     seen_keyword = True
+                elif self.cur.kind == TokenKind.STAR:
+                    star = self.eat(TokenKind.STAR)
+                    args.append(A.StarArg(self.parse_expr(), star.line, star.col))
                 else:
                     if seen_keyword:
                         raise ParserError("positional argument after keyword argument",

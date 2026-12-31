@@ -218,7 +218,7 @@ class _Formatter:
 
 
 def _is_unary(before: Optional[Token], op: Token) -> bool:
-    return op.kind == K.TILDE or (op.kind == K.MINUS and (before is None or before.kind not in _VALUE_END))
+    return op.kind == K.TILDE or (op.kind in (K.MINUS, K.STAR) and (before is None or before.kind not in _VALUE_END))
 
 
 def _meaning(tokens: List[Token]) -> List[Tuple[K, str, object]]:
