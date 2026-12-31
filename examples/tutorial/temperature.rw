@@ -1,0 +1,6 @@
+# Conversions between Celsius and Fahrenheit.
+def to_fahrenheit(c: float) -> float:
+    return c * 9.0 / 5.0 + 32.0
+
+def to_celsius(f: float) -> float:
+    return (f - 32.0) * 5.0 / 9.0

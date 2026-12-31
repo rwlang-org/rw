@@ -1,0 +1,4 @@
+# My first rw program.
+def main() -> int:
+    print("hello, rw")
+    return 0
