@@ -71,6 +71,9 @@ are no mutable global variables.
 | `rwc run FILE [-O N] [--unchecked] [-W no-RULE] [--warn-as-error] [-l LIB] [-L DIR]` | Build in a temporary directory, run it, and return its exit status. No arguments can be passed to the program |
 | `rwc check [-q] [-W no-RULE] [--warn-as-error] PATH...` | Type-check only; no IR generation or linking. A directory stands for every `.rw` file under it. A file without `main` is checked as a library. Prints `FILE: ok` for each file that passes (`-q` suppresses it). Exit status 1 if any file fails |
 | `rwc fmt [--check] PATH...` | Format files, and the `.rw` files in directories, in place. `--check` writes nothing, prints a diff, and exits with status 1 if a file is not formatted. `-` formats standard input to standard output ([spec 104](specs/104-rwc-fmt.md)) |
+| `rwc add URL [--tag TAG \| --rev COMMIT] [--name NAME]` | Add a dependency from a git repository to `rw.toml` and fetch it. Default: the newest `X.Y.Z` tag, else the current commit ([spec 107](specs/107-git-dependencies.md)) |
+| `rwc remove NAME` | Remove a dependency from `rw.toml` |
+| `rwc fetch [--locked]` | Download the dependencies and update `rw.lock`. `--locked` fails if `rw.lock` would change. No other command uses the network |
 | `rwc test [PATH...] [-k SUBSTR] [--timeout SEC] [-v] [-l LIB] [-L DIR]` | Run the `test_*` functions in `test_*.rw` / `*_test.rw` files ([9.4](#94-tests-rwc-test-and-assert_eq)) |
 | `rwc watch [--interval SEC] [-O N] [--unchecked] [-l LIB] [-L DIR] [-W no-RULE] [--warn-as-error] FILE [-- ARGS...]` | Build and run `FILE`, then stop, rebuild, and rerun it whenever a file it can import ([7.2](#72-search-path)) changes. Build errors are printed and it waits for the next change. Ctrl-C exits ([spec 72](specs/72-rwc-watch.md)) |
 | `rwc emit-ir FILE [--unchecked]` | Write the generated LLVM IR to stdout |
@@ -1855,6 +1858,7 @@ rw = ">=0.1.1"                       # optional: the compilers it works with
 
 [dependencies]
 shapes = { path = "../shapes" }      # relative to this file
+other = { git = "https://github.com/someone/other", tag = "v1.0.0" }   # see rwc add
 ```
 
 With it, `examples/demo.rw` and `tests/test_geo.rw` can import `geo.rw` from the
@@ -1867,7 +1871,12 @@ dependency looks only in that dependency and the standard library, so packages c
 have modules with the same name. A package imports only from the dependencies in
 its own `rw.toml`.
 
-Details: [spec 105](specs/105-project-manifest.md), [spec 106](specs/106-package-namespaces.md)
+`rwc fetch` downloads `git` dependencies and writes the exact commits to `rw.lock`.
+Commit both files. A program uses one version of each repository, and the
+project's own `rw.toml` decides when its dependencies disagree.
+
+Details: [spec 105](specs/105-project-manifest.md), [spec 106](specs/106-package-namespaces.md),
+[spec 107](specs/107-git-dependencies.md)
 
 ### 7.3 Rules
 
@@ -2288,7 +2297,7 @@ inference, no `for`, and so on).
 | Records, function values, closures | [20](specs/20-records.md), [21](specs/21-function-values.md), [33](specs/33-methods.md), [71](specs/71-closures.md), [98](specs/98-record-extras.md) |
 | Conversions and arithmetic | [26](specs/26-conversions.md), [42](specs/42-checked-division.md), [80](specs/80-sized-integers.md), [83](specs/83-overflow-arithmetic.md), [88](specs/88-structural-equality.md) |
 | C interop | [81](specs/81-extern-c.md) |
-| Modules | [17](specs/17-namespaced-imports.md), [54](specs/54-stdlib-bufio.md), [100](specs/100-alias-imports.md), [105](specs/105-project-manifest.md), [106](specs/106-package-namespaces.md) |
+| Modules | [17](specs/17-namespaced-imports.md), [54](specs/54-stdlib-bufio.md), [100](specs/100-alias-imports.md), [105](specs/105-project-manifest.md), [106](specs/106-package-namespaces.md), [107](specs/107-git-dependencies.md) |
 | Concurrency | [39](specs/39-sleep-and-clocks.md), [44](specs/44-channels.md), [45](specs/45-await-all-any.md), [46](specs/46-mutex.md), [76](specs/76-rwlock-condvar.md), [78](specs/78-select.md), [82](specs/82-cancel-timeout.md), [86](specs/86-spawn-any-call.md), [103](specs/103-select-send-timeout.md) |
 | I/O and networking | [12](specs/12-netpoller-tcp.md), [15](specs/15-file-io.md), [16](specs/16-async-file-io.md), [25](specs/25-blocking-fd-offload.md), [50](specs/50-dial-listen-open.md), [51](specs/51-io-errors.md), [52](specs/52-write-all.md), [53](specs/53-io-timeouts.md), [56](specs/56-socket-options.md), [69](specs/69-udp.md) |
 | OS, processes, file system | [40](specs/40-os-api.md), [43](specs/43-random.md), [57](specs/57-signals-graceful-shutdown.md), [59](specs/59-fs-path.md), [61](specs/61-process.md) |

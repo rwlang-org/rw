@@ -14,6 +14,16 @@ Each [GitHub Release](https://github.com/rwlang-org/rw/releases) has:
 | `rw-<version>-py3-none-any.whl` | the Python package; the runtime is built on first use | Python 3.11+, clang, make, Boehm GC |
 | `*.sha256`, `SHA256SUMS` | SHA-256 checksums | |
 
+`install.sh` picks the build for your machine, checks its SHA-256 checksum, and
+links `rwc` into `~/.local/bin`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/rwlang-org/rw/main/install.sh | sh
+```
+
+`RW_VERSION`, `RW_INSTALL_DIR`, and `RW_BIN_DIR` change the version and the
+directories. Or do it by hand:
+
 ```sh
 # standalone
 tar xzf rw-<version>-linux-x86_64.tar.gz
