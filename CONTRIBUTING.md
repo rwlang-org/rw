@@ -48,6 +48,16 @@ To run just a single test file:
 uv run pytest tests/test_irgen.py -v
 ```
 
+### Coverage
+
+```sh
+uv run pytest --cov=rwc --cov-report=term-missing
+```
+
+Runs of `rwc` in subprocesses count too. CI does the same, comments on the pull
+request with the difference from main, and fails below 90%
+(`fail_under` in `pyproject.toml`; the suite is at about 96%).
+
 ### C runtime
 
 ```sh
