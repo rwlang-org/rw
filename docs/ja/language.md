@@ -68,6 +68,9 @@ def main() -> int:
 | `rwc run FILE [-O N] [--unchecked] [-W no-RULE] [--warn-as-error] [-l LIB] [-L DIR]` | 一時ディレクトリでビルドして実行し、その終了ステータスを返す。プログラムへ引数は渡せない |
 | `rwc check [-q] [-W no-RULE] [--warn-as-error] PATH...` | 型検査だけを行う。IR 生成もリンクもしない。ディレクトリを渡すと、その下のすべての `.rw` ファイルが対象になる。`main` のないファイルはライブラリとして検査する。成功したファイルごとに `FILE: ok` を表示（`-q` で抑止）。1 つでも失敗すれば終了ステータス 1 |
 | `rwc fmt [--check] PATH...` | ファイルと、ディレクトリ内の `.rw` ファイルをその場で整形する。`--check` は書き込まずに差分を表示し、整形されていないファイルがあれば終了ステータス 1 を返す。`-` は標準入力を整形して標準出力に書く（[spec 104](../specs/104-rwc-fmt.md)） |
+| `rwc add URL [--tag TAG \| --rev COMMIT] [--name NAME]` | git リポジトリへの依存を `rw.toml` に加えて取得する。既定は最新の `X.Y.Z` タグ、なければ現在のコミット（[spec 107](../specs/107-git-dependencies.md)） |
+| `rwc remove NAME` | `rw.toml` から依存を取り除く |
+| `rwc fetch [--locked]` | 依存を取得し、`rw.lock` を更新する。`--locked` は、`rw.lock` が変わるなら失敗する。ほかのコマンドはネットワークを使わない |
 | `rwc test [PATH...] [-k SUBSTR] [--timeout SEC] [-v] [-l LIB] [-L DIR]` | `test_*.rw` / `*_test.rw` 内の `test_*` 関数を実行する（[9.4](#94-テストrwc-test-と-assert_eq)） |
 | `rwc watch [--interval SEC] [-O N] [--unchecked] [-l LIB] [-L DIR] [-W no-RULE] [--warn-as-error] FILE [-- ARGS...]` | `FILE` をビルドして実行し、import できるファイル（[7.2](#72-探索パス)）が変わるたびに停止・再ビルド・再実行する。ビルドエラーは表示して次の変更を待つ。Ctrl-C で終了（[spec 72](../specs/72-rwc-watch.md)） |
 | `rwc emit-ir FILE [--unchecked]` | 生成した LLVM IR を標準出力に書く |
@@ -1814,6 +1817,7 @@ rw = ">=0.1.1"                       # 省略可。対応するコンパイラ
 
 [dependencies]
 shapes = { path = "../shapes" }      # このファイルからの相対パス
+other = { git = "https://github.com/someone/other", tag = "v1.0.0" }   # rwc add で追加
 ```
 
 これで `examples/demo.rw` や `tests/test_geo.rw` からルートの `geo.rw` を
@@ -1826,7 +1830,13 @@ import できます。サブディレクトリは探しません。
 名前のモジュールがあっても構いません。import できるのは、自分の `rw.toml` に
 書いた依存だけです。
 
-詳細: [spec 105](../specs/105-project-manifest.md)、[spec 106](../specs/106-package-namespaces.md)
+`git` の依存は `rwc fetch` で取得し、正確なコミットを `rw.lock` に記録します。
+どちらのファイルもコミットしてください。1 つのプログラムで使うのは、リポジトリ
+ごとに 1 つの版だけです。依存どうしの指定が食い違うときは、プロジェクト自身の
+`rw.toml` で決めます。
+
+詳細: [spec 105](../specs/105-project-manifest.md)、[spec 106](../specs/106-package-namespaces.md)、
+[spec 107](../specs/107-git-dependencies.md)
 
 ### 7.3 規則
 
@@ -2242,7 +2252,7 @@ def test_add() -> void:
 | レコード・関数値・クロージャ | [20](../specs/20-records.md), [21](../specs/21-function-values.md), [33](../specs/33-methods.md), [71](../specs/71-closures.md), [98](../specs/98-record-extras.md) |
 | 変換と演算 | [26](../specs/26-conversions.md), [42](../specs/42-checked-division.md), [80](../specs/80-sized-integers.md), [83](../specs/83-overflow-arithmetic.md), [88](../specs/88-structural-equality.md) |
 | C との連携 | [81](../specs/81-extern-c.md) |
-| モジュール | [17](../specs/17-namespaced-imports.md), [54](../specs/54-stdlib-bufio.md), [100](../specs/100-alias-imports.md), [105](../specs/105-project-manifest.md), [106](../specs/106-package-namespaces.md) |
+| モジュール | [17](../specs/17-namespaced-imports.md), [54](../specs/54-stdlib-bufio.md), [100](../specs/100-alias-imports.md), [105](../specs/105-project-manifest.md), [106](../specs/106-package-namespaces.md), [107](../specs/107-git-dependencies.md) |
 | 並行処理 | [39](../specs/39-sleep-and-clocks.md), [44](../specs/44-channels.md), [45](../specs/45-await-all-any.md), [46](../specs/46-mutex.md), [76](../specs/76-rwlock-condvar.md), [78](../specs/78-select.md), [82](../specs/82-cancel-timeout.md), [86](../specs/86-spawn-any-call.md), [103](../specs/103-select-send-timeout.md) |
 | I/O とネットワーク | [12](../specs/12-netpoller-tcp.md), [15](../specs/15-file-io.md), [16](../specs/16-async-file-io.md), [25](../specs/25-blocking-fd-offload.md), [50](../specs/50-dial-listen-open.md), [51](../specs/51-io-errors.md), [52](../specs/52-write-all.md), [53](../specs/53-io-timeouts.md), [56](../specs/56-socket-options.md), [69](../specs/69-udp.md) |
 | OS・プロセス・ファイルシステム | [40](../specs/40-os-api.md), [43](../specs/43-random.md), [57](../specs/57-signals-graceful-shutdown.md), [59](../specs/59-fs-path.md), [61](../specs/61-process.md) |
