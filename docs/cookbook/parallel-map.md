@@ -54,4 +54,4 @@ true
 ```
 
 For work that only computes, more tasks than processors do not help; see
-`RW_WORKERS` in the [language reference](../language.md#113-environment-variables).
+`RW_WORKERS` in the [language reference](../language.md#13-environment-variables).
