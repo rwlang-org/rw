@@ -6,7 +6,7 @@ import argparse
 import difflib
 import sys
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from . import __version__
 from .diagnostics import WARNING_RULES, CompileError, Diagnostic, WarningPolicy
@@ -182,6 +182,46 @@ def cmd_test(args: argparse.Namespace) -> int:
                link_libs=args.libs, link_dirs=args.lib_dirs)
 
 
+def _packages(action: Callable[[], None]) -> int:
+    from .manifest import FetchError
+    from .packages import PackageError
+
+    try:
+        action()
+    except CompileError as e:
+        _report(e, "", Path())
+        return 1
+    except FetchError as e:
+        print(f"error: the package {e}", file=sys.stderr)
+        return 1
+    except (PackageError, OSError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def cmd_add(args: argparse.Namespace) -> int:
+    """Add a git dependency (spec 107)."""
+    from . import packages
+
+    def action() -> None:
+        name, source = packages.add(Path("."), args.url, args.tag, args.rev, args.name)
+        print(f"added {name}: {source}")
+    return _packages(action)
+
+
+def cmd_remove(args: argparse.Namespace) -> int:
+    from . import packages
+
+    return _packages(lambda: packages.remove(Path("."), args.name))
+
+
+def cmd_fetch(args: argparse.Namespace) -> int:
+    from . import packages
+
+    return _packages(lambda: packages.fetch(Path("."), args.locked))
+
+
 def cmd_watch(args: argparse.Namespace) -> int:
     """Rebuild and rerun on every source change (spec 72)."""
     from .watch import watch
@@ -303,6 +343,22 @@ def main(argv: Optional[list[str]] = None) -> int:
     _add_warning_args(p_watch)
     _add_link_args(p_watch)
     p_watch.set_defaults(func=cmd_watch)
+
+    p_add = sub.add_parser("add", help="add a dependency from a git repository to rw.toml")
+    p_add.add_argument("url", help="https://, ssh://, or file:// URL")
+    version = p_add.add_mutually_exclusive_group()
+    version.add_argument("--tag", default="", help="default: the newest X.Y.Z tag, else the current commit")
+    version.add_argument("--rev", default="", help="a full commit id")
+    p_add.add_argument("--name", default="", help="the name to import it by (default: its package name)")
+    p_add.set_defaults(func=cmd_add)
+
+    p_remove = sub.add_parser("remove", help="remove a dependency from rw.toml")
+    p_remove.add_argument("name")
+    p_remove.set_defaults(func=cmd_remove)
+
+    p_fetch = sub.add_parser("fetch", help="download the dependencies and update rw.lock")
+    p_fetch.add_argument("--locked", action="store_true", help="fail if rw.lock does not match rw.toml")
+    p_fetch.set_defaults(func=cmd_fetch)
 
     p_ast = sub.add_parser("emit-ast", help="print parsed AST")
     p_ast.add_argument("input")

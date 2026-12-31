@@ -14,6 +14,7 @@ from pathlib import Path
 
 from .diagnostics import CompileError, WarningPolicy
 from .driver import compile_source
+from .lockfile import LOCK
 from .manifest import find_manifest, load_package
 
 Snapshot = dict[str, float]
@@ -42,11 +43,12 @@ def _watched(entry_dir: Path) -> list[Path]:
         packages = load_package(entry_dir).walk()
         dirs = [d for p in packages for d in p.dirs]
         manifests = [p.manifest for p in packages if p.manifest]
+        manifests += [m.with_name(LOCK) for m in manifests[:1]]
     except CompileError as e:
         # Wait for the manifest to be fixed: the nearest one and the one at fault.
         nearest = find_manifest(entry_dir)
         dirs = [entry_dir]
-        manifests = [Path(e.diagnostics[0].file)] + ([nearest] if nearest else [])
+        manifests = [Path(e.diagnostics[0].file)] + ([nearest, nearest.with_name(LOCK)] if nearest else [])
     return [p for d in dirs for p in sorted(d.glob("*.rw"))] + manifests
 
 
