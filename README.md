@@ -28,10 +28,8 @@ With a [release build](https://github.com/rwlang-org/rw/releases) (needs clang
 and the Boehm GC, but not Python):
 
 ```sh
-VERSION=0.1.0 PLATFORM=macos-arm64   # or linux-x86_64, linux-arm64
-curl -LO https://github.com/rwlang-org/rw/releases/download/v$VERSION/rw-$VERSION-$PLATFORM.tar.gz
-tar xzf rw-$VERSION-$PLATFORM.tar.gz
-export PATH="$PWD/rw-$VERSION-$PLATFORM:$PATH"
+curl -fsSL https://raw.githubusercontent.com/rwlang-org/rw/main/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
 
 cat > hello.rw <<'RW'
 def main() -> int:

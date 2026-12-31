@@ -1,0 +1,16 @@
+# Only what the compiler needs.
+*
+!rwc
+!runtime
+!stdlib
+!scripts
+!examples/hello.rw
+!pyproject.toml
+!setup.py
+!MANIFEST.in
+!uv.lock
+!README.md
+!LICENSE
+**/__pycache__
+**/*.o
+**/*.a

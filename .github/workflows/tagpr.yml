@@ -37,3 +37,14 @@ jobs:
     uses: ./.github/workflows/release.yml
     with:
       tag: ${{ needs.tagpr.outputs.tag }}
+
+  # The same for the Docker image (#83).
+  docker:
+    needs: tagpr
+    if: needs.tagpr.outputs.tag != ''
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/docker.yml
+    with:
+      tag: ${{ needs.tagpr.outputs.tag }}

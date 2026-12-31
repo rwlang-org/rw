@@ -14,6 +14,16 @@ Each [GitHub Release](https://github.com/rwlang-org/rw/releases) has:
 | `rw-<version>-py3-none-any.whl` | the Python package; the runtime is built on first use | Python 3.11+, clang, make, Boehm GC |
 | `*.sha256`, `SHA256SUMS` | SHA-256 checksums | |
 
+`install.sh` picks the build for your machine, checks its SHA-256 checksum, and
+links `rwc` into `~/.local/bin`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/rwlang-org/rw/main/install.sh | sh
+```
+
+`RW_VERSION`, `RW_INSTALL_DIR`, and `RW_BIN_DIR` change the version and the
+directories. Or do it by hand:
+
 ```sh
 # standalone
 tar xzf rw-<version>-linux-x86_64.tar.gz
@@ -23,6 +33,20 @@ tar xzf rw-<version>-linux-x86_64.tar.gz
 pip install https://github.com/rwlang-org/rw/releases/download/v<version>/rw-<version>-py3-none-any.whl
 rwc run hello.rw
 ```
+
+### Docker
+
+From the first release after 0.1.1, there is an image for x86_64 and arm64 with
+clang, the Boehm GC, and git:
+
+```sh
+docker run --rm -v "$PWD:/work" ghcr.io/rwlang-org/rw run hello.rw
+```
+
+`rwc build` writes a Linux binary that needs `libgc.so.1` where it runs. Add
+`--user "$(id -u):$(id -g)"` on Linux so that the files belong to you.
+
+### Wheel
 
 An installed wheel builds `librw.a` next to its copy of the runtime, or under
 `~/.cache/rw/<version>/` if that directory is read-only. `RW_HOME` points rwc
