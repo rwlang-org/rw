@@ -6,10 +6,10 @@ import argparse
 import difflib
 import sys
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Optional, Sequence
 
 from . import __version__
-from .diagnostics import WARNING_RULES, CompileError, Diagnostic, WarningPolicy
+from .diagnostics import WARNING_RULES, CompileError, Diagnostic, DiagnosticRenderer, WarningPolicy, use_color
 from .driver import check_directory, check_source, compile_source, emit_ast, emit_ir, run_executable
 from .formatter import format_source
 from .lexer import LexerError
@@ -34,17 +34,15 @@ def _rw_files(paths: list[str]) -> list[Path]:
     return list(dict.fromkeys(files))
 
 
+def _show(diags: Sequence[Diagnostic], sources: Optional[dict[str, str]] = None) -> None:
+    """Print diagnostics. The files in `sources` are not read again."""
+    renderer = DiagnosticRenderer(sources, use_color(sys.stderr))
+    for diag in diags:
+        print(renderer.render(diag), file=sys.stderr)
+
+
 def _report(err: CompileError, source: str, src_path: Path) -> None:
-    for diag in err.diagnostics:
-        # A diagnostic from an imported module names that module's file; render
-        # the snippet from it rather than from the entry source.
-        text = source
-        if diag.file != str(src_path):
-            try:
-                text = Path(diag.file).read_text(encoding="utf-8")
-            except OSError:
-                pass
-        print(diag.render(text), file=sys.stderr)
+    _show(err.diagnostics, {str(src_path): source})
     if err.truncated:
         print(f"too many errors; stopped after {len(err.diagnostics)}", file=sys.stderr)
     elif len(err.diagnostics) > 1:
@@ -52,11 +50,7 @@ def _report(err: CompileError, source: str, src_path: Path) -> None:
 
 
 def _render_warning(diag: Diagnostic) -> None:
-    try:
-        source = Path(diag.file).read_text(encoding="utf-8")
-    except OSError:
-        source = ""
-    print(diag.render(source), file=sys.stderr)
+    _show([diag])
 
 
 def _warning_policy(args: argparse.Namespace) -> WarningPolicy:
@@ -120,7 +114,7 @@ def cmd_emit_ir(args: argparse.Namespace) -> int:
         # Wrap into CompileError for uniform reporting.
         from .diagnostics import Diagnostic
         diag = Diagnostic(str(src_path), e.line, e.col, getattr(e, "length", 1), e.message)
-        print(diag.render(source), file=sys.stderr)
+        _show([diag], {diag.file: source})
         return 1
     except CompileError as e:
         _report(e, source, src_path)
@@ -170,7 +164,7 @@ def cmd_fmt(args: argparse.Namespace) -> int:
             result = format_source(source)
         except (LexerError, ParserError) as e:
             diag = Diagnostic(str(path), e.line, e.col, e.length, e.message)
-            print(diag.render(source), file=sys.stderr)
+            _show([diag], {diag.file: source})
             status = 1
             continue
         if args.check:
@@ -258,7 +252,7 @@ def cmd_emit_ast(args: argparse.Namespace) -> int:
     except (LexerError, ParserError) as e:
         from .diagnostics import Diagnostic
         diag = Diagnostic(str(src_path), e.line, e.col, getattr(e, "length", 1), e.message)
-        print(diag.render(source), file=sys.stderr)
+        _show([diag], {diag.file: source})
         return 1
     print(_format_ast(ast))
     return 0

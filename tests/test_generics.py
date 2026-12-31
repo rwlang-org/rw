@@ -258,8 +258,7 @@ def test_call_errors(call, msg, hint):
 def test_endless_instances(arg):
     src = f"def f[T](x: T) -> int:\n    return f({arg})\ndef main() -> int:\n    return f(1)\n"
     [(msg, _)] = _errors(src)
-    assert msg.startswith("`f` calls itself with ever larger types (in `f[")
-    assert msg.endswith(", needed at <input>:2)") and len(msg) < 200
+    assert msg == "`f` calls itself with ever larger types"
 
 
 def test_instances():

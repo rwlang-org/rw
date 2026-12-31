@@ -100,7 +100,9 @@ Options:
   `check`, and `watch` accept it.
 
 Warnings (`warning[RULE]: ...`) do not stop the build.
-Each error is a diagnostic with the file name, line, column, and a caret. The
+Each error is a diagnostic with the file name, line, column, and a caret. Other places
+that matter, such as the first of two definitions, are shown with `---` and a text
+([spec 118](specs/118-diagnostic-labels.md)). On a terminal there are colors. The
 type checker reports every error it finds, up to 20; a syntax error stops the
 compiler at once. A misspelled name gets a
 `help: did you mean ...?` line, and a type mismatch gets the conversion that
@@ -117,6 +119,7 @@ Details: [spec 48](specs/48-rwc-check.md), [spec 49](specs/49-did-you-mean.md),
 
 | Variable | Read by | Meaning |
 |---|---|---|
+| `NO_COLOR` | compiler | If set to anything, errors and warnings have no colors |
 | `RW_OPT_LEVEL` | compiler | Optimization level when `-O` is omitted (0–3, default 2) |
 | `RW_STDLIB` | compiler | Standard library directory (default: the repository's `stdlib/`) |
 | `RW_GC_PREFIX` | compiler (`scripts/gc-prefix.sh`) | Install prefix of the Boehm GC; overrides the pkg-config / brew search |
@@ -2513,4 +2516,4 @@ inference, no `for`, and so on).
 | I/O and networking | [12](specs/12-netpoller-tcp.md), [15](specs/15-file-io.md), [16](specs/16-async-file-io.md), [25](specs/25-blocking-fd-offload.md), [50](specs/50-dial-listen-open.md), [51](specs/51-io-errors.md), [52](specs/52-write-all.md), [53](specs/53-io-timeouts.md), [56](specs/56-socket-options.md), [69](specs/69-udp.md) |
 | OS, processes, file system | [40](specs/40-os-api.md), [43](specs/43-random.md), [57](specs/57-signals-graceful-shutdown.md), [59](specs/59-fs-path.md), [61](specs/61-process.md) |
 | Standard library and web | [58](specs/58-json.md), [60](specs/60-log.md), [62](specs/62-url-web-requests.md), [63](specs/63-web-static-middleware.md), [64](specs/64-web-keepalive.md), [65](specs/65-web-chunked-requests.md), [66](specs/66-template.md), [111](specs/111-text-and-utf8.md) |
-| Tools and runtime | [48](specs/48-rwc-check.md), [49](specs/49-did-you-mean.md), [67](specs/67-garbage-collection.md), [113](specs/113-values-and-sharing.md), [114](specs/114-wasm-plan.md), [68](specs/68-rwc-test.md), [70](specs/70-optimization-levels.md), [84](specs/84-multiple-errors.md), [104](specs/104-rwc-fmt.md) |
+| Tools and runtime | [48](specs/48-rwc-check.md), [49](specs/49-did-you-mean.md), [67](specs/67-garbage-collection.md), [113](specs/113-values-and-sharing.md), [114](specs/114-wasm-plan.md), [68](specs/68-rwc-test.md), [70](specs/70-optimization-levels.md), [84](specs/84-multiple-errors.md), [104](specs/104-rwc-fmt.md), [118](specs/118-diagnostic-labels.md) |

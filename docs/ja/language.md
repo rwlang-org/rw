@@ -95,7 +95,9 @@ def main() -> int:
   `run`、`check`、`watch` が受け付けます。
 
 警告（`warning[RULE]: ...`）ではビルドは止まりません。
-エラーは、ファイル名・行・桁・キャレット付きの診断として表示されます。
+エラーは、ファイル名・行・桁・キャレット付きの診断として表示されます。二重定義の
+もう一方の定義など、関係する場所も `---` と説明付きで示します
+（[spec 118](../specs/118-diagnostic-labels.md)）。端末では色が付きます。
 型検査は見つけたエラーを最大 20 件までまとめて報告します。構文エラーでは
 その場で止まります。名前の綴り間違いには `help: did you mean ...?`、型の
 不一致には `float(...)` などの変換方法が添えられます。
@@ -111,6 +113,7 @@ C ランタイム `runtime/librw.a` がなければ、初回のビルド時に `
 
 | 変数 | 読む側 | 意味 |
 |---|---|---|
+| `NO_COLOR` | コンパイラ | 何か設定すると、エラーと警告に色を付けない |
 | `RW_OPT_LEVEL` | コンパイラ | `-O` を省略したときの最適化レベル（0–3、既定 2） |
 | `RW_STDLIB` | コンパイラ | 標準ライブラリのディレクトリ（既定はリポジトリの `stdlib/`） |
 | `RW_GC_PREFIX` | コンパイラ（`scripts/gc-prefix.sh`） | Boehm GC のインストール先。pkg-config や brew による探索より優先 |
@@ -2468,4 +2471,4 @@ def test_add() -> void:
 | I/O とネットワーク | [12](../specs/12-netpoller-tcp.md), [15](../specs/15-file-io.md), [16](../specs/16-async-file-io.md), [25](../specs/25-blocking-fd-offload.md), [50](../specs/50-dial-listen-open.md), [51](../specs/51-io-errors.md), [52](../specs/52-write-all.md), [53](../specs/53-io-timeouts.md), [56](../specs/56-socket-options.md), [69](../specs/69-udp.md) |
 | OS・プロセス・ファイルシステム | [40](../specs/40-os-api.md), [43](../specs/43-random.md), [57](../specs/57-signals-graceful-shutdown.md), [59](../specs/59-fs-path.md), [61](../specs/61-process.md) |
 | 標準ライブラリ・Web | [58](../specs/58-json.md), [60](../specs/60-log.md), [62](../specs/62-url-web-requests.md), [63](../specs/63-web-static-middleware.md), [64](../specs/64-web-keepalive.md), [65](../specs/65-web-chunked-requests.md), [66](../specs/66-template.md), [111](../specs/111-text-and-utf8.md) |
-| ツールとランタイム | [48](../specs/48-rwc-check.md), [49](../specs/49-did-you-mean.md), [67](../specs/67-garbage-collection.md), [113](../specs/113-values-and-sharing.md), [114](../specs/114-wasm-plan.md), [68](../specs/68-rwc-test.md), [70](../specs/70-optimization-levels.md), [84](../specs/84-multiple-errors.md), [104](../specs/104-rwc-fmt.md) |
+| ツールとランタイム | [48](../specs/48-rwc-check.md), [49](../specs/49-did-you-mean.md), [67](../specs/67-garbage-collection.md), [113](../specs/113-values-and-sharing.md), [114](../specs/114-wasm-plan.md), [68](../specs/68-rwc-test.md), [70](../specs/70-optimization-levels.md), [84](../specs/84-multiple-errors.md), [104](../specs/104-rwc-fmt.md), [118](../specs/118-diagnostic-labels.md) |
