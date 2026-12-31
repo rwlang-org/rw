@@ -239,6 +239,7 @@ class Parser:
     def parse_class_def(self) -> A.ClassDef:
         kw = self.eat(TokenKind.KW_CLASS, "'class'")
         name_tok = self.eat(TokenKind.IDENT, "class name")
+        type_params = self._parse_type_params()
         self.eat(TokenKind.COLON, "':' to start class body")
         self.eat(TokenKind.NEWLINE)
         self.eat(TokenKind.INDENT, "indented block of fields")
@@ -253,7 +254,7 @@ class Parser:
             if self._match_pass():
                 continue
             if self.cur.kind == TokenKind.KW_DEF:
-                fdef, is_static = self._parse_method(name_tok.value)
+                fdef, is_static = self._parse_method(name_tok.value, type_params=type_params)
                 (statics if is_static else methods).append(fdef.name.split(".", 1)[1])
                 method_defs.append(fdef)
                 continue
@@ -266,7 +267,7 @@ class Parser:
         self.eat(TokenKind.DEDENT)
         self._check_default_order(fields, "field")
         return A.ClassDef(name_tok.value, fields, kw.line, kw.col,
-                          methods=methods, method_defs=method_defs, statics=statics)
+                          methods=methods, method_defs=method_defs, statics=statics, type_params=type_params)
 
     # ------- traits (spec 109) -------
     def _at_word(self, word: str) -> bool:
@@ -322,6 +323,7 @@ class Parser:
     def parse_enum_def(self) -> A.EnumDef:
         kw = self.eat(TokenKind.KW_ENUM, "'enum'")
         name_tok = self.eat(TokenKind.IDENT, "enum name")
+        type_params = self._parse_type_params()
         self.eat(TokenKind.COLON, "':' to start enum body")
         self.eat(TokenKind.NEWLINE)
         self.eat(TokenKind.INDENT, "indented block of variants")
@@ -348,14 +350,16 @@ class Parser:
             payloads.append(payload)
             self.eat(TokenKind.NEWLINE)
         self.eat(TokenKind.DEDENT)
-        return A.EnumDef(name_tok.value, variants, kw.line, kw.col, pos, payloads)
+        return A.EnumDef(name_tok.value, variants, kw.line, kw.col, pos, payloads, type_params)
 
     def _parse_method(self, class_name: str, self_type: Optional[str] = None,
-                      bodiless: Optional[List[str]] = None) -> "tuple[A.FuncDef, bool]":
+                      bodiless: Optional[List[str]] = None,
+                      type_params: Optional[List[A.TypeParam]] = None) -> "tuple[A.FuncDef, bool]":
         """`def m(self, params) -> R:` in a class body, lowered to a function
         `Class.m` with `self: Class` as its first parameter (spec 33). Without
         `self` it is static (spec 98); the second result says so. The body may
-        be missing if `bodiless` is given, and the name is then added to it."""
+        be missing if `bodiless` is given, and the name is then added to it.
+        `type_params` are those of the class (spec 115)."""
         kw = self.eat(TokenKind.KW_DEF, "'def'")
         name_tok = self.eat(TokenKind.IDENT, "method name")
         self._reject_type_params("a method")
@@ -366,7 +370,8 @@ class Parser:
         if not is_static:
             self.i += 1
             params.append(A.Param(
-                "self", A.TypeName(self_type or class_name, self_tok.line, self_tok.col),
+                "self", A.TypeName(self_type or class_name, self_tok.line, self_tok.col, args=[
+                    A.TypeName(p.name, self_tok.line, self_tok.col) for p in type_params or []]),
                 self_tok.line, self_tok.col,
             ))
         elif self.cur.kind != TokenKind.RPAREN:
@@ -384,7 +389,8 @@ class Parser:
             self.eat(TokenKind.COLON, "':' to start method body")
             self.eat(TokenKind.NEWLINE)
             body = self.parse_block()
-        return A.FuncDef(f"{class_name}.{name_tok.value}", params, ret_ty, body, kw.line, kw.col), is_static
+        return A.FuncDef(f"{class_name}.{name_tok.value}", params, ret_ty, body, kw.line, kw.col,
+                         type_params=list(type_params or [])), is_static
 
     # ------- function definitions -------
     def parse_func_def(self) -> A.FuncDef:
@@ -408,11 +414,12 @@ class Parser:
 
     def _reject_type_params(self, what: str) -> None:
         if self.cur.kind == TokenKind.LBRACK:
-            raise ParserError(f"{what} cannot have type parameters; only a top-level function can",
+            raise ParserError(f"{what} cannot have type parameters; only a top-level function, a class, or an enum can",
                               self.cur.line, self.cur.col, 1)
 
     def _parse_type_params(self) -> List[A.TypeParam]:
-        """`[T, U: Trait]` after the name of a function (spec 108), if it is there."""
+        """`[T, U: Trait]` after the name of a function (spec 108), a class, or
+        an enum (spec 115), if it is there."""
         if self.cur.kind != TokenKind.LBRACK:
             return []
         self.i += 1
@@ -489,6 +496,16 @@ class Parser:
             # that omits the argument.
             default = self.parse_expr()
         return A.Param(name_tok.value, ty, name_tok.line, name_tok.col, default=default)
+
+    def _parse_type_args(self) -> List[A.TypeExpr]:
+        """`[A, B]` after the name of a generic type (spec 115), if it is there."""
+        if not self.match(TokenKind.LBRACK):
+            return []
+        args = [self.parse_type()]
+        while self._next_item(TokenKind.RBRACK):
+            args.append(self.parse_type())
+        self.eat(TokenKind.RBRACK, "']' after the type arguments")
+        return args
 
     def parse_type(self) -> A.TypeExpr:
         t = self.cur
@@ -592,8 +609,8 @@ class Parser:
             if self.cur.kind == TokenKind.DOT:
                 self.i += 1  # consume '.'
                 name = self.eat(TokenKind.IDENT, "class name after '.'")
-                return A.TypeName(name.value, t.line, t.col, module=t.value)
-            return A.TypeName(t.value, t.line, t.col)
+                return A.TypeName(name.value, t.line, t.col, module=t.value, args=self._parse_type_args())
+            return A.TypeName(t.value, t.line, t.col, args=self._parse_type_args())
         raise ParserError(
             f"expected type, got {t.kind.name}", t.line, t.col, max(1, len(t.value))
         )
@@ -636,7 +653,8 @@ class Parser:
         if t.kind == TokenKind.KW_DEF:
             fdef = self.parse_func_def()
             if fdef.type_params:
-                raise ParserError("a nested function cannot have type parameters; only a top-level function can",
+                raise ParserError("a nested function cannot have type parameters; "
+                                  "only a top-level function, a class, or an enum can",
                                   fdef.type_params[0].line, fdef.type_params[0].col, 1)
             if any(p.default is not None for p in fdef.params):
                 raise ParserError("a nested function cannot have default arguments",

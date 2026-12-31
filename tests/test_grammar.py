@@ -25,7 +25,9 @@ EXTRA_RULES = re.compile("|".join([
     "invalid assignment target", "invalid compound assignment target", "cannot assign to a slice",
     "'spawn' must be followed", "defer must be followed", "positional argument after keyword",
     r"range\(\)", "duplicate variant", "duplicate `case", "mixed match arms", "match on ",
-    "a select ", "must be the last arm of a select", "invalid expression in f-string", TOO_DEEP,
+    "a select ", "must be the last arm of a select", "a tuple type needs at least",
+    "between Dict type", r"to close (Dict|Channel|tuple|ptr|Callable)\[", "start the parameter type list",
+    "invalid expression in f-string", TOO_DEEP,
 ]))
 
 
@@ -186,6 +188,8 @@ def test_statements(body):
     "enum A:\n  B\n  C(int, string,)\n", "enum A:\n  B()\n", "enum A:\n  pass\n",
     "def f(a: int, b: int = 1) -> int:\n  return 1\n",
     "def f() -> int: return 1\n", "def f():\n  pass\n", "def f() -> int:\n  # nothing\n", "class A:\n",
+    "class A[T, U: x.Show + Eq,]:\n  a: B[T, c.D[int]]\n  def f(self) -> A[T, U]:\n    return self\n", "class A[]:\n  a: B[]\n",
+    "enum A[T]:\n  B(A[T,])\n", "type A = Dict[int]\n", "type A = Channel[a, b]\n", "type A = Callable[a, b]\n",
 ])
 def test_definitions(source):
     compare(source)

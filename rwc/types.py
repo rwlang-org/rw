@@ -88,31 +88,80 @@ class FutureType(Type):
         self.name = f"Future[{self.inner}]"
 
 
-class ClassType(Type):
-    """A user-declared record type (spec 20).
+class _UserType(Type):
+    """A type that the program declares with `class` or `enum`, compared by
+    identity: two with the same name in different modules are different types.
 
-    Compared by identity: two classes with the same name in different
-    modules are different types. `fields` is filled in after every class
-    name of the module is known, so classes may refer to later classes.
-    """
+    `class Stack[T]` (spec 115) declares a template. It has `params` and is not
+    the type of any value; `apply` gives those types, such as `Stack[int]`.
+    Each is one object, so identity works for them as well."""
 
     def __init__(self, name: str, module: Optional[str]) -> None:
         # Display name: bare for the entry module, qualified for imports.
         self.name = name if module is None else f"{module}.{name}"
         self.short_name = name
         self.module = module
-        self.fields: List[Tuple[str, Type]] = []
-        # Method name -> (module, "Class.method") function key (spec 33).
-        self.methods: Dict[str, Tuple[Optional[str], str]] = {}
-        # The same for static methods, and field name -> ConstValue (spec 98).
-        self.statics: Dict[str, Tuple[Optional[str], str]] = {}
-        self.defaults: Dict[str, Any] = {}
+        self.params: List[TypeVar] = []
+        self.template: Optional[Any] = None
+        self.args: List[Type] = []
+        self._applied: Dict[Any, Any] = {}
+
+    def _apply(self, args: List[Type], new: Any) -> Any:
+        # A type parameter is known by its name only, but what it can do
+        # depends on where it was declared.
+        key = tuple((a, frozenset((v.name, v.bounds) for v in _vars(a))) for a in args)
+        if key not in self._applied:
+            new.name = f"{self.name}[{', '.join(str(a) for a in args)}]"
+            new.template, new.args = self, args
+            self._applied[key] = new
+        return self._applied[key]
+
+    @property
+    def binding(self) -> Dict[str, Type]:
+        """The type arguments by the name of their parameter."""
+        if self.template is None:
+            return {}
+        return {p.name: a for p, a in zip(self.template.params, self.args, strict=True)}
 
     def __eq__(self, other: object) -> bool:
         return self is other
 
     def __hash__(self) -> int:
         return id(self)
+
+
+class ClassType(_UserType):
+    """A user-declared record type (spec 20). `fields` is filled in after every
+    class name of the module is known, so classes may refer to later classes."""
+
+    def __init__(self, name: str, module: Optional[str]) -> None:
+        super().__init__(name, module)
+        self._fields: List[Tuple[str, Type]] = []
+        # Method name -> (module, "Class.method") function key (spec 33).
+        self._methods: Dict[str, Tuple[Optional[str], str]] = {}
+        # The same for static methods, and field name -> ConstValue (spec 98).
+        self.statics: Dict[str, Tuple[Optional[str], str]] = {}
+        self.defaults: Dict[str, Any] = {}
+
+    def apply(self, args: List[Type]) -> "ClassType":
+        new = ClassType(self.short_name, self.module)
+        new.statics = self.statics
+        return self._apply(args, new)
+
+    @property
+    def fields(self) -> List[Tuple[str, Type]]:
+        # Not when the type is made: the template may not have them yet, and
+        # they may contain this type again.
+        if self.template is not None and len(self._fields) != len(self.template._fields):
+            self._fields = [(n, substitute(t, self.binding)) for n, t in self.template._fields]
+        return self._fields
+
+    @property
+    def methods(self) -> Dict[str, Tuple[Optional[str], str]]:
+        if self.template is not None and len(self._methods) != len(self.template._methods):
+            types = ", ".join(str(a) for a in self.args)
+            self._methods = {n: (m, f"{f}[{types}]") for n, (m, f) in self.template._methods.items()}
+        return self._methods
 
     def field_index(self, name: str) -> Optional[int]:
         for i, (fname, _) in enumerate(self.fields):
@@ -121,29 +170,29 @@ class ClassType(Type):
         return None
 
 
-class EnumType(Type):
+class EnumType(_UserType):
     """A user-declared enum (spec 77): a value is the index of one of
     `variants`, with the values of `payloads[index]` (spec 87). `payloads` is
-    filled in after every type name is known. Compared by identity, like
-    ClassType."""
+    filled in after every type name is known."""
 
     def __init__(self, name: str, module: Optional[str], variants: List[str]) -> None:
-        self.name = name if module is None else f"{module}.{name}"
-        self.short_name = name
-        self.module = module
+        super().__init__(name, module)
         self.variants = variants
-        self.payloads: List[List[Type]] = [[] for _ in variants]
+        self._payloads: List[List[Type]] = [[] for _ in variants]
+
+    def apply(self, args: List[Type]) -> "EnumType":
+        return self._apply(args, EnumType(self.short_name, self.module, self.variants))
+
+    @property
+    def payloads(self) -> List[List[Type]]:
+        if self.template is not None and [*map(len, self._payloads)] != [*map(len, self.template._payloads)]:
+            self._payloads = [[substitute(t, self.binding) for t in ps] for ps in self.template._payloads]
+        return self._payloads
 
     @property
     def has_data(self) -> bool:
         """Whether some variant carries a payload."""
         return any(self.payloads)
-
-    def __eq__(self, other: object) -> bool:
-        return self is other
-
-    def __hash__(self) -> int:
-        return id(self)
 
 
 class FunctionType(Type):
@@ -263,8 +312,8 @@ BUILTIN_TRAITS: Dict[str, Trait] = {t.name: t for t in (EQ, SHOW, ORD, HASHABLE)
 
 
 class TypeVar(Type):
-    """A type parameter of a generic function (spec 108), as its definition
-    sees it: a type about which only its traits are known."""
+    """A type parameter of a generic function (spec 108) or type (spec 115), as
+    its definition sees it: a type about which only its traits are known."""
 
     def __init__(self, name: str, bounds: Tuple[Trait, ...] = ()) -> None:
         self.name = name
@@ -306,6 +355,8 @@ def _parts(t: Type) -> Optional[List[Type]]:
         return [*t.params, t.ret]
     if isinstance(t, (ListType, DictType, TupleType, OptionType, ResultType)):
         return components(t)
+    if isinstance(t, _UserType) and t.args:
+        return t.args
     return None
 
 
@@ -320,6 +371,9 @@ def _with_parts(t: Type, parts: List[Type]) -> Type:
         return TupleType(parts)
     if isinstance(t, FunctionType):
         return FunctionType(parts[:-1], parts[-1])
+    if isinstance(t, (ClassType, EnumType)):
+        assert t.template is not None
+        return t.template.apply(parts)
     return type(t)(*parts)
 
 
@@ -340,6 +394,10 @@ def type_vars(t: Type) -> Set[str]:
     return {v for p in _parts(t) or [] for v in type_vars(p)}
 
 
+def _vars(t: Type) -> List[TypeVar]:
+    return [t] if isinstance(t, TypeVar) else [v for p in _parts(t) or [] for v in _vars(p)]
+
+
 def match_type(pattern: Type, actual: Type, binding: Dict[str, Type]) -> bool:
     """Whether `actual` is `pattern` with some types for its type parameters.
     Adds those found to `binding`, and respects those already there. The type
@@ -349,6 +407,8 @@ def match_type(pattern: Type, actual: Type, binding: Dict[str, Type]) -> bool:
     want, have = _parts(pattern), _parts(actual)
     if want is None or have is None:
         return pattern == actual
+    if isinstance(pattern, _UserType) and pattern.template is not getattr(actual, "template", None):
+        return False
     return type(pattern) is type(actual) and len(want) == len(have) and all(
         [match_type(w, h, binding) for w, h in zip(want, have, strict=True)])
 

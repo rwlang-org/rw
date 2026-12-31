@@ -32,7 +32,7 @@ def main() -> int:
 
 ## Non-Goals
 
-- Generic records and enums ([#324](https://github.com/rwlang-org/rw/issues/324)).
+- Generic records and enums. They are [spec 115](115-generic-types.md).
 - Bounds, such as "a `T` that can be compared". They need traits, which are
   [spec 109](109-traits.md).
 - Type parameters on methods, nested functions, and `extern "c"` functions.

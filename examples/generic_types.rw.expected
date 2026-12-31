@@ -1,0 +1,10 @@
+Stack(items=[0, 10, 20])
+20
+10
+0
+true
+2
+[1, 2, 5, 8]
+["a", "b"]
+false
+Pair(first=1, second="one")

@@ -20,6 +20,8 @@ class TypeName:
     col: int
     # Module qualifier for `mod.Class` type names (spec 20). None otherwise.
     module: Optional[str] = None
+    # `Name[A, B]` for a generic class or enum (spec 115).
+    args: List["TypeExpr"] = field(default_factory=list)
 
 
 @dataclass
@@ -695,7 +697,8 @@ class FuncDef:
     col: int
     # `extern "c" def ...` (spec 81): the C symbol it names; the body is empty.
     extern_symbol: Optional[str] = None
-    # `def f[T, U](...)` (spec 108); empty for an ordinary function.
+    # `def f[T, U](...)` (spec 108); empty for an ordinary function. A method
+    # has those of its class (spec 115).
     type_params: List[TypeParam] = field(default_factory=list)
 
 
@@ -746,6 +749,7 @@ class ClassDef:
     methods: List[str] = field(default_factory=list)
     method_defs: List["FuncDef"] = field(default_factory=list)
     statics: List[str] = field(default_factory=list)
+    type_params: List[TypeParam] = field(default_factory=list)   # `class Name[T]` (spec 115)
 
 
 @dataclass
@@ -758,6 +762,7 @@ class EnumDef:
     col: int
     variant_pos: List["tuple[int, int]"] = field(default_factory=list)
     payloads: List[List[TypeExpr]] = field(default_factory=list)
+    type_params: List[TypeParam] = field(default_factory=list)   # `enum Name[T]` (spec 115)
 
 
 @dataclass

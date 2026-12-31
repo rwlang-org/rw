@@ -1415,7 +1415,7 @@ def main() -> int:
   （[4.18](#418-trait)）を指定するか、関数を引数で受け取ります。
 - ジェネリックな関数を値として使うには、文脈が Callable 型を与える必要があります
   （`f: Callable[[int], List[int]] = one`）。
-- メソッド、入れ子の関数、レコード、enum は型パラメータを持てません。
+- メソッドと入れ子の関数は、独自の型パラメータを持てません。
 - 使われた型の組ごとに 1 回ずつコンパイルするので、呼び出しのコストは普通の関数と
   同じです。
 
@@ -1471,6 +1471,45 @@ def main() -> int:
   enum を使ってください。
 
 詳細: [spec 109](../specs/109-traits.md)
+
+### 4.19 ジェネリックなレコードと enum
+
+```rw
+class Stack[T]:
+    items: List[T]
+
+    def push(self, x: T) -> void:
+        self.items = list_push(self.items, x)
+
+enum Tree[T]:
+    Leaf
+    Node(Tree[T], T, Tree[T])
+
+def size[T](t: Tree[T]) -> int:
+    return match t:
+        case Tree.Leaf: 0
+        case Tree.Node(left, _, right): size(left) + 1 + size(right)
+
+def main() -> int:
+    s: Stack[int] = Stack([])
+    s.push(3)
+    print(s)                                            # Stack(items=[3])
+    print(size(Tree.Node(Tree.Leaf, "a", Tree.Leaf)))   # 1
+    return 0
+```
+
+- クラスや enum の名前の後の `[T]` で型パラメータを宣言します。規則と trait の
+  指定は関数と同じです（`class Index[K: Hashable, V]:`）。メソッドの中でも使えます。
+- 型として書くときは型引数が必要です（`Stack[int]`、`Tree[string]`）。`Stack[int]` と
+  `Stack[string]` は別の型です。
+- 値を作るときと静的メソッドを呼ぶときは、型引数を書きません。ジェネリックな関数の
+  呼び出しと同じように決まります。`Stack([])` や `Tree.Leaf` だけでは `T` が
+  決まらないので、引数、型を宣言した変数、フィールド、`==` の相手など、型の分かる
+  場所で使います。
+- パターンにも型引数は書きません（`case Tree.Node(left, x, right):`）。
+- `impl` の対象は 1 つの型です（`impl Shape for Stack[int]:`）。
+
+詳細: [spec 115](../specs/115-generic-types.md)
 
 ---
 
@@ -2379,7 +2418,7 @@ def test_add() -> void:
 | コレクション | [09](../specs/09-list-type.md), [22](../specs/22-generic-list.md), [29](../specs/29-list-syntax.md), [31](../specs/31-dict.md), [36](../specs/36-dict-literals.md), [37](../specs/37-tuples.md), [90](../specs/90-dict-keys.md), [102](../specs/102-list-comprehensions.md) |
 | Option / Result / match | [10](../specs/10-option-type.md), [11](../specs/11-result-type.md), [30](../specs/30-generic-option-result.md), [38](../specs/38-value-match.md), [74](../specs/74-tuple-patterns.md), [75](../specs/75-match-exhaustiveness.md), [77](../specs/77-enums.md), [79](../specs/79-error-handling.md), [87](../specs/87-enum-payloads.md), [96](../specs/96-if-case-unwrap.md), [110](../specs/110-match-values.md) |
 | 構文 | [13](../specs/13-for-range-loop.md), [14](../specs/14-ternary-expr.md), [27](../specs/27-compound-assignment.md), [32](../specs/32-local-inference.md), [34](../specs/34-fstrings.md), [35](../specs/35-constants.md), [41](../specs/41-default-keyword-args.md), [47](../specs/47-with-defer.md), [85](../specs/85-multi-line-brackets.md), [89](../specs/89-in-operator.md), [91](../specs/91-for-unpacking.md), [92](../specs/92-format-specs.md), [93](../specs/93-string-literals.md), [95](../specs/95-panic-never.md), [97](../specs/97-constant-expressions.md), [99](../specs/99-iterators.md), [101](../specs/101-small-syntax.md) |
-| レコード・関数値・クロージャ・ジェネリクス | [20](../specs/20-records.md), [21](../specs/21-function-values.md), [33](../specs/33-methods.md), [71](../specs/71-closures.md), [98](../specs/98-record-extras.md), [108](../specs/108-generic-functions.md), [109](../specs/109-traits.md) |
+| レコード・関数値・クロージャ・ジェネリクス | [20](../specs/20-records.md), [21](../specs/21-function-values.md), [33](../specs/33-methods.md), [71](../specs/71-closures.md), [98](../specs/98-record-extras.md), [108](../specs/108-generic-functions.md), [109](../specs/109-traits.md), [115](../specs/115-generic-types.md) |
 | 変換と演算 | [26](../specs/26-conversions.md), [42](../specs/42-checked-division.md), [80](../specs/80-sized-integers.md), [83](../specs/83-overflow-arithmetic.md), [88](../specs/88-structural-equality.md) |
 | C との連携 | [81](../specs/81-extern-c.md) |
 | モジュール | [17](../specs/17-namespaced-imports.md), [54](../specs/54-stdlib-bufio.md), [100](../specs/100-alias-imports.md), [105](../specs/105-project-manifest.md), [106](../specs/106-package-namespaces.md), [107](../specs/107-git-dependencies.md) |

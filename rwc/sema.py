@@ -15,7 +15,7 @@ import re
 from contextlib import contextmanager
 from dataclasses import dataclass, field, fields, is_dataclass, replace
 from pathlib import Path
-from typing import Callable, Dict, Iterator, List, Optional, Tuple, Union, get_args
+from typing import Callable, Dict, Iterator, List, Optional, Set, Tuple, Union, get_args
 
 from . import ast_nodes as A
 from . import types as T
@@ -49,7 +49,7 @@ def _cases(ty: T.Type) -> Optional[List[Tuple[object, str, List[T.Type]]]]:
     if ty is T.BOOL:
         return [(True, "true", []), (False, "false", [])]
     if isinstance(ty, T.EnumType):
-        return [(i, f"{ty.name}.{v}", ty.payloads[i]) for i, v in enumerate(ty.variants)]
+        return [(i, f"{ty.template or ty}.{v}", ty.payloads[i]) for i, v in enumerate(ty.variants)]
     if isinstance(ty, T.OptionType):
         return [("Some", "Some", [ty.inner]), ("None", "None", [])]
     if isinstance(ty, T.ResultType):
@@ -141,6 +141,15 @@ class _Instance:
     types: Dict[str, T.Type]
     depth: int   # how many instances led to this one
     origin: str  # where it was first needed: `file:line`
+
+
+@dataclass
+class _Generic:
+    """What a call with type parameters is checked against."""
+    names: List[str]    # of the type parameters
+    params: List[T.Type]
+    ret: T.Type
+    defaults: List[Optional[A.Expr]]
 
 
 @dataclass
@@ -274,6 +283,7 @@ _SHADOWABLE = frozenset({*_PAIRING, *_PAYLOAD, "bytes_from_list", "list_from_byt
 # time (spec 108).
 _MAX_INSTANCE_DEPTH = 64
 _MAX_INSTANCE_NAME = 4000
+_MAX_TYPE_NAME = 1000   # the same for a generic type that contains itself (spec 115)
 
 # Overflow-aware arithmetic (spec 83): checked_* gives an Option, saturating_*
 # the nearest value of the type.
@@ -282,6 +292,10 @@ _SATURATING_ARITH = frozenset({"saturating_add", "saturating_sub", "saturating_m
 
 # Binary operators whose result has the type of their operands.
 _INT_RESULT_OPS = frozenset({"+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>"})
+
+
+def _type_defs(mod: A.Module) -> List[Union[A.ClassDef, A.EnumDef]]:
+    return [*mod.classes, *mod.enums]
 
 
 def _ffi_type(t: T.Type) -> bool:
@@ -543,6 +557,8 @@ class Sema:
         # Dict types met before the enum payloads are known, to check after
         # that: (module, type expression, key). None once keys can be checked.
         self._undecided_keys: Optional[List[Tuple[Optional[str], A.TypeDict, T.Type]]] = []
+        # The same for the type arguments of generic types (spec 115).
+        self._undecided_types: Optional[List[Tuple[Optional[str], A.TypeName, _UserType]]] = []
         # Qualifiers visible to the current module via `import`/`import as`:
         # visible name -> real module name. `import x` -> {x: x}; `import x as m`
         # -> {m: x}. A qualified call `q.f()` is valid only for a `q` in here.
@@ -575,31 +591,67 @@ class Sema:
                 and ty.name not in self.type_alias_map and ty.name not in self.class_map)
 
     def _resolve_type(self, ty: A.TypeExpr) -> T.Type:
-        if isinstance(ty, A.TypeName) and ty.module is not None:
-            return self._qualified_type(ty.module, ty.name, ty.line, ty.col)
         if isinstance(ty, A.TypeName):
-            if ty.name in self._type_vars:
-                return self._type_vars[ty.name]
-            if ty.name in _BUILTIN_TYPES:
-                return _BUILTIN_TYPES[ty.name]
-            if ty.name in self.type_alias_map:
-                return self.type_alias_map[ty.name]
-            if ty.name in self.class_map:
-                return self.class_map[ty.name]
-            if self._is_never(ty):
-                raise CompileError(Diagnostic(
-                    self.filename, ty.line, ty.col, len(ty.name),
-                    "`Never` can only be the return type of a top-level function or a method",
-                ))
-            if ty.name in self.trait_map or ty.name in T.BUILTIN_TRAITS:
-                raise CompileError(Diagnostic(
-                    self.filename, ty.line, ty.col, len(ty.name), f"`{ty.name}` is a trait, not a type",
-                    help=f"use a type parameter: `def f[T: {ty.name}](x: T)`",
-                ))
+            return self._apply_type(ty, self._named_type(ty))
+        return self._resolve_compound(ty)
+
+    def _apply_type(self, ty: A.TypeName, found: T.Type) -> T.Type:
+        """`found`, which `ty` names, with the type arguments in `ty` (spec 115)."""
+        params = found.params if isinstance(found, (T.ClassType, T.EnumType)) else []
+        if len(ty.args) != len(params):
+            if not params:
+                message, hint = f"`{found}` takes no type arguments", None
+            else:
+                message = f"`{found}` needs {len(params)} type argument{'s' * (len(params) > 1)}, got {len(ty.args)}"
+                hint = f"write `{found}[{', '.join(p.name for p in params)}]` with a type for each parameter"
+            raise CompileError(Diagnostic(self.filename, ty.line, ty.col, len(ty.module or ty.name), message, help=hint))
+        if not params:
+            return found
+        assert isinstance(found, (T.ClassType, T.EnumType))
+        args = [self._resolve_type(a) for a in ty.args]
+        if T.VOID in args:
             raise CompileError(Diagnostic(
-                self.filename, ty.line, ty.col, len(ty.name), f"unknown type: {ty.name}",
-                help=did_you_mean(ty.name, [*self._type_vars, *_BUILTIN_TYPES, *self.type_alias_map, *self.class_map]),
+                self.filename, ty.line, ty.col, len(ty.module or ty.name), "a type argument cannot be void"))
+        applied = found.apply(args)
+        if self._undecided_types is not None:
+            self._undecided_types.append((self.current_module, ty, applied))
+        else:
+            self._require_bounds(applied, ty.line, ty.col, len(ty.name))
+        return applied
+
+    def _require_bounds(self, ty: _UserType, line: int, col: int, length: int) -> None:
+        assert ty.template is not None
+        for p, arg in zip(ty.template.params, ty.args, strict=True):
+            for trait in p.bounds:
+                self._require_trait(arg, trait, p.name, str(ty.template), line, col, length)
+
+    def _named_type(self, ty: A.TypeName) -> T.Type:
+        if ty.module is not None:
+            return self._qualified_type(ty.module, ty.name, ty.line, ty.col)
+        if ty.name in self._type_vars:
+            return self._type_vars[ty.name]
+        if ty.name in _BUILTIN_TYPES:
+            return _BUILTIN_TYPES[ty.name]
+        if ty.name in self.type_alias_map:
+            return self.type_alias_map[ty.name]
+        if ty.name in self.class_map:
+            return self.class_map[ty.name]
+        if self._is_never(ty):
+            raise CompileError(Diagnostic(
+                self.filename, ty.line, ty.col, len(ty.name),
+                "`Never` can only be the return type of a top-level function or a method",
             ))
+        if ty.name in self.trait_map or ty.name in T.BUILTIN_TRAITS:
+            raise CompileError(Diagnostic(
+                self.filename, ty.line, ty.col, len(ty.name), f"`{ty.name}` is a trait, not a type",
+                help=f"use a type parameter: `def f[T: {ty.name}](x: T)`",
+            ))
+        raise CompileError(Diagnostic(
+            self.filename, ty.line, ty.col, len(ty.name), f"unknown type: {ty.name}",
+            help=did_you_mean(ty.name, [*self._type_vars, *_BUILTIN_TYPES, *self.type_alias_map, *self.class_map]),
+        ))
+
+    def _resolve_compound(self, ty: A.TypeExpr) -> T.Type:
         if isinstance(ty, A.TypePtr):
             return T.PtrType(self._resolve_type(ty.elem))
         if isinstance(ty, A.TypeChannel):
@@ -788,6 +840,12 @@ class Sema:
                 self._bind_imported_classes(mod)
                 self._bind_imported_traits(mod)
         self._end_phase()
+        for mod_name, mod in self._all_modules:
+            self._enter_module(mod_name)
+            for gdef in _type_defs(mod):
+                with self._recovering():
+                    self.class_map[gdef.name].params = [*self._declare_type_params(gdef.type_params).values()]
+        self._end_phase()
 
         modules = dict(self._all_modules)
         visited: set = set()
@@ -837,6 +895,7 @@ class Sema:
                 with self._recovering():
                     cls = self.class_map[cdef.name]
                     assert isinstance(cls, T.ClassType)
+                    self._type_vars = {p.name: p for p in cls.params}
                     for fdecl in cdef.fields:
                         if cls.field_index(fdecl.name) is not None:
                             raise CompileError(Diagnostic(
@@ -860,6 +919,7 @@ class Sema:
             for edef in mod.enums:
                 ety = self.class_map[edef.name]
                 assert isinstance(ety, T.EnumType)
+                self._type_vars = {p.name: p for p in ety.params}
                 for i, types in enumerate(edef.payloads):
                     with self._recovering():
                         for te in types:
@@ -870,6 +930,13 @@ class Sema:
                                     f"variant `{edef.variants[i]}` cannot carry void",
                                 ))
                             ety.payloads[i].append(pt)
+            self._type_vars = {}
+        self._end_phase()
+        for mod_name, mod in self._all_modules:
+            self._enter_module(mod_name)
+            for gdef in _type_defs(mod):
+                with self._recovering():
+                    self._require_finite(self.class_map[gdef.name], gdef)
         self._end_phase()
 
         for mod_name, impl, _, ty in self._impls:
@@ -884,6 +951,11 @@ class Sema:
             self._enter_module(mod_name)
             with self._recovering():
                 self._require_hashable(key, dict_ty.line, dict_ty.col, 4)
+        applied, self._undecided_types = self._undecided_types or [], None
+        for mod_name, name, user_ty in applied:
+            self._enter_module(mod_name)
+            with self._recovering():
+                self._require_bounds(user_ty, name.line, name.col, len(name.module or name.name))
         self._end_phase()
 
         # Module constants (spec 35): types are known now; imported constants
@@ -980,7 +1052,8 @@ class Sema:
                         self._check_extern_types(fn, params, rt)
                     self.result.functions[key] = FuncSig(fn.name, params, rt, fn, mod_name, never)
                     if fn.type_params:
-                        self._require_inferable(fn, params, rt)
+                        if "." not in fn.name:   # a method has those of its class
+                            self._require_inferable(fn, params, rt)
                         self._bounds[(mod_name, fn.name)] = {
                             n: v for n, v in self._type_vars.items() if isinstance(v, T.TypeVar)}
                     if fn.type_params or fn.body and "Self" in self._type_vars and id(fn) not in self._impl_types:
@@ -1119,7 +1192,7 @@ class Sema:
     def _methods_of(self, ty: T.Type) -> Dict[str, FuncKey]:
         """The methods that `x.m()` can call for an `x` of type `ty`."""
         if isinstance(ty, T.ClassType):
-            return ty.methods
+            return {**ty.methods, **self._impl_methods.get(ty, {})}
         if isinstance(ty, T.TypeVar):
             return {n: key for t in ty.bounds for n, key in t.methods.items()}
         return self._impl_methods.get(ty, {})
@@ -1128,10 +1201,11 @@ class Sema:
         """Give the type the methods of the impl, and those that the trait has
         a body for."""
         trait = self._resolve_trait(impl.trait)
-        methods = ty.methods if isinstance(ty, T.ClassType) else self._impl_methods.setdefault(ty, {})
+        methods = (ty.methods if isinstance(ty, T.ClassType) and ty.template is None
+                   else self._impl_methods.setdefault(ty, {}))
         given = {m.name: m for m in impl.methods}
         for name, key in trait.methods.items():
-            if name in methods or isinstance(ty, T.ClassType) and (
+            if name in self._methods_of(ty) or isinstance(ty, T.ClassType) and (
                     ty.field_index(name) is not None or name in ty.statics):
                 raise CompileError(Diagnostic(
                     self.filename, impl.line, impl.col, 4, f"`{ty}` already has a member `{name}`",
@@ -1170,7 +1244,8 @@ class Sema:
             origin = f"{Path(self.filename).name}:{impl.line}"
             self._pending_instances.append(_Instance(mkey, this, 0, origin))
 
-    def _require_trait(self, ty: T.Type, trait: T.Trait, param: str, func: str, line: int, col: int) -> None:
+    def _require_trait(self, ty: T.Type, trait: T.Trait, param: str, func: str, line: int, col: int,
+                       length: Optional[int] = None) -> None:
         if T.implements(ty, trait):
             return
         hint: Optional[str]
@@ -1183,7 +1258,7 @@ class Sema:
         else:
             hint = f"add `impl {trait} for {ty}:`"
         raise CompileError(Diagnostic(
-            self.filename, line, col, len(func),
+            self.filename, line, col, length or len(func),
             f"`{ty}` does not implement `{trait}`, which type parameter `{param}` of `{func}` needs", help=hint,
         ))
 
@@ -1195,11 +1270,31 @@ class Sema:
         owner = self.trait_map.get(fn.name.split(".", 1)[0])
         if owner is not None and "." in fn.name:
             return {"Self": T.TypeVar("Self", (owner,))}
-        return self._declare_type_params(fn)
+        return {**self._declare_type_params(fn.type_params)}
 
-    def _declare_type_params(self, fn: A.FuncDef) -> Dict[str, T.Type]:
-        out: Dict[str, T.Type] = {}
-        for p in fn.type_params:
+    def _require_finite(self, ty: _UserType, node: Union[A.ClassDef, A.EnumDef]) -> None:
+        """Reject a generic type that contains itself with ever larger types,
+        as in `class N[T]: next: Option[N[List[T]]]` (spec 115)."""
+        if not ty.params:
+            return
+        seen: Set[T.Type] = set()
+        todo: List[T.Type] = [ty.apply([*ty.params])]
+        while todo:
+            t = todo.pop()
+            if t in seen:
+                continue
+            seen.add(t)
+            if len(t.name) > _MAX_TYPE_NAME:
+                raise CompileError(Diagnostic(
+                    self.filename, node.line, node.col, len(node.name),
+                    f"`{ty}` contains itself with ever larger types",
+                    help="each set of types makes a type of its own, so there must be a finite number of them",
+                ))
+            todo.extend(T.components(t))
+
+    def _declare_type_params(self, type_params: List[A.TypeParam]) -> Dict[str, T.TypeVar]:
+        out: Dict[str, T.TypeVar] = {}
+        for p in type_params:
             if (p.name in _BUILTIN_TYPES or p.name == "Never" or p.name in self.type_alias_map
                     or p.name in self.class_map or p.name in self.trait_map):
                 raise CompileError(Diagnostic(
@@ -1304,12 +1399,23 @@ class Sema:
 
     def _check_generic_call(self, fn: A.FuncDef, call: A.Call, key: FuncKey, sig: FuncSig,
                             locals_: Dict[str, T.Type]) -> T.Type:
-        """A call to a generic function: find its type parameters from the
-        arguments, then from the type that the context expects, and last from
-        the arguments that do not have a type of their own."""
+        """A call to a generic function."""
+        generic = _Generic([p.name for p in sig.node.type_params], [t for _, t in sig.params], sig.return_type,
+                           [p.default for p in sig.node.params])
+        binding = self._infer_types(fn, generic, call.args, call.callee, self._type_hints.get(id(call)),
+                                    call.line, call.col, locals_)
+        self.result.call_resolution[id(call)] = self._instantiate(key, binding, call.line, call.col)
+        return T.substitute(sig.return_type, binding)
+
+    def _infer_types(self, fn: A.FuncDef, sig: _Generic, args: List[A.Expr], callee: str,
+                     expected: Optional[T.Type], line: int, col: int,
+                     locals_: Dict[str, T.Type]) -> Dict[str, T.Type]:
+        """Check the arguments of a call that has type parameters, and find
+        those: from the arguments, then from the type that the context expects,
+        and last from the arguments that do not have a type of their own."""
         binding: Dict[str, T.Type] = {}
         found_in: Dict[str, str] = {}   # type parameter -> what it was found from
-        defaults = {id(p.default) for p in sig.node.params if p.default is not None}
+        defaults = {id(d) for d in sig.defaults if d is not None}
 
         def match(pattern: T.Type, actual: T.Type, source: str) -> bool:
             trial = dict(binding)
@@ -1324,21 +1430,20 @@ class Sema:
             return T.type_vars(t) <= binding.keys()
 
         def explain(pattern: T.Type) -> Optional[str]:
-            names = [p.name for p in sig.node.type_params
-                     if p.name in binding and p.name in T.type_vars(pattern)]
+            names = [n for n in sig.names if n in binding and n in T.type_vars(pattern)]
             return "; ".join(f"`{n}` is `{binding[n]}`, from {found_in[n]}" for n in names) or None
 
         def unknown() -> CompileError:
-            name = next(p.name for p in sig.node.type_params if p.name not in binding)
+            name = next(n for n in sig.names if n not in binding)
             return CompileError(Diagnostic(
-                self.filename, call.line, call.col, len(call.callee),
-                f"cannot infer type parameter `{name}` of `{call.callee}`",
+                self.filename, line, col, len(callee),
+                f"cannot infer type parameter `{name}` of `{callee}`",
                 help=f"nothing in this call says what `{name}` is; declare the type of the argument, "
                      "or of the variable that takes the result",
             ))
 
         def check(i: int) -> None:
-            arg, pattern = call.args[i], sig.params[i][1]
+            arg, pattern = args[i], sig.params[i]
             if known(pattern):
                 want = T.substitute(pattern, binding)
                 at = self._check_expr_expect(fn, arg, locals_, want)
@@ -1351,15 +1456,15 @@ class Sema:
                 ok = match(pattern, at, f"argument {i + 1}")
             if not ok:
                 raise CompileError(Diagnostic(
-                    self.filename, call.line, call.col, len(call.callee),
-                    f"argument {i + 1} of `{call.callee}`: expected `{want}`, found `{at}`",
+                    self.filename, line, col, len(callee),
+                    f"argument {i + 1} of `{callee}`: expected `{want}`, found `{at}`",
                     help=explain(pattern) or conversion_hint(want, at),
                 ))
 
         def wait(i: int) -> int:
             """How long to put off argument i, for others to give the types
             that it cannot be checked without, or says less about."""
-            arg, wanted = call.args[i], sig.params[i][1]
+            arg, wanted = args[i], sig.params[i]
             if known(wanted):
                 return 0
             if self._says_no_type(arg, locals_):
@@ -1369,7 +1474,7 @@ class Sema:
             return 1 if isinstance(arg, (A.OkExpr, A.ErrExpr)) else 0
 
         later: List[int] = []
-        for i, arg in enumerate(call.args):
+        for i, arg in enumerate(args):
             if id(arg) in defaults:
                 continue
             if (isinstance(arg, A.Lambda) or _is_int_literal(arg) or _needs_context(arg)
@@ -1377,28 +1482,70 @@ class Sema:
                 later.append(i)
             else:
                 check(i)
-        expected = self._type_hints.get(id(call))
-        if expected is not None and not known(sig.return_type):
-            match(sig.return_type, expected, "the type expected here")
+        if expected is not None and not known(sig.ret):
+            match(sig.ret, expected, "the type expected here")
         while later:
             i = min(later, key=wait)
             later.remove(i)
             check(i)
-        if any(p.name not in binding for p in sig.node.type_params):
+        if any(n not in binding for n in sig.names):
             raise unknown()
-        for i, arg in enumerate(call.args):
+        for i, arg in enumerate(args):
             if id(arg) in defaults:
                 assert isinstance(arg, A.ConstValue)
-                arg = call.args[i] = replace(arg, type=T.substitute(arg.type, binding))
+                arg = args[i] = replace(arg, type=T.substitute(arg.type, binding))
                 self._check_expr(fn, arg, locals_)
-        self.result.call_resolution[id(call)] = self._instantiate(key, binding, call.line, call.col)
-        return T.substitute(sig.return_type, binding)
+        return binding
+
+    def _infer_user_type(self, fn: A.FuncDef, ty: _UserType, params: List[T.Type], args: List[A.Expr],
+                         callee: str, call_id: int, line: int, col: int, locals_: Dict[str, T.Type],
+                         defaults: Optional[List[Optional[A.Expr]]] = None) -> T.Type:
+        """The type of `Stack(args)` or `Tree.Node(args)` for the generic type
+        `ty` (spec 115), after checking the arguments."""
+        this = ty.apply([*ty.params])
+        binding = self._infer_types(fn, _Generic([p.name for p in ty.params], params, this, defaults or []),
+                                    args, callee, self._type_hints.get(call_id), line, col, locals_)
+        found = T.substitute(this, binding)
+        assert isinstance(found, (T.ClassType, T.EnumType))
+        if T.VOID in found.args:
+            raise CompileError(Diagnostic(self.filename, line, col, len(callee), "a type argument cannot be void"))
+        self._require_bounds(found, line, col, len(callee))
+        return found
+
+    def _member(self, ty: T.Type, name: str, line: int, col: int) -> Tuple[FuncKey, FuncSig]:
+        """The method `name` of a value of type `ty`. One of a generic class is
+        a generic function; this is its instance for the type arguments of `ty`."""
+        if not isinstance(ty, T.ClassType) or ty.template is None or name not in ty.template.methods:
+            key = self._methods_of(ty)[name]
+            return key, self.result.functions[key]
+        generic = ty.template.methods[name]
+        key = self._instantiate(generic, ty.binding, line, col)
+        sig = self.result.functions[generic]
+        return key, replace(sig, params=[(n, T.substitute(t, ty.binding)) for n, t in sig.params],
+                            return_type=T.substitute(sig.return_type, ty.binding))
+
+    def _open_variant(self, expr: A.Expr, locals_: Dict[str, T.Type]) -> bool:
+        """Whether `expr` is a variant without values of a generic enum, such as
+        `Tree.Leaf`: like `None`, it takes its type from the context (spec 115)."""
+        ty = self._enum_of(expr.obj, locals_) if isinstance(expr, A.FieldAccess) else None
+        return ty is not None and bool(ty.params)
+
+    def _takes_type(self, expr: A.Expr, locals_: Dict[str, T.Type]) -> bool:
+        """Like _needs_context, also for the variants of generic enums."""
+        made: Optional[A.Expr] = None   # `E.V` in `E.V(x)`
+        if isinstance(expr, A.Call) and expr.module is not None:
+            made = A.FieldAccess(A.Name(expr.module, expr.line, expr.col), expr.callee, expr.line, expr.col)
+        elif isinstance(expr, A.CallValue):
+            made = expr.callee
+        return _needs_context(expr) or self._open_variant(made or expr, locals_)
 
     def _says_no_type(self, arg: A.Expr, locals_: Dict[str, T.Type]) -> bool:
         """Whether `arg` has a type only where one is expected: `None`, `[]`."""
         if isinstance(arg, A.ListLit):
             return not arg.elems
-        return isinstance(arg, A.NoneExpr) or any(self._is_builtin_call(arg, name, locals_)
+        if isinstance(arg, A.DictLit):
+            return not arg.keys
+        return isinstance(arg, A.NoneExpr) or self._open_variant(arg, locals_) or any(self._is_builtin_call(arg, name, locals_)
                    for name in ("list_new", "dict_new", "chan_new", "ptr_null"))
 
     def _check_open_arg(self, fn: A.FuncDef, arg: A.Expr, pattern: T.Type, binding: Dict[str, T.Type],
@@ -1585,7 +1732,7 @@ class Sema:
     def _next_type(self, cls: T.ClassType, stmt: A.ForEach) -> T.Type:
         """What `for x in r` gives for a record with `next(self) -> Option[T]`:
         T (spec 99)."""
-        sig = self.result.functions[cls.methods["next"]] if "next" in cls.methods else None
+        sig = self._member(cls, "next", stmt.line, stmt.col)[1] if "next" in cls.methods else None
         if sig is None or len(sig.params) != 1 or not isinstance(sig.return_type, T.OptionType):
             raise CompileError(Diagnostic(
                 self.filename, stmt.line, stmt.col, 3,
@@ -1890,10 +2037,10 @@ class Sema:
                            locals_: Dict[str, T.Type]) -> Tuple[T.Type, T.Type]:
         """The operands of `==` / `!=`: `[]`, `None`, `Ok(x)`, ... take the
         type of the other side (spec 88)."""
-        if _needs_context(right):
+        if self._takes_type(right, locals_):
             lt = self._check_expr(fn, left, locals_)
             return lt, self._check_expr_expect(fn, right, locals_, lt)
-        if _needs_context(left):
+        if self._takes_type(left, locals_):
             rt = self._check_expr(fn, right, locals_)
             return self._check_expr_expect(fn, left, locals_, rt), rt
         return self._check_operands(fn, left, right, locals_)
@@ -1904,7 +2051,7 @@ class Sema:
         def fail(message: str, hint: Optional[str] = None) -> CompileError:
             return CompileError(Diagnostic(self.filename, expr.line, expr.col, len(expr.op), message, help=hint))
 
-        if isinstance(expr.right, A.ListLit) and not _is_int_literal(expr.left) and not _needs_context(expr.left):
+        if isinstance(expr.right, A.ListLit) and not _is_int_literal(expr.left) and not self._takes_type(expr.left, locals_):
             # `x in [1, 2]`: the literal's elements take the type of x.
             lt = self._check_expr(fn, expr.left, locals_)
             ct = self._check_expr_expect(fn, expr.right, locals_, T.list_of(lt))
@@ -2270,7 +2417,7 @@ class Sema:
             rt = self._check_expr(fn, stmt.expr, locals_)
             closable = rt is T.MUTEX or (
                 isinstance(rt, T.ClassType) and "close" in rt.methods
-                and len(self.result.functions[rt.methods["close"]].params) == 1
+                and len(self._member(rt, "close", stmt.line, stmt.col)[1].params) == 1
             )
             if not closable:
                 raise CompileError(Diagnostic(
@@ -2513,8 +2660,11 @@ class Sema:
         `Some` / `Ok` / `Err` (spec 30). Follows the list argument of nested
         `list_push` calls and both arms of a ternary."""
         if (isinstance(expr, (A.Lambda, A.Name, A.FieldAccess)) and isinstance(expected, T.FunctionType)
-                or isinstance(expr, A.Call) and not self._is_builtin(expr.callee)):
-            # A lambda, or a generic function that is called or used as a value.
+                or isinstance(expr, A.Call) and (expr.module is not None or not self._is_builtin(expr.callee))
+                or isinstance(expr, (A.FieldAccess, A.CallValue)) and isinstance(expected, T.EnumType)
+                or isinstance(expr, A.CallValue) and isinstance(expr.callee, A.FieldAccess)):
+            # A lambda, a generic function that is called or used as a value,
+            # or what makes a value of a generic type.
             self._type_hints[id(expr)] = expected
         if isinstance(expected, T.ListType) and (
             self._is_builtin_call(expr, "list_new", locals_) or isinstance(expr, (A.ListLit, A.ListComp))
@@ -2750,6 +2900,12 @@ class Sema:
             if static_cls is not None:
                 # `Class.f` used as a value (spec 98)
                 fkey = self._static_method(static_cls, expr.field, expr.line, expr.col)
+                if static_cls.params:
+                    raise CompileError(Diagnostic(
+                        self.filename, expr.line, expr.col, len(expr.field),
+                        f"static method `{expr.field}` of the generic class `{static_cls}` cannot be used as a value",
+                        help="use a lambda that calls it",
+                    ))
                 self.result.func_refs[id(expr)] = fkey
                 return self._func_value_type(fkey)
         if (
@@ -2906,10 +3062,9 @@ class Sema:
             obj_ty = self._check_expr(fn, expr.obj, locals_)
             if isinstance(obj_ty, T.ClassType) and expr.field in obj_ty.methods:
                 # `p.m` as a value: the method with `p` already given (spec 98).
-                mkey = obj_ty.methods[expr.field]
+                mkey, msig = self._member(obj_ty, expr.field, expr.line, expr.col)
                 self.result.method_refs[id(expr)] = mkey
-                mtype = self._func_value_type(mkey)
-                return T.FunctionType(mtype.params[1:], mtype.ret)
+                return T.FunctionType([pt for _, pt in msig.params[1:]], msig.return_type)
             if expr.field in self._methods_of(obj_ty):
                 raise CompileError(Diagnostic(
                     self.filename, expr.line, expr.col, len(expr.field),
@@ -3133,7 +3288,7 @@ class Sema:
                     self.filename, call.line, call.col, len(call.callee),
                     f"assert_eq takes 2 arguments, got {len(call.args)}",
                 ))
-            if _needs_context(call.args[0]) and not _needs_context(call.args[1]):
+            if self._takes_type(call.args[0], locals_) and not self._takes_type(call.args[1], locals_):
                 rt = self._check_expr(fn, call.args[1], locals_)
                 lt = self._check_expr_expect(fn, call.args[0], locals_, rt)
             else:
@@ -3487,6 +3642,12 @@ class Sema:
                 self.filename, call.line, call.col, len(call.callee),
                 f"{cls} takes {len(cls.fields)} arguments, got {len(call.args)}",
             ))
+        if cls.params:
+            made = self._infer_user_type(fn, cls, [t for _, t in cls.fields], call.args, call.callee, id(call),
+                                         call.line, call.col, locals_, [p.default for p in field_params])
+            assert isinstance(made, T.ClassType)
+            self.result.constructor_calls[id(call)] = made
+            return made
         for i, (arg, (fname, fty)) in enumerate(zip(call.args, cls.fields, strict=True), start=1):
             at = self._check_expr_expect(fn, arg, locals_, fty)
             if at != fty:
@@ -3541,6 +3702,16 @@ class Sema:
                 f"variant `{ty.name}.{expr.field}` carries {len(ty.payloads[idx])} value(s)",
                 help=f"write `{ty.name}.{expr.field}({args})`",
             ))
+        if ty.params:
+            want = self._type_hints.get(id(expr))
+            if not isinstance(want, T.EnumType) or want.template is not ty:
+                raise CompileError(Diagnostic(
+                    self.filename, expr.line, expr.col, len(expr.field),
+                    f"cannot infer type parameter `{ty.params[0]}` of `{ty.name}.{expr.field}`",
+                    help="use it where its type is known, such as in an argument, or in a variable "
+                         f"declared with a type: `x: {ty}[...] = {ty}.{expr.field}`",
+                ))
+            ty = want
         if ty.has_data:
             self.result.variant_refs[id(expr)] = (ty, idx)
             return ty
@@ -3579,6 +3750,10 @@ class Sema:
                 self.filename, line, col, len(name),
                 f"`{shown}` takes {len(want)} argument(s), got {len(args)}",
             ))
+        if ty.params:
+            made = self._infer_user_type(fn, ty, want, args, shown, call_id, line, col, locals_)
+            self.result.variant_refs[call_id] = (made, idx)
+            return made
         for i, (arg, wt) in enumerate(zip(args, want, strict=True), start=1):
             at = self._check_expr_expect(fn, arg, locals_, wt)
             if at != wt:
@@ -3861,6 +4036,8 @@ class Sema:
         if ety is None:
             raise CompileError(Diagnostic(self.filename, p.line, p.col, len(name),
                                           f"`{name}(...)` in a pattern must be a variant of an enum"))
+        if isinstance(ty, T.EnumType) and ty.template is ety:
+            ety = ty
         idx = self._variant_index(ety, name, p.line, p.col)
         shown = f"{ety.name}.{name}"
         if ety != ty:
@@ -4140,10 +4317,12 @@ class Sema:
                            locals_: Dict[str, T.Type]) -> T.Type:
         """Check `recv.name(args)` against the method's parameters after
         `self` (spec 33)."""
-        key = self._methods_of(recv)[name]
-        sig = self.result.functions[key]
+        key, sig = self._member(recv, name, line, col)
         self.result.method_calls[call_id] = key
         args[:] = self._bind_args(args, sig.node.params[1:], name, line, col)
+        if isinstance(recv, T.ClassType) and recv.template is not None:
+            args[:] = [replace(a, type=T.substitute(a.type, recv.binding)) if isinstance(a, A.ConstValue) else a
+                       for a in args]
         # In a generic function, `recv` is a type parameter and `sig` the trait's.
         ftype = T.substitute(T.FunctionType([pt for _, pt in sig.params[1:]], sig.return_type), {"Self": recv})
         return self._check_fn_value_call(fn, ftype, args, name, line, col, locals_)
@@ -4165,8 +4344,22 @@ class Sema:
                            args: List[A.Expr], line: int, col: int,
                            locals_: Dict[str, T.Type]) -> T.Type:
         key = self._static_method(cls, name, line, col)
+        node = self.result.functions[key].node
+        args[:] = self._bind_args(args, node.params, name, line, col)
+        if cls.params:
+            sig = self.result.functions[key]
+            if len(args) != len(sig.params):
+                raise CompileError(Diagnostic(
+                    self.filename, line, col, len(name),
+                    f"{name} takes {len(sig.params)} arguments, got {len(args)}",
+                ))
+            generic = _Generic([p.name for p in cls.params], [t for _, t in sig.params], sig.return_type,
+                               [p.default for p in node.params])
+            binding = self._infer_types(fn, generic, args, f"{cls}.{name}", self._type_hints.get(call_id),
+                                        line, col, locals_)
+            self.result.call_resolution[call_id] = self._instantiate(key, binding, line, col)
+            return T.substitute(sig.return_type, binding)
         self.result.call_resolution[call_id] = key
-        args[:] = self._bind_args(args, self.result.functions[key].node.params, name, line, col)
         return self._check_fn_value_call(fn, self._func_value_type(key), args, name, line, col, locals_)
 
     def _no_member(self, cls: T.ClassType, name: str, line: int, col: int) -> CompileError:
