@@ -66,6 +66,11 @@ The GC is found through `pkg-config bdw-gc`, `brew --prefix bdw-gc`, or the
 usual prefixes (`scripts/gc-prefix.sh`); set `RW_GC_PREFIX` to point at a
 custom install.
 
+On Alpine Linux (musl), llvmlite has no prebuilt wheel and must be built
+against Alpine's LLVM 15; `scripts/test-alpine.sh` lists the packages and
+commands, and CI runs it. The standalone release builds need glibc and do not
+run on Alpine.
+
 Python is pinned to 3.12 via `.python-version`. `uv sync` downloads it
 automatically, so you do not need a system Python.
 
