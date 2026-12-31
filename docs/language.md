@@ -686,9 +686,18 @@ reachable). Reference types share one object, and every change is visible to
 all holders. The same distinction applies to closure captures
 ([4.15](#415-closures-nested-def-and-lambda)).
 
-Memory is reclaimed by the Boehm GC. There is no explicit freeing.
+`spawn` treats its arguments, and a closure what it captures, in the same way:
+values are copied, references are shared. When several fibers use one record or
+dict and any of them writes to it, guard it with a `Mutex` or an `RWLock`, or
+hand it over through a channel. The compiler does not check this. Unguarded
+writes can get lost, and can damage a `Dict` so that operations on it never end.
 
-Details: [spec 67](specs/67-garbage-collection.md)
+Memory is reclaimed by the Boehm GC. There is no explicit freeing. Files,
+sockets, and other descriptors are not closed by the GC: use `with` or `defer`
+([4.12](#412-with--defer)).
+
+Details: [spec 67](specs/67-garbage-collection.md),
+[spec 113](specs/113-values-and-sharing.md)
 
 ### 3.13 Equality, ordering, print
 
@@ -1693,6 +1702,8 @@ def main() -> int:
   `parse(s: string) -> Result[int, string]` is a
   `Future[Result[int, string]]`.
 - Keyword arguments and defaults work for functions and methods.
+- Functions are not marked as asynchronous. Any function may wait, and `await`
+  may be used anywhere, also in `main` ([spec 112](specs/112-colorless-functions.md)).
 - `await e` waits for a `Future[T]` to complete and returns the `T`. In a fiber
   only that fiber waits (the worker runs other fibers); on the main thread it
   blocks. A `Future` can be awaited only once.
@@ -2418,8 +2429,8 @@ inference, no `for`, and so on).
 | Conversions and arithmetic | [26](specs/26-conversions.md), [42](specs/42-checked-division.md), [80](specs/80-sized-integers.md), [83](specs/83-overflow-arithmetic.md), [88](specs/88-structural-equality.md) |
 | C interop | [81](specs/81-extern-c.md) |
 | Modules | [17](specs/17-namespaced-imports.md), [54](specs/54-stdlib-bufio.md), [100](specs/100-alias-imports.md), [105](specs/105-project-manifest.md), [106](specs/106-package-namespaces.md), [107](specs/107-git-dependencies.md) |
-| Concurrency | [39](specs/39-sleep-and-clocks.md), [44](specs/44-channels.md), [45](specs/45-await-all-any.md), [46](specs/46-mutex.md), [76](specs/76-rwlock-condvar.md), [78](specs/78-select.md), [82](specs/82-cancel-timeout.md), [86](specs/86-spawn-any-call.md), [103](specs/103-select-send-timeout.md) |
+| Concurrency | [39](specs/39-sleep-and-clocks.md), [44](specs/44-channels.md), [45](specs/45-await-all-any.md), [46](specs/46-mutex.md), [76](specs/76-rwlock-condvar.md), [78](specs/78-select.md), [82](specs/82-cancel-timeout.md), [86](specs/86-spawn-any-call.md), [103](specs/103-select-send-timeout.md), [112](specs/112-colorless-functions.md) |
 | I/O and networking | [12](specs/12-netpoller-tcp.md), [15](specs/15-file-io.md), [16](specs/16-async-file-io.md), [25](specs/25-blocking-fd-offload.md), [50](specs/50-dial-listen-open.md), [51](specs/51-io-errors.md), [52](specs/52-write-all.md), [53](specs/53-io-timeouts.md), [56](specs/56-socket-options.md), [69](specs/69-udp.md) |
 | OS, processes, file system | [40](specs/40-os-api.md), [43](specs/43-random.md), [57](specs/57-signals-graceful-shutdown.md), [59](specs/59-fs-path.md), [61](specs/61-process.md) |
 | Standard library and web | [58](specs/58-json.md), [60](specs/60-log.md), [62](specs/62-url-web-requests.md), [63](specs/63-web-static-middleware.md), [64](specs/64-web-keepalive.md), [65](specs/65-web-chunked-requests.md), [66](specs/66-template.md), [111](specs/111-text-and-utf8.md) |
-| Tools and runtime | [48](specs/48-rwc-check.md), [49](specs/49-did-you-mean.md), [67](specs/67-garbage-collection.md), [68](specs/68-rwc-test.md), [70](specs/70-optimization-levels.md), [84](specs/84-multiple-errors.md), [104](specs/104-rwc-fmt.md) |
+| Tools and runtime | [48](specs/48-rwc-check.md), [49](specs/49-did-you-mean.md), [67](specs/67-garbage-collection.md), [113](specs/113-values-and-sharing.md), [114](specs/114-wasm-plan.md), [68](specs/68-rwc-test.md), [70](specs/70-optimization-levels.md), [84](specs/84-multiple-errors.md), [104](specs/104-rwc-fmt.md) |
