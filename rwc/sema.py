@@ -15,7 +15,7 @@ import re
 from contextlib import contextmanager
 from dataclasses import dataclass, field, fields, is_dataclass, replace
 from pathlib import Path
-from typing import Callable, Dict, Iterable, Iterator, List, Optional, Set, Tuple, Union, get_args
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Set, Tuple, Union, get_args
 
 from . import ast_nodes as A
 from . import types as T
@@ -24,6 +24,7 @@ from .diagnostics import (
     MAX_ERRORS,
     CompileError,
     Diagnostic,
+    Label,
     conversion_hint,
     deep_recursion,
     did_you_mean,
@@ -748,8 +749,8 @@ class Sema:
         if self._instance is not None:
             shown = self._instance.key[1]
             shown = shown if len(shown) <= 80 else shown[:77] + "..."
-            note = f" (in `{shown}`, needed at {self._instance.origin})"
-            return d if d.message.endswith(note) else replace(d, message=d.message + note)
+            note = f"in `{shown}`, needed at {self._instance.origin}"
+            return d if note in d.notes else replace(d, notes=[*d.notes, note])
         if d.help is None:
             for name, var in self._type_vars.items():
                 if isinstance(var, T.TypeVar) and re.search(rf"`[^`]*\b{name}\b[^`]*`", d.message):
@@ -761,6 +762,29 @@ class Sema:
                         + f"; a trait allows more, such as `[{name}: Show]` for print and str, `Eq` for ==, "
                           "`Ord` for <, and `Hashable` for Dict keys"))
         return d
+
+    # ---------- other places an error is about (spec 118) ----------
+    def _label(self, module: Optional[str], node: Any, length: int, text: str) -> Label:
+        """`text` at `node`, a node of `module` with a line and a column."""
+        file = self._root_filename if module is None else self.program.paths.get(module, self._root_filename)
+        return Label(file, node.line, node.col, length, text)
+
+    def _first_defined(self, mod: A.Module, again: Any) -> List[Label]:
+        """Where `mod` has another definition with the name of `again`."""
+        first = min((d for d in _definitions(mod) if d.name == again.name and d is not again),
+                    key=lambda d: d.line, default=None)
+        return [self._label(self.current_module, first, 1, "also defined here")] if first else []
+
+    def _declared(self, fn: A.FuncDef, name: str) -> List[Label]:
+        """Where the local `name` of the function being checked was declared,
+        if that is known: patterns do not have a place of their own."""
+        for frame in reversed(self._frames):
+            for decl, line, col in reversed(frame.decls):
+                if decl == name:
+                    return [Label(self.filename, line, col, len(name), "declared here")]
+        if self._closure_stack:
+            return []
+        return [self._label(self.current_module, p, len(name), "declared here") for p in fn.params if p.name == name]
 
     @contextmanager
     def _recovering(self) -> Iterator[None]:
@@ -793,7 +817,7 @@ class Sema:
                     if cdef.name in self.class_map:
                         raise CompileError(Diagnostic(
                             self.filename, cdef.line, cdef.col, len(cdef.name),
-                            f"duplicate class: {cdef.name}",
+                            f"duplicate class: {cdef.name}", labels=self._first_defined(mod, cdef),
                         ))
                     if cdef.name in _BUILTIN_FUNCS:
                         raise CompileError(Diagnostic(
@@ -806,7 +830,7 @@ class Sema:
                     if edef.name in self.class_map:
                         raise CompileError(Diagnostic(
                             self.filename, edef.line, edef.col, len(edef.name),
-                            f"duplicate type: {edef.name}",
+                            f"duplicate type: {edef.name}", labels=self._first_defined(mod, edef),
                         ))
                     if edef.name in _BUILTIN_FUNCS:
                         raise CompileError(Diagnostic(
@@ -824,7 +848,7 @@ class Sema:
                     if tdef.name in self.class_map or tdef.name in self.trait_map:
                         raise CompileError(Diagnostic(
                             self.filename, tdef.line, tdef.col, 5,
-                            f"`{tdef.name}` is already a type or a trait",
+                            f"`{tdef.name}` is already a type or a trait", labels=self._first_defined(mod, tdef),
                         ))
                     trait = self.trait_map[tdef.name] = T.Trait(tdef.name, mod_name)
                     for decl in tdef.methods:
@@ -868,12 +892,12 @@ class Sema:
                     if alias.name in self.class_map:
                         raise CompileError(Diagnostic(
                             self.filename, alias.line, alias.col, len(alias.name),
-                            f"`{alias.name}` is already a class",
+                            f"`{alias.name}` is already a class", labels=self._first_defined(mod, alias),
                         ))
                     if alias.name in self.type_alias_map:
                         raise CompileError(Diagnostic(
                             self.filename, alias.line, alias.col, len(alias.name),
-                            f"duplicate type alias: {alias.name}",
+                            f"duplicate type alias: {alias.name}", labels=self._first_defined(mod, alias),
                         ))
                     self.type_alias_map[alias.name] = T.ERROR   # if the next line fails
                     self.type_alias_map[alias.name] = self._resolve_type(alias.target)
@@ -1004,6 +1028,7 @@ class Sema:
                             self.filename, fn.line, fn.col, len(fn.name),
                             f"`{fn.name}` is already "
                             + ("an enum" if isinstance(self.class_map[fn.name], T.EnumType) else "a class"),
+                            labels=self._first_defined(mod, fn),
                         ))
                     if fn.name in T.INT_TYPE_NAMES:
                         raise CompileError(Diagnostic(
@@ -1014,7 +1039,7 @@ class Sema:
                     if key in self.result.functions:
                         raise CompileError(Diagnostic(
                             self.filename, fn.line, fn.col, len(fn.name),
-                            f"duplicate function: {fn.name}",
+                            f"duplicate function: {fn.name}", labels=self._first_defined(mod, fn),
                         ))
                     if fn.extern_symbol is not None and (fn.extern_symbol == "main"
                                                          or fn.extern_symbol.startswith("rw_")):
@@ -1593,7 +1618,7 @@ class Sema:
         if taken:
             raise CompileError(Diagnostic(
                 self.filename, cdef.line, cdef.col, len(cdef.name),
-                f"`{cdef.name}` is already defined",
+                f"`{cdef.name}` is already defined", labels=self._first_defined(mod, cdef),
             ))
         declared = self._resolve_type(cdef.type_expr)
         self._const_home[id(cdef)] = (self.current_module, declared)
@@ -1874,16 +1899,16 @@ class Sema:
         mod = self.program.modules[module]
         if not mod.sealed or name in mod.public:
             return
-        found = next((d for defs in (mod.functions, mod.type_aliases, mod.classes, mod.constants, mod.enums, mod.traits)
-                      for d in defs if d.name == name), None)
+        found = next((d for d in _definitions(mod) if d.name == name), None)
         if found is not None:
-            file, at = self.program.locate(self.program.paths[module], found.line)
-            message, hint = f"`{name}` of module '{module}' is not `pub`", f"it is defined at {file}:{at}"
+            message, hint = f"`{name}` of module '{module}' is not `pub`", "add `pub` before the definition"
+            labels = [self._label(module, found, 1, "defined here")]
         elif any(name == (alias or n) for imp in mod.imports for n, alias in imp.names or []):
             message, hint = f"`{name}` is an import of module '{module}'", "import it from the module that defines it"
+            labels = []
         else:
             return
-        raise CompileError(Diagnostic(self.filename, line, col, length, message, help=hint))
+        raise CompileError(Diagnostic(self.filename, line, col, length, message, help=hint, labels=labels))
 
     def _visible(self, module: str, names: Iterable[str]) -> List[str]:
         mod = self.program.modules[module]
@@ -2390,7 +2415,7 @@ class Sema:
                     ))
                 raise CompileError(Diagnostic(
                     self.filename, stmt.line, stmt.col, len(stmt.name),
-                    f"variable `{stmt.name}` already declared",
+                    f"variable `{stmt.name}` already declared", labels=self._declared(fn, stmt.name),
                 ))
             declared = self._resolve_type(stmt.type_expr)
             if declared is T.VOID:
@@ -2427,7 +2452,7 @@ class Sema:
                     self.filename, stmt.line, stmt.col, len(stmt.name),
                     f"type mismatch in assignment to `{stmt.name}`: "
                     f"expected `{expected}`, found `{val_ty}`",
-                    help=conversion_hint(expected, val_ty),
+                    help=conversion_hint(expected, val_ty), labels=self._declared(fn, stmt.name),
                 ))
             return False
 
@@ -2465,7 +2490,8 @@ class Sema:
             if stmt.var is not None:
                 if stmt.var in locals_:
                     raise CompileError(Diagnostic(self.filename, stmt.line, stmt.col, len(stmt.var),
-                                                  f"variable `{stmt.var}` already declared"))
+                                                  f"variable `{stmt.var}` already declared",
+                                                  labels=self._declared(fn, stmt.var)))
                 body_locals[stmt.var] = rt
             return self._check_block(fn, stmt.body, body_locals, ret_ty)
 
@@ -2487,7 +2513,7 @@ class Sema:
                         raise CompileError(Diagnostic(
                             self.filename, stmt.line, stmt.col, len(name),
                             f"type mismatch in assignment to `{name}`: "
-                            f"expected `{locals_[name]}`, found `{et}`",
+                            f"expected `{locals_[name]}`, found `{et}`", labels=self._declared(fn, name),
                         ))
                     continue
                 if name in self.const_map:
@@ -2552,6 +2578,8 @@ class Sema:
                     self.filename, stmt.line, stmt.col, 6,
                     f"return type mismatch: expected `{ret_ty}`, found `{val_ty}`",
                     help=conversion_hint(ret_ty, val_ty),
+                    labels=[] if self._closure_stack else [
+                        self._label(self.current_module, fn.return_type, 1, "the return type is declared here")],
                 ))
             return True
 
@@ -4505,6 +4533,7 @@ class Sema:
             raise CompileError(Diagnostic(
                 self.filename, call.line, call.col, len(call.callee),
                 f"`{call.callee}` expects {len(sig.params)} argument(s), got {len(call.args)}",
+                labels=[self._label(sig.module, sig.node, 3, "defined here")],
             ))
         if key in self._generics:
             return self._check_generic_call(fn, call, key, sig, locals_)
@@ -4515,8 +4544,14 @@ class Sema:
                     self.filename, call.line, call.col, len(call.callee),
                     f"argument {i + 1} of `{call.callee}`: expected `{pty}`, found `{at}`",
                     help=conversion_hint(pty, at),
+                    labels=[self._label(sig.module, sig.node.params[i], len(pname), f"`{pname}` is declared here")],
                 ))
         return sig.return_type
+
+
+def _definitions(mod: A.Module) -> List[Any]:
+    """Everything in `mod` that has a name in its namespace."""
+    return [*mod.functions, *mod.type_aliases, *mod.classes, *mod.constants, *mod.enums, *mod.traits]
 
 
 def analyze(module: A.Module, filename: str = "<input>") -> SemaResult:

@@ -60,7 +60,11 @@ class LoadedProgram:
 
     def relocate(self, d: Diagnostic) -> Diagnostic:
         file, line = self.locate(d.file, d.line)
-        return replace(d, file=file, line=line)
+        labels = []
+        for label in d.labels:
+            at = self.locate(label.file, label.line)
+            labels.append(replace(label, file=at[0], line=at[1]))
+        return replace(d, file=file, line=line, labels=labels)
 
     @contextmanager
     def locating_errors(self) -> Iterator[None]:

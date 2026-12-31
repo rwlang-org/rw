@@ -127,8 +127,8 @@ def main() -> int:
 def test_names_without_pub(tmp_path, name, use):
     d, = _errors(tmp_path, f"import geo\ndef main() -> int:\n    {use}\n    return 0\n")
     assert d.message == f"`{name}` of module 'geo' is not `pub`"
-    line = GEO["geo/b.rw"].splitlines()[int(d.help.rsplit(":", 1)[1]) - 1]
-    assert name in line and f"{tmp_path}/geo/b.rw:" in d.help
+    label, = d.labels
+    assert name in GEO["geo/b.rw"].splitlines()[label.line - 1] and label.file == f"{tmp_path}/geo/b.rw"
     assert (d.file, d.line) == (str(tmp_path / "main.rw"), 3)
 
 

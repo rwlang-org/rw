@@ -2,10 +2,24 @@
 
 from __future__ import annotations
 
+import os
 import sys
+import unicodedata
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
-from typing import Callable, Iterable, Iterator, List, Literal, Optional
+from pathlib import Path
+from typing import Callable, Iterable, Iterator, List, Literal, Mapping, Optional, Sequence, TextIO
+
+
+@dataclass
+class Label:
+    """Another place that a diagnostic is about, and what is there (spec 118)."""
+
+    file: str
+    line: int
+    col: int
+    length: int
+    text: str
 
 
 @dataclass
@@ -19,23 +33,76 @@ class Diagnostic:
     help: Optional[str] = None
     # The warning's rule name, such as "unused-variable" (spec 73).
     code: Optional[str] = None
+    labels: Sequence[Label] = ()
+    notes: Sequence[str] = ()
 
     def render(self, source: str) -> str:
-        lines = source.splitlines()
-        idx = self.line - 1
-        line_text = lines[idx] if 0 <= idx < len(lines) else ""
-        gutter = f"{self.line:>3}"
-        empty_gutter = " " * len(gutter)
-        caret = " " * (self.col - 1) + "^" * max(1, self.length)
-        out = [
-            f"{self.severity}[{self.code}]: {self.message}" if self.code else f"{self.severity}: {self.message}",
-            f"{empty_gutter} --> {self.file}:{self.line}:{self.col}",
-            f"{empty_gutter}  |",
-            f"{gutter}  | {line_text}",
-            f"{empty_gutter}  | {caret}",
-        ]
-        if self.help:
-            out.append(f"{empty_gutter}  = help: {self.help}")
+        """The text without colors; `source` is the text of `file`."""
+        return DiagnosticRenderer({self.file: source}).render(self)
+
+
+_STYLES = {"error": "1;31", "warning": "1;33", "label": "1;34", "frame": "1;34", "bold": "1", "help": "1;36"}
+
+
+def use_color(stream: TextIO) -> bool:
+    """Whether diagnostics on `stream` get colors: only on a terminal, and
+    not when $NO_COLOR is set (https://no-color.org)."""
+    return stream.isatty() and not os.environ.get("NO_COLOR") and os.environ.get("TERM") != "dumb"
+
+
+def _width(text: str) -> int:
+    """How many columns a terminal needs for `text`, which has no tabs."""
+    return sum(0 if unicodedata.combining(c) else 2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
+
+
+class DiagnosticRenderer:
+    """Writes diagnostics with the source lines that they are about (spec 118).
+    `sources` has the text of files that need not be read from disk."""
+
+    def __init__(self, sources: Optional[Mapping[str, str]] = None, color: bool = False) -> None:
+        self._lines = {file: text.splitlines() for file, text in (sources or {}).items()}
+        self._color = color
+
+    def _line(self, file: str, line: int) -> str:
+        if file not in self._lines:
+            try:
+                self._lines[file] = Path(file).read_text(encoding="utf-8").splitlines()
+            except (OSError, UnicodeDecodeError):
+                self._lines[file] = []
+        lines = self._lines[file]
+        return lines[line - 1] if 0 < line <= len(lines) else ""
+
+    def _style(self, style: str, text: str) -> str:
+        return f"\033[{_STYLES[style]}m{text}\033[0m" if self._color and text else text
+
+    def render(self, d: Diagnostic) -> str:
+        spots = [(d.file, d.line, d.col, d.length, "^", d.severity, "")]
+        spots += [(b.file, b.line, b.col, b.length, "-", "label", b.text) for b in d.labels]
+        gutter = max(3, *(len(str(s[1])) for s in spots))
+        bar = self._style("frame", " " * gutter + "  |")
+        title = f"{d.severity}[{d.code}]" if d.code else d.severity
+        out = [self._style(d.severity, title) + self._style("bold", f": {d.message}")]
+        # The file of the diagnostic comes first, then those of the labels.
+        for file in dict.fromkeys(s[0] for s in spots):
+            here = [s for s in spots if s[0] == file]
+            arrow = "-->" if file == d.file else ":::"
+            out += [f"{' ' * gutter} {self._style('frame', arrow)} {file}:{here[0][1]}:{here[0][2]}", bar]
+            shown = 0
+            # sorted() keeps the caret above the labels of the same line.
+            for _, line, col, length, mark, style, text in sorted(here, key=lambda s: s[1]):
+                source = self._line(file, line)
+                if line != shown:
+                    if shown and line > shown + 1:
+                        out.append(self._style("frame", " " * gutter + "..."))
+                    out.append(self._style("frame", f"{line:>{gutter}}  |") + f" {source}")
+                    shown = line
+                before, under = source[:col - 1], source[col - 1:col - 1 + length]
+                # Tabs stay, so that they are as wide as in the line above.
+                pad = "".join("\t" if c == "\t" else " " * _width(c) for c in before) + " " * (col - 1 - len(before))
+                marks = mark * max(1, _width(under))
+                out.append(f"{bar} {pad}{self._style(style, marks + (f' {text}' if text else ''))}")
+        for kind, texts in (("note", d.notes), ("help", [d.help] if d.help else [])):
+            out += [f"{' ' * gutter}  {self._style('frame', '=')} {self._style('help', kind)}: {t}" for t in texts]
         return "\n".join(out)
 
 
