@@ -1,0 +1,42 @@
+def find(names: List[string], name: string) -> Option[int]:
+    for i, n in enumerate(names):
+        if n == name:
+            return Some(i)
+    return None
+
+def parse_age(text: string) -> Result[int, string]:
+    match str_to_int(text):
+        case Some(n):
+            if n < 0:
+                return Err(f"{n} is negative")
+            return Ok(n)
+        case None:
+            return Err(f"`{text}` is not a number")
+
+def total_age(a: string, b: string) -> Result[int, string]:
+    return Ok(parse_age(a)? + parse_age(b)?)
+
+def report(r: Result[int, string]) -> void:
+    match r:
+        case Ok(n):
+            print(f"total: {n}")
+        case Err(e):
+            print(f"error: {e}")
+
+def main() -> int:
+    names = ["ann", "bob"]
+    match find(names, "bob"):
+        case Some(i):
+            print(f"found at {i}")
+        case None:
+            print("not found")
+
+    if case Some(i) = find(names, "carol"):
+        print(i)
+    else:
+        print("no carol")
+
+    report(total_age("31", "25"))
+    report(total_age("31", "x"))
+    report(total_age("-1", "25"))
+    return 0

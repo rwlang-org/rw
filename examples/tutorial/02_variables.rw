@@ -1,0 +1,26 @@
+def main() -> int:
+    # The type of a variable comes from its first value.
+    apples = 3
+    price = 1.5
+    name = "Ann"
+    open = true
+
+    # You can also write it.
+    count: int = 10
+
+    apples = apples + 2
+    count -= 1
+    print(apples)
+    print(count)
+
+    # int and float do not mix by themselves.
+    total = float(apples) * price
+    print(f"{name} pays {total:.2f}")
+
+    # / on ints drops the fraction; % is the remainder.
+    print(7 / 2)
+    print(7 % 2)
+
+    if open and apples > 4:
+        print("the shop is open")
+    return 0
