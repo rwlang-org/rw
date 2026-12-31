@@ -1,0 +1,26 @@
+def main() -> int:
+    # Lists
+    scores = [70, 85, 92]
+    print(scores[0])
+    print(len(scores))
+    for s in scores:
+        print(s)
+
+    # A list never changes. list_push gives a new one.
+    more = list_push(scores, 60)
+    passed = [s for s in more if s >= 70]
+    print(passed)
+
+    # Dicts
+    ages = {"ann": 31, "bob": 25}
+    ages["carol"] = 40
+    if "bob" in ages:
+        print(ages["bob"])
+    for name, age in dict_items(ages):
+        print(f"{name} is {age}")
+
+    # Strings
+    line = "red,green,blue"
+    for color in str_split(line, ","):
+        print(str_upper(color))
+    return 0

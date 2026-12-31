@@ -20,6 +20,9 @@ dev = [
     "black>=24.10,<25",
     "mypy>=1.13,<2",
 ]
+docs = [
+    "mkdocs-material>=9.6,<10",
+]
 
 [project.scripts]
 rwc = "rwc.cli:main"
