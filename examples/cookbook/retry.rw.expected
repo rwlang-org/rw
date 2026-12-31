@@ -1,0 +1,6 @@
+attempt 1: timed out
+attempt 2: connection refused
+Ok("the answer")
+attempt 1: timed out
+attempt 2: connection refused
+Err("gave up after 2 attempts: connection refused")
