@@ -45,7 +45,7 @@ def main() -> int:
     return 0
 ```
 
-Only seven kinds of items may appear at the top level of a module. `import`s
+Only nine kinds of items may appear at the top level of a module. `import`s
 come before everything else.
 
 | Item | Example |
@@ -55,6 +55,8 @@ come before everything else.
 | type alias | `type Score = Dict[string, int]` |
 | record | `class Point:` |
 | enum | `enum Color:` |
+| trait | `trait Shape:` ([4.18](#418-traits)) |
+| implementation of a trait | `impl Shape for Circle:` |
 | function | `def add(a: int, b: int) -> int:` |
 | C function | `extern "c" def abs(n: i32) -> i32` |
 
@@ -187,6 +189,8 @@ These names are not keywords, but have a special meaning in certain positions.
 | `select` | as a statement, on a line that is exactly `select:` ([6.3](#63-channels)) |
 | `pass` | as a statement, on a line that is exactly `pass` ([4.9](#49-break--continue--pass)) |
 | `self` | the first parameter of a method |
+| `trait`, `impl` | At the start of a top-level item ([4.18](#418-traits)) |
+| `Self` | As a type in a trait or an impl |
 | `_` | discards a value in tuple unpacking; a wildcard in a value `match` |
 | `str` and the other builtin names | as function calls ([chapter 8](#8-builtin-function-reference)) |
 
@@ -1410,7 +1414,7 @@ def main() -> int:
   says what a type parameter is, it is an error.
 - A type parameter stands for any type, so the function can only store a value
   of type `T`, pass it on, and return it. For anything else, such as `==` or
-  `print`, take a function as a parameter.
+  `print`, name a trait ([4.18](#418-traits)) or take a function as a parameter.
 - As a value, a generic function needs a Callable type from its context:
   `f: Callable[[int], List[int]] = one`.
 - Methods, nested functions, records, and enums cannot have type parameters.
@@ -1418,6 +1422,57 @@ def main() -> int:
   costs the same as a call to an ordinary function.
 
 Details: [spec 108](specs/108-generic-functions.md)
+
+### 4.18 Traits
+
+```rw
+trait Shape:
+    def area(self) -> float
+
+    def describe(self) -> string:            # a default
+        return f"area {self.area()}"
+
+class Square:
+    side: float
+
+impl Shape for Square:
+    def area(self) -> float:
+        return self.side * self.side
+
+def total[T: Shape](shapes: List[T]) -> float:
+    sum = 0.0
+    for s in shapes:
+        sum += s.area()
+    return sum
+
+def main() -> int:
+    print(Square(2.0).describe())            # area 4
+    print(total([Square(1.0), Square(2.0)])) # 5
+    return 0
+```
+
+- A `trait` is a list of methods. Each takes `self`. A method without a body must
+  be given by every `impl`; one with a body is a default. `Self` is the type that
+  implements the trait.
+- `impl Trait for Type:` gives a type the methods, with the same signatures. The
+  type may be a record, an enum, or any other type, such as `int` or `List[int]`.
+  It must be in the module of the trait or of the type.
+- `[T: Shape]` accepts only types that implement `Shape`; `[T: Shape + Show]` needs
+  both. In the function, `x.area()` calls the method of the type that `T` is.
+- These traits are built in. A type has them if everything it is made of has them;
+  they cannot be implemented:
+
+| Trait | Allows | Types |
+|---|---|---|
+| `Eq` | `==`, `!=`, `in`, `assert_eq` | those that can be compared ([3.13](#313-equality-ordering-print)) |
+| `Ord` | `<`, `<=`, `>`, `>=`, and `Eq` | numbers, `string` |
+| `Show` | `print`, `str`, f-strings | those that can be printed |
+| `Hashable` | keys of a Dict, and `Eq` | integers, `bool`, `string`, enums and tuples of these |
+
+- A trait is not a type: `List[Shape]` with circles and squares in it is not
+  possible. Use an enum for that.
+
+Details: [spec 109](specs/109-traits.md)
 
 ---
 
@@ -2332,7 +2387,7 @@ inference, no `for`, and so on).
 | Collections | [09](specs/09-list-type.md), [22](specs/22-generic-list.md), [29](specs/29-list-syntax.md), [31](specs/31-dict.md), [36](specs/36-dict-literals.md), [37](specs/37-tuples.md), [90](specs/90-dict-keys.md), [102](specs/102-list-comprehensions.md) |
 | Option / Result / match | [10](specs/10-option-type.md), [11](specs/11-result-type.md), [30](specs/30-generic-option-result.md), [38](specs/38-value-match.md), [74](specs/74-tuple-patterns.md), [75](specs/75-match-exhaustiveness.md), [77](specs/77-enums.md), [79](specs/79-error-handling.md), [87](specs/87-enum-payloads.md), [96](specs/96-if-case-unwrap.md) |
 | Syntax | [13](specs/13-for-range-loop.md), [14](specs/14-ternary-expr.md), [27](specs/27-compound-assignment.md), [32](specs/32-local-inference.md), [34](specs/34-fstrings.md), [35](specs/35-constants.md), [41](specs/41-default-keyword-args.md), [47](specs/47-with-defer.md), [85](specs/85-multi-line-brackets.md), [89](specs/89-in-operator.md), [91](specs/91-for-unpacking.md), [92](specs/92-format-specs.md), [93](specs/93-string-literals.md), [95](specs/95-panic-never.md), [97](specs/97-constant-expressions.md), [99](specs/99-iterators.md), [101](specs/101-small-syntax.md) |
-| Records, function values, closures, generics | [20](specs/20-records.md), [21](specs/21-function-values.md), [33](specs/33-methods.md), [71](specs/71-closures.md), [98](specs/98-record-extras.md), [108](specs/108-generic-functions.md) |
+| Records, function values, closures, generics | [20](specs/20-records.md), [21](specs/21-function-values.md), [33](specs/33-methods.md), [71](specs/71-closures.md), [98](specs/98-record-extras.md), [108](specs/108-generic-functions.md), [109](specs/109-traits.md) |
 | Conversions and arithmetic | [26](specs/26-conversions.md), [42](specs/42-checked-division.md), [80](specs/80-sized-integers.md), [83](specs/83-overflow-arithmetic.md), [88](specs/88-structural-equality.md) |
 | C interop | [81](specs/81-extern-c.md) |
 | Modules | [17](specs/17-namespaced-imports.md), [54](specs/54-stdlib-bufio.md), [100](specs/100-alias-imports.md), [105](specs/105-project-manifest.md), [106](specs/106-package-namespaces.md), [107](specs/107-git-dependencies.md) |

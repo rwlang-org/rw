@@ -208,7 +208,8 @@ class _Formatter:
             return False
         if stack:
             top = stack[-1]
-            if p == K.COLON and top.kind == K.LBRACK and not top.lambdas:
+            type_params = first.kind == K.KW_DEF and len(stack) == 1   # `def f[T: Trait]`
+            if p == K.COLON and top.kind == K.LBRACK and not top.lambdas and not type_params:
                 return False     # a slice
             if K.ASSIGN in (p, t) and not (first.kind in (K.KW_DEF, K.KW_EXTERN) and len(stack) == 1):
                 return False     # a keyword argument

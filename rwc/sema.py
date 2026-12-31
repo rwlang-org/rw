@@ -492,8 +492,19 @@ class Sema:
         # instances to check, and the one being checked.
         self._type_vars: Dict[str, T.Type] = {}
         self._generics: Dict[FuncKey, A.FuncDef] = {}
+        self._bounds: Dict[FuncKey, Dict[str, T.TypeVar]] = {}
         self._pending_instances: List[_Instance] = []
         self._instance: Optional[_Instance] = None
+        # Traits (spec 109): the ones of each module, with the imported ones;
+        # `trait_map` is the current one. The methods that impls give to types
+        # other than records, which keep theirs in ClassType.methods. The type
+        # that the method of an impl is for, by id of its FuncDef.
+        self._traits_by_module: Dict[Optional[str], Dict[str, T.Trait]] = {}
+        self.trait_map: Dict[str, T.Trait] = {}
+        self._impl_methods: Dict[T.Type, Dict[str, FuncKey]] = {}
+        self._impl_types: Dict[int, T.Type] = {}
+        # Each impl with its module, trait, and type.
+        self._impls: List[Tuple[Optional[str], A.ImplDef, T.Trait, T.Type]] = []
         # Function / closure bodies being checked, innermost last (spec 73).
         self._frames: List[_Frame] = []
         # Type aliases (name -> resolved concrete Type), one map per module, with
@@ -541,6 +552,7 @@ class Sema:
         self.current_module = mod_name
         self.type_alias_map = self._aliases_by_module.setdefault(mod_name, {})
         self.class_map = self._classes_by_module.setdefault(mod_name, {})
+        self.trait_map = self._traits_by_module.setdefault(mod_name, {})
         self.const_map = self._consts_by_module.setdefault(mod_name, {})
         self._import_env = self._import_envs.get(mod_name, {})
         if mod_name is None:
@@ -570,6 +582,11 @@ class Sema:
                 raise CompileError(Diagnostic(
                     self.filename, ty.line, ty.col, len(ty.name),
                     "`Never` can only be the return type of a top-level function or a method",
+                ))
+            if ty.name in self.trait_map or ty.name in T.BUILTIN_TRAITS:
+                raise CompileError(Diagnostic(
+                    self.filename, ty.line, ty.col, len(ty.name), f"`{ty.name}` is a trait, not a type",
+                    help=f"use a type parameter: `def f[T: {ty.name}](x: T)`",
                 ))
             raise CompileError(Diagnostic(
                 self.filename, ty.line, ty.col, len(ty.name), f"unknown type: {ty.name}",
@@ -669,16 +686,20 @@ class Sema:
         """In a generic function (spec 108), say what a type parameter that an
         error is about means, or which types the function was compiled for."""
         if self._instance is not None:
-            name = self._instance.key[1]
-            name = name if len(name) <= 80 else name[:77] + "..."
-            note = f" (in `{name}`, needed at {self._instance.origin})"
+            shown = self._instance.key[1]
+            shown = shown if len(shown) <= 80 else shown[:77] + "..."
+            note = f" (in `{shown}`, needed at {self._instance.origin})"
             return d if d.message.endswith(note) else replace(d, message=d.message + note)
         if d.help is None:
-            for name in self._type_vars:
-                if re.search(rf"`[^`]*\b{name}\b[^`]*`", d.message):
+            for name, var in self._type_vars.items():
+                if isinstance(var, T.TypeVar) and re.search(rf"`[^`]*\b{name}\b[^`]*`", d.message):
+                    if name == "Self":
+                        return replace(d, help=f"`Self` stands for any type that implements `{var.bounds[0]}`")
+                    which = " + ".join(f"`{t}`" for t in var.bounds)
                     return replace(d, help=(
-                        f"`{name}` is a type parameter: it stands for any type, so a value of type "
-                        f"`{name}` can only be stored, passed on, and returned"))
+                        f"`{name}` stands for any type" + (f" that implements {which}" if which else "")
+                        + f"; a trait allows more, such as `[{name}: Show]` for print and str, `Eq` for ==, "
+                          "`Ord` for <, and `Hashable` for Dict keys"))
         return d
 
     @contextmanager
@@ -738,6 +759,16 @@ class Sema:
                             f"enum {edef.name} has no variants",
                         ))
                     self.class_map[edef.name] = T.EnumType(edef.name, mod_name, edef.variants)
+            for tdef in mod.traits:
+                with self._recovering():
+                    if tdef.name in self.class_map or tdef.name in self.trait_map:
+                        raise CompileError(Diagnostic(
+                            self.filename, tdef.line, tdef.col, 5,
+                            f"`{tdef.name}` is already a type or a trait",
+                        ))
+                    trait = self.trait_map[tdef.name] = T.Trait(tdef.name, mod_name)
+                    for decl in tdef.methods:
+                        trait.methods[decl.name.split(".", 1)[1]] = (mod_name, decl.name)
 
         self._end_phase()
 
@@ -747,6 +778,7 @@ class Sema:
             with self._recovering():
                 self._import_envs[mod_name] = self._build_import_env(mod)
                 self._bind_imported_classes(mod)
+                self._bind_imported_traits(mod)
         self._end_phase()
 
         modules = dict(self._all_modules)
@@ -782,6 +814,13 @@ class Sema:
         for mod_name, _ in self._all_modules:
             resolve_aliases(mod_name)
         self._end_phase()
+
+        # Which type implements which trait (spec 109).
+        for mod_name, mod in self._all_modules:
+            self._enter_module(mod_name)
+            for impl in mod.impls:
+                with self._recovering():
+                    self._impls.append((mod_name, impl, *self._declare_impl(impl)))
 
         # Record fields, now that every class and alias name is known.
         for mod_name, mod in self._all_modules:
@@ -823,6 +862,12 @@ class Sema:
                                     f"variant `{edef.variants[i]}` cannot carry void",
                                 ))
                             ety.payloads[i].append(pt)
+        self._end_phase()
+
+        for mod_name, impl, _, ty in self._impls:
+            self._enter_module(mod_name)
+            with self._recovering():
+                self._bind_impl_methods(impl, ty)
         self._end_phase()
 
         # Whether an enum can be a Dict key depends on its payloads.
@@ -870,7 +915,7 @@ class Sema:
         # (module, name). Same-named functions in different modules coexist.
         for mod_name, mod in self._all_modules:
             self._enter_module(mod_name)
-            for fn in mod.functions:
+            for fn in [*mod.functions, *(m for t in mod.traits for m in t.methods)]:
                 with self._recovering():
                     key: FuncKey = (mod_name, fn.name)
                     if fn.name in self.class_map:
@@ -902,7 +947,7 @@ class Sema:
                             f"`{fn.name}` is a builtin; give the extern function another name",
                             help=f'keep the C symbol with `as`: `extern "c" def c_{fn.name}(...) -> ... as "{fn.name}"`',
                         ))
-                    self._type_vars = self._declare_type_params(fn)
+                    self._type_vars = self._types_in_scope(fn)
                     params: List[Tuple[str, T.Type]] = []
                     seen: set[str] = set()
                     for p in fn.params:
@@ -928,9 +973,18 @@ class Sema:
                     self.result.functions[key] = FuncSig(fn.name, params, rt, fn, mod_name, never)
                     if fn.type_params:
                         self._require_inferable(fn, params, rt)
+                        self._bounds[(mod_name, fn.name)] = {
+                            n: v for n, v in self._type_vars.items() if isinstance(v, T.TypeVar)}
+                    if fn.type_params or fn.body and "Self" in self._type_vars and id(fn) not in self._impl_types:
                         self._generics[(mod_name, fn.name)] = copy.deepcopy(fn)
                 self._type_vars = {}
 
+        self._end_phase()
+
+        for mod_name, impl, trait, ty in self._impls:
+            self._enter_module(mod_name)
+            with self._recovering():
+                self._check_impl(impl, trait, ty)
         self._end_phase()
 
         # main is required, in the entry module only.
@@ -968,9 +1022,10 @@ class Sema:
                 self._record(e)
                 continue   # its functions would only report the missing names
             from_envs[mod_name] = self._from_env
-            for fn in mod.functions:
+            defaults = [m for t in mod.traits for m in t.methods if m.name.split(".", 1)[1] not in t.required]
+            for fn in mod.functions + defaults:
                 with self._recovering():
-                    self._type_vars = {p.name: T.TypeVar(p.name) for p in fn.type_params}
+                    self._type_vars = self._types_in_scope(fn)
                     self._check_func(fn)
                 self._type_vars = {}
         self._end_phase()
@@ -991,17 +1046,170 @@ class Sema:
 
         self._enter_module(None)
 
+    # ---------- traits (spec 109) ----------
+    def _bind_imported_traits(self, mod: A.Module) -> None:
+        """`from x import Shape [as S]` where Shape is a trait of x."""
+        for imp in mod.imports:
+            src = self._traits_by_module.get(imp.module, {})
+            for src_name, alias in imp.names or []:
+                trait = src.get(src_name)
+                if trait is None or trait.module != imp.module:
+                    continue
+                local = alias or src_name
+                if local in self.class_map or local in self.trait_map or any(f.name == local for f in mod.functions):
+                    raise CompileError(Diagnostic(
+                        self.filename, imp.line, imp.col, max(1, len(local)),
+                        f"imported name `{local}` collides with a local function or type",
+                    ))
+                self.trait_map[local] = trait
+
+    def _resolve_trait(self, name: A.TypeName) -> T.Trait:
+        if name.module is not None:
+            if name.module not in self._import_env:
+                raise CompileError(Diagnostic(
+                    self.filename, name.line, name.col, len(name.module),
+                    f"module '{name.module}' is not imported here",
+                ))
+            known = self._traits_by_module.get(self._import_env[name.module], {})
+        else:
+            known = {**T.BUILTIN_TRAITS, **self.trait_map}
+        if name.name not in known:
+            raise CompileError(Diagnostic(
+                self.filename, name.line, name.col, len(name.module or name.name),
+                f"unknown trait: {name.name}", help=did_you_mean(name.name, [*known]),
+            ))
+        return known[name.name]
+
+    def _declare_impl(self, impl: A.ImplDef) -> Tuple[T.Trait, T.Type]:
+        """Resolve the names of an impl and record it, before its methods."""
+        def fail(message: str, hint: Optional[str] = None) -> CompileError:
+            return CompileError(Diagnostic(self.filename, impl.line, impl.col, 4, message, help=hint))
+        trait, ty = self._resolve_trait(impl.trait), self._resolve_type(impl.type_expr)
+        if trait in T.BUILTIN_TRAITS.values():
+            raise fail(f"`{trait}` is a builtin trait and cannot be implemented",
+                       "a type has it if everything that it is made of has it")
+        if ty is T.VOID:
+            raise fail("void cannot implement a trait")
+        owner = ty.module if isinstance(ty, (T.ClassType, T.EnumType)) else trait.module
+        if self.current_module not in (trait.module, owner):
+            raise fail(f"`{trait}` for `{ty}` must be implemented in the module of the trait or of the type",
+                       "otherwise two modules could implement it in different ways")
+        if ty in trait.impls:
+            raise fail(f"`{ty}` already implements `{trait}`")
+        trait.impls.add(ty)
+        for m in impl.methods:
+            name = m.name.split(".", 1)[1]
+            if name not in trait.methods:
+                raise CompileError(Diagnostic(
+                    self.filename, m.line, m.col, 3, f"trait `{trait}` has no method `{name}`",
+                    help=did_you_mean(name, [*trait.methods]),
+                ))
+            m.name = f"{ty}.{name}"
+            self._impl_types[id(m)] = ty
+        return trait, ty
+
+    def _methods_of(self, ty: T.Type) -> Dict[str, FuncKey]:
+        """The methods that `x.m()` can call for an `x` of type `ty`."""
+        if isinstance(ty, T.ClassType):
+            return ty.methods
+        if isinstance(ty, T.TypeVar):
+            return {n: key for t in ty.bounds for n, key in t.methods.items()}
+        return self._impl_methods.get(ty, {})
+
+    def _bind_impl_methods(self, impl: A.ImplDef, ty: T.Type) -> None:
+        """Give the type the methods of the impl, and those that the trait has
+        a body for."""
+        trait = self._resolve_trait(impl.trait)
+        methods = ty.methods if isinstance(ty, T.ClassType) else self._impl_methods.setdefault(ty, {})
+        given = {m.name: m for m in impl.methods}
+        for name, key in trait.methods.items():
+            if name in methods or isinstance(ty, T.ClassType) and (
+                    ty.field_index(name) is not None or name in ty.statics):
+                raise CompileError(Diagnostic(
+                    self.filename, impl.line, impl.col, 4, f"`{ty}` already has a member `{name}`",
+                    help=f"`x.{name}` could mean either; rename one of them",
+                ))
+            own = f"{ty}.{name}"
+            methods[name] = (self.current_module, own) if own in given else (key[0], f"{key[1]} for {ty}")
+
+    def _check_impl(self, impl: A.ImplDef, trait: T.Trait, ty: T.Type) -> None:
+        """Compare the methods of an impl with what the trait asks for, and
+        make its copies of the others."""
+        for name, key in trait.methods.items():
+            decl = self.result.functions[key]
+            this: Dict[str, T.Type] = {"Self": ty}
+            params = [(n, T.substitute(t, this)) for n, t in decl.params]
+            ret = T.substitute(decl.return_type, this)
+            mkey = self._methods_of(ty)[name]
+            sig = self.result.functions.get(mkey)
+            if sig is not None:
+                if (sig.params, sig.return_type, sig.never) != (params, ret, decl.never):
+                    shown = ", ".join(["self", *(f"{n}: {t}" for n, t in params[1:])])
+                    raise CompileError(Diagnostic(
+                        self.filename, sig.node.line, sig.node.col, 3,
+                        f"method `{name}` does not have the signature that `{trait}` asks for",
+                        help=f"write `def {name}({shown}) -> {'Never' if decl.never else ret}:`",
+                    ))
+                continue
+            if key not in self._generics:
+                raise CompileError(Diagnostic(
+                    self.filename, impl.line, impl.col, 4, f"`{ty}` does not implement `{name}` of `{trait}`",
+                ))
+            node = copy.deepcopy(self._generics[key])
+            node.name = mkey[1]
+            self.result.functions[mkey] = FuncSig(mkey[1], params, ret, node, key[0], decl.never)
+            self.result.instances.append(mkey)
+            origin = f"{Path(self.filename).name}:{impl.line}"
+            self._pending_instances.append(_Instance(mkey, this, 0, origin))
+
+    def _require_trait(self, ty: T.Type, trait: T.Trait, param: str, func: str, line: int, col: int) -> None:
+        if T.implements(ty, trait):
+            return
+        hint: Optional[str]
+        if isinstance(ty, T.TypeVar):
+            hint = f"declare it as `{ty}: {' + '.join(str(t) for t in (*ty.bounds, trait))}`"
+        elif trait in T.BUILTIN_TRAITS.values():
+            find = {T.EQ: T.not_comparable, T.SHOW: T.not_printable, T.HASHABLE: T.not_hashable}.get(trait)
+            part = find(ty) if find is not None else None
+            hint = f"it contains `{part}`" if part is not None and part != ty else None
+        else:
+            hint = f"add `impl {trait} for {ty}:`"
+        raise CompileError(Diagnostic(
+            self.filename, line, col, len(func),
+            f"`{ty}` does not implement `{trait}`, which type parameter `{param}` of `{func}` needs", help=hint,
+        ))
+
     # ---------- generic functions (spec 108) ----------
+    def _types_in_scope(self, fn: A.FuncDef) -> Dict[str, T.Type]:
+        """The type names that mean something in `fn` only."""
+        if id(fn) in self._impl_types:
+            return {"Self": self._impl_types[id(fn)]}
+        owner = self.trait_map.get(fn.name.split(".", 1)[0])
+        if owner is not None and "." in fn.name:
+            return {"Self": T.TypeVar("Self", (owner,))}
+        return self._declare_type_params(fn)
+
     def _declare_type_params(self, fn: A.FuncDef) -> Dict[str, T.Type]:
+        out: Dict[str, T.Type] = {}
         for p in fn.type_params:
             if (p.name in _BUILTIN_TYPES or p.name == "Never" or p.name in self.type_alias_map
-                    or p.name in self.class_map):
+                    or p.name in self.class_map or p.name in self.trait_map):
                 raise CompileError(Diagnostic(
                     self.filename, p.line, p.col, len(p.name),
                     f"type parameter `{p.name}` has the name of a type",
                     help="give the type parameter another name",
                 ))
-        return {p.name: T.TypeVar(p.name) for p in fn.type_params}
+            bounds = tuple(self._resolve_trait(b) for b in p.bounds)
+            seen: Dict[str, T.Trait] = {}
+            for trait in bounds:
+                for m in trait.methods:
+                    if seen.setdefault(m, trait) is not trait:
+                        raise CompileError(Diagnostic(
+                            self.filename, p.line, p.col, len(p.name),
+                            f"both `{seen[m]}` and `{trait}` have a method `{m}`",
+                        ))
+            out[p.name] = T.TypeVar(p.name, bounds)
+        return out
 
     def _require_inferable(self, fn: A.FuncDef, params: List[Tuple[str, T.Type]], ret: T.Type) -> None:
         used = T.type_vars(ret).union(*(T.type_vars(t) for _, t in params))
@@ -1024,6 +1232,9 @@ class Sema:
                     self.filename, line, col, len(sig.name),
                     f"type parameter `{n}` of `{sig.name}` cannot be void",
                 ))
+        for n, var in self._bounds[key].items():
+            for trait in var.bounds:
+                self._require_trait(binding[n], trait, n, sig.name, line, col)
         if any(T.type_vars(binding[n]) for n in names):
             return key   # in a generic function: known when that is instantiated
         types = {n: binding[n] for n in names}
@@ -1525,6 +1736,8 @@ class Sema:
                     continue  # a constant import; bound by _bind_imported_consts
                 if src_name in self._aliases_by_module.get(imp.module, {}):
                     continue  # an alias import; bound by _bind_imported_aliases
+                if src_name in self._traits_by_module.get(imp.module, {}):
+                    continue  # a trait import; bound by _bind_imported_traits
                 src_key: FuncKey = (imp.module, src_name)
                 if src_key not in self.result.functions:
                     raise CompileError(Diagnostic(
@@ -2492,7 +2705,7 @@ class Sema:
                     ))
                 return T.BOOL
             if op in ("<", "<=", ">", ">="):
-                if lt != rt or not (T.is_numeric(lt) or lt is T.STRING):
+                if lt != rt or not T.is_ordered(lt):
                     raise CompileError(Diagnostic(
                         self.filename, expr.line, expr.col, len(op),
                         f"`{op}` requires int or float on both sides, or two strings, "
@@ -2659,7 +2872,7 @@ class Sema:
                 return self._check_static_call(fn, id(expr), static_cls, recv.field, expr.args,
                                                expr.line, expr.col, locals_)
             recv_ty = self._check_expr(fn, recv.obj, locals_)
-            if isinstance(recv_ty, T.ClassType) and recv.field in recv_ty.methods:
+            if recv.field in self._methods_of(recv_ty):
                 return self._check_method_call(fn, id(expr), recv_ty, recv.field, expr.args,
                                                expr.line, expr.col, locals_)
             if isinstance(recv_ty, T.ClassType) and recv_ty.field_index(recv.field) is None:
@@ -2680,6 +2893,12 @@ class Sema:
                 self.result.method_refs[id(expr)] = mkey
                 mtype = self._func_value_type(mkey)
                 return T.FunctionType(mtype.params[1:], mtype.ret)
+            if expr.field in self._methods_of(obj_ty):
+                raise CompileError(Diagnostic(
+                    self.filename, expr.line, expr.col, len(expr.field),
+                    f"method `{expr.field}` of `{obj_ty}` cannot be used as a value",
+                    help="only the methods of a record can; use a lambda that calls it",
+                ))
             _, fty = self._field_of(obj_ty, expr.field, expr.line, expr.col)
             return fty
         if isinstance(expr, A.SpawnExpr):
@@ -2823,7 +3042,7 @@ class Sema:
         if call.module is not None and call.module in locals_:
             self._note_use(call.module)
             recv_ty = locals_[call.module]
-            if isinstance(recv_ty, T.ClassType) and call.callee in recv_ty.methods:
+            if call.callee in self._methods_of(recv_ty):
                 # `x.m(...)`: a method call (spec 33).
                 return self._check_method_call(fn, id(call), recv_ty, call.callee, call.args,
                                                call.line, call.col, locals_)
@@ -3375,6 +3594,11 @@ class Sema:
 
     def _field_of(self, obj_ty: T.Type, field: str, line: int, col: int) -> Tuple[T.ClassType, T.Type]:
         """Look up `field` on a record type, or raise a diagnostic."""
+        if isinstance(obj_ty, T.TypeVar):
+            raise CompileError(Diagnostic(
+                self.filename, line, col, len(field), f"nothing says that `{obj_ty}` has a `{field}`",
+                help=did_you_mean(field, [*self._methods_of(obj_ty)]),
+            ))
         if not isinstance(obj_ty, T.ClassType):
             raise CompileError(Diagnostic(
                 self.filename, line, col, len(field),
@@ -3842,16 +4066,17 @@ class Sema:
             return hint
         return T.result_of(at, T.INT) if isinstance(expr, A.OkExpr) else T.result_of(T.INT, at)
 
-    def _check_method_call(self, fn: A.FuncDef, call_id: int, cls: T.ClassType, name: str,
+    def _check_method_call(self, fn: A.FuncDef, call_id: int, recv: T.Type, name: str,
                            args: List[A.Expr], line: int, col: int,
                            locals_: Dict[str, T.Type]) -> T.Type:
         """Check `recv.name(args)` against the method's parameters after
         `self` (spec 33)."""
-        key = cls.methods[name]
+        key = self._methods_of(recv)[name]
         sig = self.result.functions[key]
         self.result.method_calls[call_id] = key
         args[:] = self._bind_args(args, sig.node.params[1:], name, line, col)
-        ftype = T.FunctionType([pt for _, pt in sig.params[1:]], sig.return_type)
+        # In a generic function, `recv` is a type parameter and `sig` the trait's.
+        ftype = T.substitute(T.FunctionType([pt for _, pt in sig.params[1:]], sig.return_type), {"Self": recv})
         return self._check_fn_value_call(fn, ftype, args, name, line, col, locals_)
 
     def _static_method(self, cls: T.ClassType, name: str, line: int, col: int) -> FuncKey:

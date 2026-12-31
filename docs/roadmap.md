@@ -55,7 +55,7 @@ Wanted, but not blocking:
 
 ## Later, about a year
 
-- [ ] Traits / protocols ([#104](https://github.com/rwlang-org/rw/issues/104))
+- [x] Traits ([#104](https://github.com/rwlang-org/rw/issues/104))
 - [ ] Packages of several files, and visibility ([#101](https://github.com/rwlang-org/rw/issues/101))
 - [ ] A language server ([#51](https://github.com/rwlang-org/rw/issues/51))
 - [ ] TLS ([#235](https://github.com/rwlang-org/rw/issues/235))
