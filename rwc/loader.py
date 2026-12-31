@@ -1,9 +1,9 @@
 """Module loader: resolves `import` statements into a program graph.
 
 The entry `.rw` file may `import foo`, which is resolved to `foo.rw` in the
-*same directory* as the entry file (spec 17), in the project's root or its
-dependencies when there is an `rw.toml` (spec 105), or else in the bundled
-standard library in `<repo>/stdlib/` (spec 54).
+*same directory* as the entry file (spec 17), in the project's root when there
+is an `rw.toml` (spec 105), or else in the bundled standard library in
+`<repo>/stdlib/` (spec 54). `import dep.foo` is in a dependency (spec 106).
 Imported modules may themselves import (transitive imports). Import cycles
 are detected and reported as errors.
 
@@ -22,9 +22,9 @@ from typing import Dict, List, Optional
 
 from . import ast_nodes as A
 from .desugar import desugar_module
-from .diagnostics import CompileError, Diagnostic
+from .diagnostics import CompileError, Diagnostic, did_you_mean
 from .lexer import LexerError, tokenize
-from .manifest import search_path
+from .manifest import Package, load_package
 from .parser import ParserError, parse
 from .resources import rw_home
 
@@ -72,13 +72,18 @@ def stdlib_dir() -> Path:
 def load_program(root_source: str, root_filename: str) -> LoadedProgram:
     """Load the entry module and all transitively imported modules.
 
-    `import foo` is resolved along the entry file's search path, then in the
-    standard library (spec 105). Raises CompileError on a
+    `import foo` is a module of the importing file's own package or of the
+    standard library; `import dep.foo` is a module of a dependency (specs 105
+    and 106). Raises CompileError on a
     missing module, an import cycle, or a `main` defined in an imported module.
     """
     root_path = Path(root_filename)
-    search = search_path(root_path.parent)
     root_name = root_path.stem
+    std = Package("std", [stdlib_dir()])
+    if root_path.parent.resolve() == stdlib_dir().resolve():
+        package = std
+    else:
+        package = load_package(root_path.parent)
 
     root = _parse_module(root_source, root_filename)
 
@@ -86,75 +91,77 @@ def load_program(root_source: str, root_filename: str) -> LoadedProgram:
     program.sources[root_name] = root_source
     program.paths[root_name] = root_filename
 
-    # DFS over the import graph. `stack` holds the current import chain so we
-    # can point at the cycle; `loaded` de-dups modules already parsed.
-    loaded: Dict[str, A.Module] = {}
+    # A module is identified by its file. Its key is its name, or
+    # "<package>/<name>" when another file already has that name.
+    entry_file = Path(os.path.abspath(root_filename)).resolve()
+    keys: Dict[Path, str] = {entry_file: root_name}
 
-    def visit(mod: A.Module, mod_name: str, mod_filename: str, stack: List[str]) -> None:
+    def key_for(name: str, owner: Package) -> str:
+        key, n = name, 1
+        while key in program.paths:
+            key = f"{owner.name}/{name}" if n == 1 else f"{owner.name}{n}/{name}"
+            n += 1
+        return key
+
+    def find(imp: A.Import, owner: Package, filename: str) -> "tuple[Path, Package]":
+        """The file `imp` means in a module of `owner`, and its package."""
+        name = f"{imp.module}.rw"
+        written = f"{imp.package}.{imp.module}" if imp.package else imp.module
+
+        def fail(message: str, hint: Optional[str]) -> CompileError:
+            return CompileError(Diagnostic(
+                filename, imp.line, imp.col, max(1, len(written)), message, help=hint))
+
+        if imp.package is not None:
+            dep = owner.dependencies.get(imp.package)
+            if dep is None:
+                where = owner.manifest or "a missing rw.toml"
+                raise fail(f"no dependency `{imp.package}` in {where}",
+                           did_you_mean(imp.package, owner.dependencies))
+            # The last directory is the package's root (the first can be the entry's).
+            places = [(dep.dirs[-1] / name, dep)]
+        else:
+            places = [(d / name, owner) for d in owner.dirs]
+            if owner is not std:
+                places += [(d / name, std) for d in std.dirs]
+        for path, pkg in places:
+            if path.is_file() or path.resolve() == entry_file:
+                return path, pkg
+        *init, last = [str(p) for p, _ in places]
+        looked = f"{', '.join(init)} and {last}" if init else last
+        others = [n for n, d in owner.dependencies.items() if (d.dirs[-1] / name).is_file()]
+        raise fail(f"cannot find module '{written}' (looked for {looked})",
+                   f"it is in a dependency: `import {others[0]}.{imp.module}`" if others and not imp.package else None)
+
+    def visit(mod: A.Module, owner: Package, filename: str, stack: List[str]) -> None:
         for imp in mod.imports:
-            target = imp.module
-            if target == root_name or target == mod_name:
-                # Importing the entry file or oneself is a cycle.
+            path, pkg = find(imp, owner, filename)
+            written = imp.module
+            key = keys.get(path.resolve())
+            if key is not None and key in stack:
+                chain = " -> ".join(stack + [key])
                 raise CompileError(Diagnostic(
-                    mod_filename, imp.line, imp.col, max(1, len(target)),
-                    f"import cycle detected: '{target}' is already being loaded",
-                ))
-            if target in stack:
-                chain = " -> ".join(stack + [target])
-                raise CompileError(Diagnostic(
-                    mod_filename, imp.line, imp.col, max(1, len(target)),
+                    filename, imp.line, imp.col, max(1, len(written)),
                     f"import cycle detected: {chain}",
                 ))
-            # The program's own directory wins, so a local module can shadow
-            # a stdlib one. A stdlib module only ever imports stdlib modules,
-            # so a user's file never replaces one of its dependencies.
-            std = stdlib_dir()
-            if Path(mod_filename).resolve().parent == std.resolve():
-                candidates = [std / f"{target}.rw"]
-            else:
-                candidates = [d / f"{target}.rw" for d in search.local]
-                deps = [(name, d / f"{target}.rw") for name, d in search.dependencies]
-                if not any(p.is_file() for p in candidates):
-                    found = [name for name, p in deps if p.is_file()]
-                    if len(found) > 1:
-                        raise CompileError(Diagnostic(
-                            mod_filename, imp.line, imp.col, max(1, len(target)),
-                            f"module '{target}' is in more than one dependency: {', '.join(found)}",
-                        ))
-                candidates += [p for _, p in deps] + [std / f"{target}.rw"]
-            target_path = next((p for p in candidates if p.is_file()), None)
-            if target_path is None:
-                *init, last = [str(c) for c in candidates]
-                looked = f"{', '.join(init)} and {last}" if init else last
-                raise CompileError(Diagnostic(
-                    mod_filename, imp.line, imp.col, max(1, len(target)),
-                    f"cannot find module '{target}' (looked for {looked})",
-                ))
-            if target in loaded:
-                if Path(program.paths[target]).resolve() != target_path.resolve():
-                    # Module names are global, so two files cannot both be `target`.
-                    raise CompileError(Diagnostic(
-                        mod_filename, imp.line, imp.col, max(1, len(target)),
-                        f"module '{target}' is both {program.paths[target]} and {target_path}: "
-                        f"a local module shadows a standard library module used by another import; "
-                        f"rename the local one",
-                    ))
-                continue  # already parsed via another path
-            target_source = target_path.read_text(encoding="utf-8")
-            target_mod = _parse_module(target_source, str(target_path))
+            if key is not None:
+                imp.module = key
+                continue  # already parsed via another import
+            source = path.read_text(encoding="utf-8")
+            target = _parse_module(source, str(path))
 
-            target_main = _find_main(target_mod)
+            target_main = _find_main(target)
             if target_main is not None:
                 raise CompileError(Diagnostic(
-                    str(target_path), target_main.line, target_main.col, len("main"),
-                    f"imported module '{target}' must not define 'main'",
+                    str(path), target_main.line, target_main.col, len("main"),
+                    f"imported module '{written}' must not define 'main'",
                 ))
 
-            loaded[target] = target_mod
-            program.modules[target] = target_mod
-            program.sources[target] = target_source
-            program.paths[target] = str(target_path)
-            visit(target_mod, target, str(target_path), stack + [target])
+            key = imp.module = keys[path.resolve()] = key_for(written, pkg)
+            program.modules[key] = target
+            program.sources[key] = source
+            program.paths[key] = str(path)
+            visit(target, pkg, str(path), stack + [key])
 
-    visit(root, root_name, root_filename, [root_name])
+    visit(root, package, root_filename, [root_name])
     return program

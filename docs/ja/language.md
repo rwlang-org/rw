@@ -1776,6 +1776,7 @@ def main() -> int:
 ```rw
 import geo                          # geo.f(...), geo.Vec(...), geo.PI
 import geo as g                     # g.f(...)
+import shapes.geo as sg             # 依存 shapes のモジュール geo（7.2）
 from geo import Vec, area as circle_area, PI
 ```
 
@@ -1796,14 +1797,12 @@ from geo import Vec, area as circle_area, PI
 `import foo` は次の順に `foo.rw` を探します。
 
 1. エントリファイルと同じディレクトリ
-2. `rw.toml` があれば、プロジェクトのルート、続いてその依存
+2. `rw.toml` があれば、プロジェクトのルート
 3. 標準ライブラリのディレクトリ（リポジトリの `stdlib/`、環境変数
    `RW_STDLIB` で変更可能）
 
 最初に見つかったものを使うので、同名ならローカルのモジュールが標準ライブラリ
 より優先されます。見つからなければ、探したパスをすべて示してエラーになります。
-取り込まれたモジュールがさらに import する場合も、エントリファイルの
-ディレクトリから同じ順に探します。
 
 **プロジェクトのマニフェスト**: エントリファイルのディレクトリから上に向かって
 最初に見つかる `rw.toml` が、プロジェクトのルートを示します。
@@ -1817,12 +1816,17 @@ rw = ">=0.1.1"                       # 省略可。対応するコンパイラ
 shapes = { path = "../shapes" }      # このファイルからの相対パス
 ```
 
-これで `examples/demo.rw` や `tests/test_geo.rw` からルートの `geo.rw` を、
-どのファイルからも `../shapes` のモジュールを import できます。依存の依存も
-探します。サブディレクトリは探しません。プロジェクトにはなく、2 つの依存に
-あるモジュールはエラーです。
+これで `examples/demo.rw` や `tests/test_geo.rw` からルートの `geo.rw` を
+import できます。サブディレクトリは探しません。
 
-詳細: [spec 105](../specs/105-project-manifest.md)
+**パッケージ**: プロジェクト、それぞれの依存、標準ライブラリは、別々の
+パッケージです。`import shapes.geo` や `from shapes.geo import area` は、依存
+`shapes` の `geo.rw` を取り込み、モジュールは `geo` という名前で使います。依存の
+中の import は、その依存と標準ライブラリだけを探すので、パッケージが違えば同じ
+名前のモジュールがあっても構いません。import できるのは、自分の `rw.toml` に
+書いた依存だけです。
+
+詳細: [spec 105](../specs/105-project-manifest.md)、[spec 106](../specs/106-package-namespaces.md)
 
 ### 7.3 規則
 
@@ -2238,7 +2242,7 @@ def test_add() -> void:
 | レコード・関数値・クロージャ | [20](../specs/20-records.md), [21](../specs/21-function-values.md), [33](../specs/33-methods.md), [71](../specs/71-closures.md), [98](../specs/98-record-extras.md) |
 | 変換と演算 | [26](../specs/26-conversions.md), [42](../specs/42-checked-division.md), [80](../specs/80-sized-integers.md), [83](../specs/83-overflow-arithmetic.md), [88](../specs/88-structural-equality.md) |
 | C との連携 | [81](../specs/81-extern-c.md) |
-| モジュール | [17](../specs/17-namespaced-imports.md), [54](../specs/54-stdlib-bufio.md), [100](../specs/100-alias-imports.md), [105](../specs/105-project-manifest.md) |
+| モジュール | [17](../specs/17-namespaced-imports.md), [54](../specs/54-stdlib-bufio.md), [100](../specs/100-alias-imports.md), [105](../specs/105-project-manifest.md), [106](../specs/106-package-namespaces.md) |
 | 並行処理 | [39](../specs/39-sleep-and-clocks.md), [44](../specs/44-channels.md), [45](../specs/45-await-all-any.md), [46](../specs/46-mutex.md), [76](../specs/76-rwlock-condvar.md), [78](../specs/78-select.md), [82](../specs/82-cancel-timeout.md), [86](../specs/86-spawn-any-call.md), [103](../specs/103-select-send-timeout.md) |
 | I/O とネットワーク | [12](../specs/12-netpoller-tcp.md), [15](../specs/15-file-io.md), [16](../specs/16-async-file-io.md), [25](../specs/25-blocking-fd-offload.md), [50](../specs/50-dial-listen-open.md), [51](../specs/51-io-errors.md), [52](../specs/52-write-all.md), [53](../specs/53-io-timeouts.md), [56](../specs/56-socket-options.md), [69](../specs/69-udp.md) |
 | OS・プロセス・ファイルシステム | [40](../specs/40-os-api.md), [43](../specs/43-random.md), [57](../specs/57-signals-graceful-shutdown.md), [59](../specs/59-fs-path.md), [61](../specs/61-process.md) |

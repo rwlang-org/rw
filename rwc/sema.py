@@ -1196,7 +1196,7 @@ class Sema:
         for imp in mod.imports:
             if imp.names is not None:
                 continue  # `from x import ...` does not introduce a qualifier
-            visible = imp.alias or imp.module
+            visible = imp.alias or imp.name
             if visible in env:
                 raise CompileError(Diagnostic(
                     self.filename, imp.line, imp.col, max(1, len(visible)),

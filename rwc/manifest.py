@@ -1,4 +1,4 @@
-"""The project manifest `rw.toml`, and where `import` looks (spec 105)."""
+"""The project manifest `rw.toml`, and where `import` looks (specs 105 and 106)."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from .diagnostics import CompileError, Diagnostic
 MANIFEST = "rw.toml"
 
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*\Z")
+_IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 _VERSION = re.compile(r"\d+\.\d+(\.\d+)?\Z")
 _TOML_POS = re.compile(r" \(at line (\d+), column (\d+)\)\Z")
 
@@ -31,12 +32,21 @@ class Manifest:
 
 
 @dataclass
-class SearchPath:
-    """Directories searched for a module, before the standard library."""
+class Package:
+    """Modules that find each other by name: a project, a dependency, or the
+    standard library (spec 106)."""
 
-    local: list[Path]                                                 # first match wins
-    dependencies: list[tuple[str, Path]] = field(default_factory=list)  # (name, root)
-    manifests: list[Path] = field(default_factory=list)               # every rw.toml read
+    name: str
+    dirs: list[Path]                          # where its modules are; first match wins
+    manifest: Optional[Path] = None
+    dependencies: dict[str, "Package"] = field(default_factory=dict)
+
+    def walk(self) -> "list[Package]":
+        """This package and every package it needs, each once."""
+        found = [self]
+        for p in found:
+            found += [d for d in p.dependencies.values() if not any(d is f for f in found)]
+        return found
 
 
 def find_manifest(directory: Path) -> Optional[Path]:
@@ -48,31 +58,31 @@ def find_manifest(directory: Path) -> Optional[Path]:
     return None
 
 
-def search_path(entry_dir: Path) -> SearchPath:
-    """Where the modules of a program whose entry file is in `entry_dir` come
-    from. Raises CompileError when a manifest is not valid."""
-    found = SearchPath([entry_dir])
+def load_package(entry_dir: Path) -> Package:
+    """The package of an entry file in `entry_dir`, with its dependencies and
+    theirs. Raises CompileError when a manifest is not valid."""
     path = find_manifest(entry_dir)
     if path is None:
-        return found
-    root = load_manifest(path)
-    found.manifests.append(path)
-    if root.root.resolve() != entry_dir.resolve():
-        found.local.append(root.root)
-    # Breadth first, so direct dependencies come before theirs. A directory
-    # reached twice, also through a cycle, counts once.
-    seen = {root.root.resolve()}
-    queue = [root]
-    while queue:
-        for name, directory in queue.pop(0).dependencies.items():
-            if directory.resolve() in seen:
-                continue
-            seen.add(directory.resolve())
-            found.dependencies.append((name, directory))
-            if (directory / MANIFEST).is_file():
-                queue.append(load_manifest(directory / MANIFEST))
-                found.manifests.append(directory / MANIFEST)
-    return found
+        return Package("", [entry_dir])
+    top = load_manifest(path)
+    package = Package(top.name, [entry_dir], path)
+    if top.root.resolve() != entry_dir.resolve():
+        package.dirs.append(top.root)
+    # A directory reached twice, also through a cycle, is one package.
+    loaded = {top.root.resolve(): package}
+
+    def add_dependencies(to: Package, manifest: Manifest) -> None:
+        for name, directory in manifest.dependencies.items():
+            key = directory.resolve()
+            if key not in loaded:
+                loaded[key] = Package(name, [directory])
+                if (directory / MANIFEST).is_file():
+                    loaded[key].manifest = directory / MANIFEST
+                    add_dependencies(loaded[key], load_manifest(directory / MANIFEST))
+            to.dependencies[name] = loaded[key]
+
+    add_dependencies(package, top)
+    return package
 
 
 def load_manifest(path: Path) -> Manifest:
@@ -114,9 +124,9 @@ class _Reader:
         return found
 
     def dependency(self, name: str, spec: Any) -> Path:
-        if not _NAME.match(name):
-            self.fail(name, f"dependency name {name!r} must be letters, digits, `_`, and `-`, "
-                            "and not start with a digit or `-`")
+        if not _IDENT.match(name):
+            self.fail(name, f"dependency name {name!r} must be letters, digits, and `_`, and not "
+                            f"start with a digit, as `import {name}.module` uses it")
         if not isinstance(spec, dict) or "path" not in spec:
             self.fail(name, f'dependency `{name}` must be written {name} = {{ path = "..." }}')
         self.known(spec, ("path",), f"dependencies.{name}.", near=name)
