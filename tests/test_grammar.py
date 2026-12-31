@@ -183,6 +183,8 @@ def test_statements(body):
 
 @pytest.mark.parametrize("source", [
     "", "import a.b as c\n", "import a.b.c\n", "from a import b as c, d\n", "from a import b,\n", "from a import (b)\n",
+    "pub def f() -> int:\n  return 1\n", "pub A: int = 1\n", "pub: int = 1\n", "pub import a\n", "pub pub: int = 1\n",
+    "pub trait A:\n  pass\n", "pub impl A for B:\n  pass\n", "pub type A = int\npub enum B:\n  C\n", "pub\n", "pub pub def f() -> int:\n  return 1\n",
     "x: int = 1\nimport a\n", "x = 1\n", 'extern "c" def f(a: int,) -> int as "g"\n', "type A = List[int]\n",
     "class A:\n  pass\n", "class A:\n  x: int = 1\n  def f(self,) -> int:\n    return 1\n  def g(a: int) -> int:\n    return 1\n",
     "enum A:\n  B\n  C(int, string,)\n", "enum A:\n  B()\n", "enum A:\n  pass\n",

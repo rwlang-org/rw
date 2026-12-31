@@ -23,7 +23,7 @@ from typing import List, Optional, Sequence
 from .diagnostics import CompileError, Diagnostic
 from .driver import compile_source
 from .lexer import LexerError
-from .loader import _parse_module
+from .loader import _parse_module, is_test_file
 from .parser import ParserError
 
 _IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
@@ -35,10 +35,6 @@ class Outcome:
     passed: bool
     seconds: float
     output: str
-
-
-def is_test_file(p: Path) -> bool:
-    return p.suffix == ".rw" and (p.name.startswith("test_") or p.stem.endswith("_test"))
 
 
 def discover(paths: Sequence[str]) -> List[Path]:

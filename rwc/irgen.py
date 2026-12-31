@@ -12,6 +12,7 @@ delegated to a dedicated routine in Step 8.
 from __future__ import annotations
 
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple, Union
 
 from llvmlite import ir
@@ -1785,7 +1786,7 @@ class IRGen:
 
     def _emit_panic(self, msg: ir.Value, call: A.Call, ctx: "FunctionCtx") -> None:
         b = ctx.builder
-        where = self._emit_string_literal(f"in {ctx.func_key[1]} (line {call.line})", b)
+        where = self._emit_string_literal(self._where(call.line, ctx), b)
         b.call(self._rw_panic_at, [msg, where])
 
     def _emit_unwrap(self, call: A.Call, ctx: "FunctionCtx") -> ir.Value:
@@ -2730,6 +2731,13 @@ class IRGen:
         b.unreachable()
         b.position_at_end(ok)
 
+    def _where(self, line: int, ctx: "FunctionCtx") -> str:
+        """The place that a failed run-time check reports. A module of several
+        files needs the file too (spec 117)."""
+        path = self.program.paths.get(ctx.func_key[0] or "", "")
+        file, at = self.program.locate(path, line)
+        return f"in {ctx.func_key[1]} (line {at}" + (f" of {Path(file).name})" if file != path else ")")
+
     def _checked_int_div(self, op: str, l: ir.Value, r: ir.Value, ty: T.IntType, expr: A.BinOp,
                          ctx: "FunctionCtx") -> ir.Value:
         """Integer `/` and `%` without LLVM undefined behaviour (spec 42):
@@ -2737,7 +2745,7 @@ class IRGen:
         quotient does not fit), and MIN % -1 is 0."""
         b = ctx.builder
         lt = llvm_type_of(ty)
-        where = f"in {ctx.func_key[1]} (line {expr.line})"
+        where = self._where(expr.line, ctx)
         self._panic_if(b.icmp_signed("==", r, ir.Constant(lt, 0)),
                        f"division by zero {where}", ctx)
         if not ty.signed:
@@ -2789,7 +2797,7 @@ class IRGen:
         b.position_at_end(fail)
         if compound:
             l, r = self._emit_str(b, ty, l), self._emit_str(b, ty, r)
-        where = self._emit_string_literal(f"in {ctx.func_key[1]} (line {call.line})", b)
+        where = self._emit_string_literal(self._where(call.line, ctx), b)
         b.call(fail_fn, [l, r, where])
         b.unreachable()
         b.position_at_end(ok)

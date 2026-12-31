@@ -1,0 +1,16 @@
+pub trait Shape:
+    def area(self) -> float
+
+pub class Rect:
+    a: Point
+    b: Point
+
+impl Shape for Rect:
+    def area(self) -> float:
+        return side(self.a.x, self.b.x) * side(self.a.y, self.b.y)
+
+pub def unit() -> Rect:
+    return Rect(Point(0.0, 0.0), Point(1.0, 1.0))
+
+def side(from_: Coord, to: Coord) -> float:
+    return to - from_ if to > from_ else from_ - to

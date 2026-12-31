@@ -213,6 +213,14 @@ def check_source(source: str, filename: str, warnings: Optional[WarningPolicy] =
         raise CompileError(Diagnostic(filename, e.line, e.col, e.length, e.message)) from e
 
 
+def check_directory(path: Path, warnings: Optional[WarningPolicy] = None) -> None:
+    """Like check_source, for the directory module at `path` (spec 117)."""
+    if not path.name.isidentifier():   # such as `.`
+        path = Path(os.path.relpath(path.resolve().parent)) / path.resolve().name
+    # As a file next to the directory would see it.
+    check_source(f"import {path.name}\n", str(path.parent / "rwc_check.rw"), warnings)
+
+
 def emit_ast(source: str, filename: str) -> ASTModule:
     """Return the entry module AST (imports resolved & parsed, not merged)."""
     return load_program(source, filename).root

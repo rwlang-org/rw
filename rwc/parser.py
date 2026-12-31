@@ -137,6 +137,8 @@ class Parser:
         mod = A.Module()
         self.skip_newlines()
         while self.cur.kind != TokenKind.EOF:
+            if self._at_word("pub") and self.peek(1).kind != TokenKind.COLON:
+                mod.public.append(self._parse_pub())
             if self.cur.kind in (TokenKind.KW_IMPORT, TokenKind.KW_FROM):
                 if mod.functions or mod.type_aliases or mod.classes or mod.constants or mod.enums or (
                         mod.traits or mod.impls):
@@ -176,6 +178,21 @@ class Parser:
                 )
             self.skip_newlines()
         return mod
+
+    def _parse_pub(self) -> str:
+        """The `pub` before a definition (spec 117); returns the name defined."""
+        self.eat(TokenKind.IDENT, "'pub'")
+        t = self.cur
+        if t.kind in (TokenKind.KW_IMPORT, TokenKind.KW_FROM):
+            raise ParserError("an import cannot be `pub`", t.line, t.col, len(t.value))
+        if self._at_word("impl") and self.peek(1).kind == TokenKind.IDENT:
+            raise ParserError("an impl cannot be `pub`; it is visible wherever its trait and its type are",
+                              t.line, t.col, len(t.value))
+        # The name follows the keyword, and `extern` has a string and `def` before it.
+        at = {TokenKind.KW_EXTERN: 3, TokenKind.IDENT: 1 if self._at_word("trait") else 0}.get(t.kind, 1)
+        if t.kind == TokenKind.IDENT and at == 1 and self.peek(1).kind == TokenKind.COLON:
+            at = 0   # a constant with the name `trait`
+        return self.peek(at).value
 
     # ------- imports -------
     def parse_import(self) -> A.Import:

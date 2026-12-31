@@ -95,7 +95,7 @@ class _Formatter:
                 columns.append(column)
             level = len(columns) - 1
             after_block = after_block or (level == 0 and len(old) > 1)
-            is_def = bool(line) and level == 0 and line[-1].kind == K.COLON and line[0].kind in _BLOCK_DEFS
+            is_def = bool(line) and level == 0 and line[-1].kind == K.COLON and _definition(line).kind in _BLOCK_DEFS
 
             want_blank = bool(line) and level == 0 and (is_def or after_block)
             leading = self._take_comments(pos)
@@ -174,7 +174,7 @@ class _Formatter:
                         self.out.blank()
                     text = INDENT * indent
                     shift = len(text) - self._column(tok.start)
-                elif self._space(before_prev, prev, tok, stack, toks[0]):
+                elif self._space(before_prev, prev, tok, stack, _definition(toks)):
                     text += " "
             if prev is not None and prev.kind == K.COLON and stack and stack[-1].lambdas:
                 stack[-1].lambdas -= 1
@@ -215,6 +215,12 @@ class _Formatter:
             if K.ASSIGN in (p, t) and not (first.kind in (K.KW_DEF, K.KW_EXTERN) and len(stack) == 1):
                 return False     # a keyword argument
         return not (t in (K.LPAREN, K.LBRACK) and p in _VALUE_END)
+
+
+def _definition(line: List[Token]) -> Token:
+    """The first token of a statement, after a `pub`."""
+    is_pub = line[0].kind == K.IDENT and line[0].value == "pub" and len(line) > 1
+    return line[1] if is_pub else line[0]
 
 
 def _is_unary(before: Optional[Token], op: Token) -> bool:
