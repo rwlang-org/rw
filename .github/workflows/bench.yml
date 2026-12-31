@@ -1,0 +1,42 @@
+name: bench
+
+# Compare the benchmarks with the base of the pull request on the same runner.
+on:
+  pull_request:
+    paths:
+      - "rwc/**"
+      - "runtime/**"
+      - "stdlib/**"
+      - "tests/bench/**"
+      - "pyproject.toml"
+      - ".github/workflows/bench.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    env:
+      UV_PYTHON: "3.12"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2 # the merge commit and its parents
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - name: Install Boehm GC
+        run: sudo apt-get update && sudo apt-get install -y libgc-dev
+      - name: Build this pull request and its base
+        run: |
+          git worktree add -q ../base HEAD^1
+          make -C runtime
+          make -C ../base/runtime
+          uv sync --extra dev
+      - name: Run benchmarks
+        run: |
+          set -o pipefail
+          uv run python tests/bench/run.py --base ../base | tee -a "$GITHUB_STEP_SUMMARY"

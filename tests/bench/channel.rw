@@ -1,0 +1,15 @@
+# Handing values between two fibers.
+def produce(ch: Channel[int], n: int) -> int:
+    for i in range(n):
+        chan_send(ch, i)
+    chan_close(ch)
+    return n
+
+def main() -> int:
+    ch: Channel[int] = chan_new(64)
+    p = spawn produce(ch, 1000000)
+    total = 0
+    for v in ch:
+        total += v
+    print(total + await p)
+    return 0

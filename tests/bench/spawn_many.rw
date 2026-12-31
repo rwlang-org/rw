@@ -1,0 +1,12 @@
+# Starting and awaiting fibers.
+def work(n: int) -> int:
+    return n % 7
+
+def main() -> int:
+    total = 0
+    for round in range(100):
+        futures = [spawn work(i) for i in range(1000)]
+        for f in futures:
+            total += await f
+    print(total)
+    return 0
