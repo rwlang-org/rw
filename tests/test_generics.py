@@ -200,11 +200,11 @@ def _run(src: Path, out: Path, opt: str) -> str:
     ("def f[](x: int) -> int:\n    return 0\n", "expected type parameter name, got RBRACK (']')"),
     ("def f[T, T](x: T) -> T:\n    return x\n", "duplicate type parameter `T`"),
     ("class C:\n    def m[T](self, x: T) -> T:\n        return x\n",
-     "a method cannot have type parameters; only a top-level function can"),
+     "a method cannot have type parameters; only a top-level function, a class, or an enum can"),
     ('extern "c" def f[T](x: T) -> T\n',
-     "an extern function cannot have type parameters; only a top-level function can"),
+     "an extern function cannot have type parameters; only a top-level function, a class, or an enum can"),
     ("def main() -> int:\n    def g[T](x: T) -> T:\n        return x\n    return 0\n",
-     "a nested function cannot have type parameters; only a top-level function can"),
+     "a nested function cannot have type parameters; only a top-level function, a class, or an enum can"),
 ])
 def test_syntax_errors(src, msg):
     with pytest.raises(ParserError) as e:

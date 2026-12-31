@@ -1,0 +1,84 @@
+# Records and enums with type parameters (spec 115).
+
+class Stack[T]:
+    items: List[T]
+
+    def push(self, x: T) -> void:
+        self.items = list_push(self.items, x)
+
+    def pop(self) -> Option[T]:
+        n = len(self.items)
+        if n == 0:
+            return None
+        x = self.items[n - 1]
+        self.items = self.items[:n - 1]
+        return Some(x)
+
+    def of(x: T) -> Stack[T]:
+        return Stack([x])
+
+# A sorted set as a binary search tree.
+enum Tree[T]:
+    Leaf
+    Node(Tree[T], T, Tree[T])
+
+def insert[T: Ord](t: Tree[T], x: T) -> Tree[T]:
+    return match t:
+        case Tree.Leaf: Tree.Node(Tree.Leaf, x, Tree.Leaf)
+        case Tree.Node(left, y, right):
+            if x < y:
+                return Tree.Node(insert(left, x), y, right)
+            if y < x:
+                return Tree.Node(left, y, insert(right, x))
+            t
+
+# Push the elements of `t` in order.
+def visit[T](t: Tree[T], out: Stack[T]) -> void:
+    match t:
+        case Tree.Leaf:
+            pass
+        case Tree.Node(left, x, right):
+            visit(left, out)
+            out.push(x)
+            visit(right, out)
+
+def to_list[T](t: Tree[T]) -> List[T]:
+    out: Stack[T] = Stack([])
+    visit(t, out)
+    return out.items
+
+# Goes through the elements of a stack, from the top.
+class Drain[T]:
+    stack: Stack[T]
+
+    def next(self) -> Option[T]:
+        return self.stack.pop()
+
+class Pair[A, B]:
+    first: A
+    second: B
+
+    def swap(self) -> Pair[B, A]:
+        return Pair(self.second, self.first)
+
+def main() -> int:
+    s: Stack[int] = Stack([])
+    for i in range(3):
+        s.push(i * 10)
+    print(s)
+    for x in Drain(s):
+        print(x)
+    print(s.pop() == None)
+    words = Stack.of("rw")
+    words.push("lang")
+    print(len(words.items))
+
+    t: Tree[int] = Tree.Leaf
+    for x in [5, 2, 8, 2, 1]:
+        t = insert(t, x)
+    print(to_list(t))
+    print(to_list(insert(insert(Tree.Leaf, "b"), "a")))
+    print(t == Tree.Leaf)
+
+    print(Pair("one", 1).swap())
+    return 0

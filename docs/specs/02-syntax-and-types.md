@@ -106,13 +106,13 @@ extern        = "extern" STRING "def" IDENT "(" [ params ] ")" "->" type [ "as" 
 type_alias    = "type" IDENT "=" type NEWLINE ;
 constant      = IDENT ":" type "=" expr NEWLINE ;
 
-class         = "class" IDENT ":" NEWLINE INDENT class_item { class_item } DEDENT ;
+class         = "class" IDENT [ type_params ] ":" NEWLINE INDENT class_item { class_item } DEDENT ;
 class_item    = field | method | pass ;
 field         = IDENT ":" type [ "=" expr ] NEWLINE ;
 method        = "def" IDENT "(" [ method_params ] ")" "->" type ":" block ;
 method_params = "self" { "," param } [ "," ] | params ;
 
-enum          = "enum" IDENT ":" NEWLINE INDENT variant { variant } DEDENT ;
+enum          = "enum" IDENT [ type_params ] ":" NEWLINE INDENT variant { variant } DEDENT ;
 variant       = IDENT [ "(" type { "," type } [ "," ] ")" ] NEWLINE ;
 
 trait         = "trait" IDENT ":" NEWLINE INDENT trait_item { trait_item } DEDENT ;
@@ -131,7 +131,8 @@ type          = "int" | "float" | "bool" | "string" | "Bytes" | "void"
               | ( "Result" | "Dict" ) "[" type "," type [ "," ] "]"
               | ( "tuple" | "Tuple" ) "[" type "," type { "," type } [ "," ] "]"
               | "Callable" "[" "[" [ type { "," type } [ "," ] ] "]" "," type [ "," ] "]"
-              | IDENT [ "." IDENT ] ;
+              | IDENT [ "." IDENT ] [ type_args ] ;
+type_args     = "[" type { "," type } [ "," ] "]" ;
 ```
 
 ### Statements
@@ -275,6 +276,8 @@ or have a clearer error message this way.
   has exactly the two arms of an `Option` or of a `Result`.
 - A `select` has at least one `chan_recv` or `chan_send`, at most one
   `timeout`, and `_` only as the last arm and not together with `timeout`.
+- `Channel[`, `Dict[`, `tuple[`, `Tuple[`, `Callable[`, and `ptr[` in a type always
+  start the built-in type, never a generic class or enum with that name.
 - `self` as the first word of a method's parameters is always the receiver, so
   it takes no type.
 - Nesting is limited to a few hundred levels.
