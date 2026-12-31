@@ -1,0 +1,37 @@
+class Account:
+    owner: string
+    balance: int = 0
+
+    def deposit(self, amount: int) -> void:
+        self.balance += amount
+
+    def describe(self) -> string:
+        return f"{self.owner}: {self.balance}"
+
+enum Shape:
+    Circle(float)
+    Rect(float, float)
+    Empty
+
+def area(s: Shape) -> float:
+    match s:
+        case Shape.Circle(r):
+            return 3.14 * r * r
+        case Shape.Rect(w, h):
+            return w * h
+        case Shape.Empty:
+            return 0.0
+
+def main() -> int:
+    a = Account(owner="Ann")
+    a.deposit(100)
+    print(a.describe())
+
+    # b is the same account, not a copy.
+    b = a
+    b.deposit(50)
+    print(a.balance)
+
+    for s in [Shape.Circle(1.0), Shape.Rect(2.0, 3.0), Shape.Empty]:
+        print(f"{area(s):.2f}")
+    return 0
