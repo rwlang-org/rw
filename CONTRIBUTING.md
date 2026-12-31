@@ -64,6 +64,23 @@ request with the difference from main, and fails below 90%
 make -C runtime test
 ```
 
+### When CI fails on a platform you do not have
+
+CI runs the suite on Linux x86_64 and arm64, macOS, and Alpine (musl), with
+Python 3.11-3.13. The job name says which one failed. To get close to it:
+
+```sh
+UV_PYTHON=3.11 uv run --extra dev pytest tests/test_x.py::test_y -v   # another Python
+RW_OPT_LEVEL=0 uv run pytest tests/test_x.py::test_y -v               # the -O0 job
+docker run --rm -v "$PWD":/src:ro alpine:3.23 \
+    sh /src/scripts/test-alpine.sh tests/test_x.py::test_y -v         # musl
+```
+
+Fix a platform failure together with a test that is as small as possible: one
+short rw program (or runtime call) that fails without the fix. Name the
+platform and the cause in a comment on the test. A failure you cannot fix right
+away becomes an issue with that program, the output, and the name of the CI job.
+
 ### E2E samples
 
 The E2E tests are structured by compiling `examples/*.rw` with `rwc` and comparing the results against `*.rw.expected`. When you add a new language feature, please add the corresponding sample and expected file.

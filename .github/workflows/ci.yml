@@ -45,6 +45,20 @@ jobs:
       - name: Run tests
         run: uv run pytest -v
 
+  alpine:
+    # musl instead of glibc. The script runs the same way on a laptop.
+    runs-on: ubuntu-latest
+    name: test (alpine, musl)
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run tests in an Alpine container
+        run: >-
+          docker run --rm -v "$PWD":/src:ro
+          alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2
+          sh /src/scripts/test-alpine.sh
+
   coverage:
     runs-on: ubuntu-latest
     name: coverage
