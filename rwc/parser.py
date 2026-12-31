@@ -299,6 +299,7 @@ class Parser:
         `self` it is static (spec 98); the second result says so."""
         kw = self.eat(TokenKind.KW_DEF, "'def'")
         name_tok = self.eat(TokenKind.IDENT, "method name")
+        self._reject_type_params("a method")
         self.eat(TokenKind.LPAREN, "'('")
         self_tok = self.cur
         is_static = not (self_tok.kind == TokenKind.IDENT and self_tok.value == "self")
@@ -326,6 +327,7 @@ class Parser:
     def parse_func_def(self) -> A.FuncDef:
         kw = self.eat(TokenKind.KW_DEF, "'def'")
         name_tok = self.eat(TokenKind.IDENT, "function name")
+        type_params = self._parse_type_params()
         self.eat(TokenKind.LPAREN, "'('")
         params: List[A.Param] = []
         if self.cur.kind != TokenKind.RPAREN:
@@ -339,7 +341,28 @@ class Parser:
         self.eat(TokenKind.COLON, "':' to start function body")
         self.eat(TokenKind.NEWLINE)
         body = self.parse_block()
-        return A.FuncDef(name_tok.value, params, ret_ty, body, kw.line, kw.col)
+        return A.FuncDef(name_tok.value, params, ret_ty, body, kw.line, kw.col, type_params=type_params)
+
+    def _reject_type_params(self, what: str) -> None:
+        if self.cur.kind == TokenKind.LBRACK:
+            raise ParserError(f"{what} cannot have type parameters; only a top-level function can",
+                              self.cur.line, self.cur.col, 1)
+
+    def _parse_type_params(self) -> List[A.TypeParam]:
+        """`[T, U]` after the name of a function (spec 108), if it is there."""
+        if self.cur.kind != TokenKind.LBRACK:
+            return []
+        self.i += 1
+        names: List[A.TypeParam] = []
+        while True:
+            tok = self.eat(TokenKind.IDENT, "type parameter name")
+            if any(p.name == tok.value for p in names):
+                raise ParserError(f"duplicate type parameter `{tok.value}`", tok.line, tok.col, len(tok.value))
+            names.append(A.TypeParam(tok.value, tok.line, tok.col))
+            if not self._next_item(TokenKind.RBRACK):
+                break
+        self.eat(TokenKind.RBRACK, "']' after the type parameters")
+        return names
 
     def parse_extern_def(self) -> A.FuncDef:
         """`extern "c" def name(p: T, ...) -> R [as "symbol"]` (spec 81): a C
@@ -355,6 +378,7 @@ class Parser:
         name_tok = self.peek(1)
         self.i += 1  # `def`
         self.eat(TokenKind.IDENT, "function name")
+        self._reject_type_params("an extern function")
         self.eat(TokenKind.LPAREN, "'('")
         params: List[A.Param] = []
         if self.cur.kind != TokenKind.RPAREN:
@@ -543,6 +567,9 @@ class Parser:
         t = self.cur
         if t.kind == TokenKind.KW_DEF:
             fdef = self.parse_func_def()
+            if fdef.type_params:
+                raise ParserError("a nested function cannot have type parameters; only a top-level function can",
+                                  fdef.type_params[0].line, fdef.type_params[0].col, 1)
             if any(p.default is not None for p in fdef.params):
                 raise ParserError("a nested function cannot have default arguments",
                                   fdef.line, fdef.col, 3)

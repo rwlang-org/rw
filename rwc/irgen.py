@@ -508,27 +508,31 @@ class IRGen:
 
     # ---------- entry ----------
     def generate(self) -> ir.Module:
-        # First pass: declare LLVM function symbols for every module.
-        for mod_name, mod in self._all_modules:
-            for ast_fn in mod.functions:
-                key: FuncKey = (mod_name, ast_fn.name)
-                sig = self.sema.functions[key]
-                param_tys = [llvm_type_of(pt) for _, pt in sig.params]
-                ret_ll = llvm_type_of(sig.return_type)
-                fty = ir.FunctionType(ret_ll, param_tys)
-                if ast_fn.extern_symbol is not None:
-                    self.funcs[key] = self._declare_extern(ast_fn.extern_symbol, fty, sig)
-                    continue
-                fn = ir.Function(self.mod, fty, self._symbol(key))
-                for i, (pname, _) in enumerate(sig.params):
-                    fn.args[i].name = pname
-                self.funcs[key] = fn
+        # The functions of every module. A generic one is compiled once for
+        # each set of types it is used with (spec 108).
+        functions: List[FuncKey] = [
+            (mod_name, ast_fn.name) for mod_name, mod in self._all_modules
+            for ast_fn in mod.functions if not ast_fn.type_params
+        ] + self.sema.instances
+        # First pass: declare LLVM function symbols.
+        for key in functions:
+            sig = self.sema.functions[key]
+            param_tys = [llvm_type_of(pt) for _, pt in sig.params]
+            ret_ll = llvm_type_of(sig.return_type)
+            fty = ir.FunctionType(ret_ll, param_tys)
+            if sig.node.extern_symbol is not None:
+                self.funcs[key] = self._declare_extern(sig.node.extern_symbol, fty, sig)
+                continue
+            fn = ir.Function(self.mod, fty, self._symbol(key))
+            for i, (pname, _) in enumerate(sig.params):
+                fn.args[i].name = pname
+            self.funcs[key] = fn
 
         # Second pass: emit bodies.
-        for mod_name, mod in self._all_modules:
-            for ast_fn in mod.functions:
-                if ast_fn.extern_symbol is None:
-                    self._emit_function((mod_name, ast_fn.name), ast_fn)
+        for key in functions:
+            node = self.sema.functions[key].node
+            if node.extern_symbol is None:
+                self._emit_function(key, node)
         # Closure bodies (spec 71), including closures created inside them.
         while self._pending_closures:
             self._emit_closure(self._pending_closures.pop(0))

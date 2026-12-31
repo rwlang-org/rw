@@ -1,0 +1,47 @@
+# Generic functions (spec 108): `T` and `U` stand for any type. Each call finds
+# them from its arguments.
+def id[T](x: T) -> T:
+    return x
+
+def map[T, U](xs: List[T], f: Callable[[T], U]) -> List[U]:
+    return [f(x) for x in xs]
+
+def filter[T](xs: List[T], keep: Callable[[T], bool]) -> List[T]:
+    return [x for x in xs if keep(x)]
+
+def fold[T, A](xs: List[T], init: A, f: Callable[[A, T], A]) -> A:
+    acc = init
+    for x in xs:
+        acc = f(acc, x)
+    return acc
+
+def first[T](xs: List[T]) -> Option[T]:
+    for x in xs:
+        return Some(x)
+    return None
+
+class User:
+    name: string
+    age: int
+
+def main() -> int:
+    print(id(42))
+    print(id("rw"))
+
+    xs = [1, 2, 3, 4, 5, 6]
+    print(map(xs, lambda x: x * x))
+    print(map(xs, lambda x: "<" + str(x) + ">"))
+    print(filter(xs, lambda x: x % 2 == 0))
+    print(fold(xs, 0, lambda sum, x: sum + x))
+
+    users = [User("ada", 36), User("alan", 41), User("grace", 17)]
+    adults = filter(users, lambda u: u.age >= 18)
+    print(map(adults, lambda u: u.name))
+    print(first(users))
+
+    # Without an argument that says what `T` is, the declared type does.
+    none: List[string] = []
+    print(first(none))
+    empty: Option[float] = first([])
+    print(empty)
+    return 0
