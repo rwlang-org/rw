@@ -1,0 +1,92 @@
+# UTF-8 text by code points (spec 111). `string` counts bytes; these functions
+# find the characters in it. A code point is an int, as for chr().
+#
+#   import utf8
+#   utf8.count("aé日")            # 3 (len gives 6)
+#   utf8.chars("aé日")            # ["a", "é", "日"]
+#   utf8.codepoints("aé")         # [97, 233]
+#   utf8.valid(str_from_bytes(b)) # check input from outside
+#
+# A byte that is not part of valid UTF-8 counts as one character. Its code point
+# is U+FFFD, the replacement character.
+
+REPLACEMENT: int = 0xFFFD
+
+# The byte at `i` if it is a continuation byte between `low` and `high`, or -1.
+def _tail(s: string, i: int, low: int, high: int) -> int:
+    b = byte_at(s, i)
+    return b & 0x3F if b >= low and b <= high else -1
+
+# The code point that starts at byte `i`, and its length in bytes: (U+FFFD, 1)
+# if the bytes there are not valid, and (U+FFFD, 0) if `i` is not in `s`.
+def decode(s: string, i: int) -> tuple[int, int]:
+    a = byte_at(s, i)
+    if a < 0:
+        return REPLACEMENT, 0
+    if a < 0x80:
+        return a, 1
+    if a >= 0xC2 and a <= 0xDF:
+        b = _tail(s, i + 1, 0x80, 0xBF)
+        if b >= 0:
+            return (a & 0x1F) << 6 | b, 2
+    elif a >= 0xE0 and a <= 0xEF:
+        # No overlong forms (E0) and no surrogates (ED).
+        b = _tail(s, i + 1, 0xA0 if a == 0xE0 else 0x80, 0x9F if a == 0xED else 0xBF)
+        c = _tail(s, i + 2, 0x80, 0xBF)
+        if b >= 0 and c >= 0:
+            return (a & 0x0F) << 12 | b << 6 | c, 3
+    elif a >= 0xF0 and a <= 0xF4:
+        # No overlong forms (F0) and nothing above U+10FFFF (F4).
+        b = _tail(s, i + 1, 0x90 if a == 0xF0 else 0x80, 0x8F if a == 0xF4 else 0xBF)
+        c = _tail(s, i + 2, 0x80, 0xBF)
+        d = _tail(s, i + 3, 0x80, 0xBF)
+        if b >= 0 and c >= 0 and d >= 0:
+            return (a & 0x07) << 18 | b << 12 | c << 6 | d, 4
+    return REPLACEMENT, 1
+
+def count(s: string) -> int:
+    n = 0
+    i = 0
+    while i < len(s):
+        _, size = decode(s, i)
+        i += size
+        n += 1
+    return n
+
+# A position in a string that moves one character at a time. With it the lists
+# below are built by a comprehension: list_push copies the list on every call.
+class _Cursor:
+    s: string
+    at: int
+
+    def next_codepoint(self) -> int:
+        cp, size = decode(self.s, self.at)
+        self.at += size
+        return cp
+
+    def next_char(self) -> string:
+        start = self.at
+        _, size = decode(self.s, start)
+        self.at += size
+        return self.s[start:self.at]
+
+# The characters of `s`. Joined, they give `s` again.
+def chars(s: string) -> List[string]:
+    c = _Cursor(s, 0)
+    return [c.next_char() for _i in range(count(s))]
+
+def codepoints(s: string) -> List[int]:
+    c = _Cursor(s, 0)
+    return [c.next_codepoint() for _i in range(count(s))]
+
+def from_codepoints(cps: List[int]) -> string:
+    return str_join([chr(cp) for cp in cps], "")
+
+def valid(s: string) -> bool:
+    i = 0
+    while i < len(s):
+        cp, size = decode(s, i)
+        if size == 1 and cp == REPLACEMENT:
+            return false
+        i += size
+    return true

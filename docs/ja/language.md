@@ -376,7 +376,9 @@ def checksum(data: List[u8]) -> u8:
 
 `string` も `Bytes` も不変のバイト列で、長さやインデックスはバイト単位です。
 UTF-8 として正しいかどうかは検査されず、大文字小文字の変換や空白の判定は
-ASCII だけが対象です。
+ASCII だけが対象です。テキストは UTF-8 で表す約束で、文字数の計算、文字ごとの
+分割、検査には標準ライブラリの [`utf8`](stdlib.md#utf8-テキストの文字) を使います。
+文字を表す型はなく、コードポイントは `int` です。
 
 - `string`: `+` で連結、`==` / `!=` で比較、`<` などでバイトの辞書順比較、
   `s[i]`（1 バイトの `string`）、`s[a:b]`、`for c in s`（1 バイトずつ）。
@@ -388,7 +390,7 @@ ASCII だけが対象です。
 
 詳細: [spec 07](../specs/07-string-builtins.md)、[spec 08](../specs/08-bytes-type.md)、
 [spec 18](../specs/18-string-search.md)、[spec 28](../specs/28-string-builtins.md)、
-[spec 94](../specs/94-bytes-operations.md)
+[spec 94](../specs/94-bytes-operations.md)、[spec 111](../specs/111-text-and-utf8.md)
 
 ### 3.4 List[T]
 
@@ -2373,5 +2375,5 @@ def test_add() -> void:
 | 並行処理 | [39](../specs/39-sleep-and-clocks.md), [44](../specs/44-channels.md), [45](../specs/45-await-all-any.md), [46](../specs/46-mutex.md), [76](../specs/76-rwlock-condvar.md), [78](../specs/78-select.md), [82](../specs/82-cancel-timeout.md), [86](../specs/86-spawn-any-call.md), [103](../specs/103-select-send-timeout.md) |
 | I/O とネットワーク | [12](../specs/12-netpoller-tcp.md), [15](../specs/15-file-io.md), [16](../specs/16-async-file-io.md), [25](../specs/25-blocking-fd-offload.md), [50](../specs/50-dial-listen-open.md), [51](../specs/51-io-errors.md), [52](../specs/52-write-all.md), [53](../specs/53-io-timeouts.md), [56](../specs/56-socket-options.md), [69](../specs/69-udp.md) |
 | OS・プロセス・ファイルシステム | [40](../specs/40-os-api.md), [43](../specs/43-random.md), [57](../specs/57-signals-graceful-shutdown.md), [59](../specs/59-fs-path.md), [61](../specs/61-process.md) |
-| 標準ライブラリ・Web | [58](../specs/58-json.md), [60](../specs/60-log.md), [62](../specs/62-url-web-requests.md), [63](../specs/63-web-static-middleware.md), [64](../specs/64-web-keepalive.md), [65](../specs/65-web-chunked-requests.md), [66](../specs/66-template.md) |
+| 標準ライブラリ・Web | [58](../specs/58-json.md), [60](../specs/60-log.md), [62](../specs/62-url-web-requests.md), [63](../specs/63-web-static-middleware.md), [64](../specs/64-web-keepalive.md), [65](../specs/65-web-chunked-requests.md), [66](../specs/66-template.md), [111](../specs/111-text-and-utf8.md) |
 | ツールとランタイム | [48](../specs/48-rwc-check.md), [49](../specs/49-did-you-mean.md), [67](../specs/67-garbage-collection.md), [68](../specs/68-rwc-test.md), [70](../specs/70-optimization-levels.md), [84](../specs/84-multiple-errors.md), [104](../specs/104-rwc-fmt.md) |
