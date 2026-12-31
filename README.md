@@ -79,6 +79,7 @@ See [docs/web-framework.md](docs/web-framework.md) for the API.
 
 ## Documentation
 
+- [Tutorial](docs/tutorial/README.md): start here; nine short lessons
 - [Language reference](docs/language.md): syntax, types, statements, concurrency, every builtin
 - [Runtime design](docs/runtime.md): value layout, fibers and the scheduler, I/O, GC, rules for extending the runtime
 - [Standard library](docs/stdlib.md): `bufio`, `fs`, `json`, `log`, `path`, `process`, `template`, `url`

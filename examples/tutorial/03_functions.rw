@@ -1,0 +1,34 @@
+def area(width: int, height: int) -> int:
+    return width * height
+
+def greet(name: string, greeting: string = "hello") -> void:
+    print(f"{greeting}, {name}")
+
+def grade(score: int) -> string:
+    if score >= 80:
+        return "good"
+    elif score >= 60:
+        return "ok"
+    else:
+        return "try again"
+
+def countdown(n: int) -> void:
+    while n > 0:
+        print(n)
+        n -= 1
+    print("go")
+
+def main() -> int:
+    print(area(3, 4))
+    greet("Ann")
+    greet("Bob", greeting="good morning")
+    print(grade(75))
+    countdown(3)
+
+    total = 0
+    for i in range(1, 11):
+        if i % 2 == 1:
+            continue
+        total += i
+    print(total)
+    return 0
