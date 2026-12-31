@@ -8,7 +8,18 @@ import unicodedata
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Callable, Iterable, Iterator, List, Literal, Mapping, Optional, Sequence, TextIO
+from typing import (
+    Callable,
+    Iterable,
+    Iterator,
+    List,
+    Literal,
+    Mapping,
+    Optional,
+    Sequence,
+    TextIO,
+    Tuple,
+)
 
 
 @dataclass
@@ -76,7 +87,8 @@ class DiagnosticRenderer:
         return f"\033[{_STYLES[style]}m{text}\033[0m" if self._color and text else text
 
     def render(self, d: Diagnostic) -> str:
-        spots = [(d.file, d.line, d.col, d.length, "^", d.severity, "")]
+        spots: List[Tuple[str, int, int, int, str, str, str]] = [
+            (d.file, d.line, d.col, d.length, "^", d.severity, "")]
         spots += [(b.file, b.line, b.col, b.length, "-", "label", b.text) for b in d.labels]
         gutter = max(3, *(len(str(s[1])) for s in spots))
         bar = self._style("frame", " " * gutter + "  |")
