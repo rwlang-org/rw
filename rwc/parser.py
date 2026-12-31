@@ -138,9 +138,10 @@ class Parser:
         self.skip_newlines()
         while self.cur.kind != TokenKind.EOF:
             if self.cur.kind in (TokenKind.KW_IMPORT, TokenKind.KW_FROM):
-                if mod.functions or mod.type_aliases or mod.classes or mod.constants or mod.enums:
+                if mod.functions or mod.type_aliases or mod.classes or mod.constants or mod.enums or (
+                        mod.traits or mod.impls):
                     raise ParserError(
-                        "import must appear before any 'def', 'type', 'class', 'enum', or constant",
+                        "import must appear before any 'def', 'type', 'class', 'enum', 'trait', 'impl', or constant",
                         self.cur.line,
                         self.cur.col,
                         max(1, len(self.cur.value)),
@@ -158,11 +159,17 @@ class Parser:
                 mod.functions.extend(cdef.method_defs)
             elif self.cur.kind == TokenKind.KW_ENUM:
                 mod.enums.append(self.parse_enum_def())
+            elif self._at_word("trait") and self.peek(1).kind == TokenKind.IDENT:
+                mod.traits.append(self.parse_trait_def())
+            elif self._at_word("impl") and self.peek(1).kind == TokenKind.IDENT:
+                impl = self.parse_impl_def()
+                mod.impls.append(impl)
+                mod.functions.extend(impl.methods)
             elif self.cur.kind == TokenKind.IDENT and self.peek(1).kind == TokenKind.COLON:
                 mod.constants.append(self.parse_const_def())
             else:
                 raise ParserError(
-                    "expected 'import', 'def', 'extern', 'type', 'class', 'enum', or a constant at module level",
+                    "expected 'import', 'def', 'extern', 'type', 'class', 'enum', 'trait', 'impl', or a constant at module level",
                     self.cur.line,
                     self.cur.col,
                     max(1, len(self.cur.value)),
@@ -261,6 +268,56 @@ class Parser:
         return A.ClassDef(name_tok.value, fields, kw.line, kw.col,
                           methods=methods, method_defs=method_defs, statics=statics)
 
+    # ------- traits (spec 109) -------
+    def _at_word(self, word: str) -> bool:
+        return self.cur.kind == TokenKind.IDENT and self.cur.value == word
+
+    def parse_trait_def(self) -> A.TraitDef:
+        kw = self.eat(TokenKind.IDENT, "'trait'")
+        name_tok = self.eat(TokenKind.IDENT, "trait name")
+        required: List[str] = []
+        methods = self._parse_trait_body(name_tok.value, required)
+        return A.TraitDef(name_tok.value, methods, required, kw.line, kw.col)
+
+    def parse_impl_def(self) -> A.ImplDef:
+        kw = self.eat(TokenKind.IDENT, "'impl'")
+        trait = self._parse_trait_name()
+        self.eat(TokenKind.KW_FOR, "'for' after the trait name")
+        ty = self.parse_type()
+        return A.ImplDef(trait, ty, self._parse_trait_body("impl", None), kw.line, kw.col)
+
+    def _parse_trait_name(self) -> A.TypeName:
+        tok = self.eat(TokenKind.IDENT, "trait name")
+        if self.match(TokenKind.DOT):
+            return A.TypeName(self.eat(TokenKind.IDENT, "trait name after '.'").value, tok.line, tok.col, tok.value)
+        return A.TypeName(tok.value, tok.line, tok.col)
+
+    def _parse_trait_body(self, owner: str, required: Optional[List[str]]) -> List[A.FuncDef]:
+        """The methods of a trait or an impl. In a trait, a method without a
+        body is one that every impl must have; its name goes to `required`."""
+        self.eat(TokenKind.COLON, "':' to start the body")
+        self.eat(TokenKind.NEWLINE)
+        self.eat(TokenKind.INDENT, "indented block of methods")
+        methods: List[A.FuncDef] = []
+        while self.cur.kind != TokenKind.DEDENT:
+            if self.cur.kind == TokenKind.NEWLINE:
+                self.i += 1
+                continue
+            if self._match_pass():
+                continue
+            fdef, is_static = self._parse_method(owner, "Self", required)
+            name = fdef.name.split(".", 1)[1]
+            if is_static:
+                raise ParserError(f"method `{name}` of a trait must take `self`", fdef.line, fdef.col, 3)
+            for p in fdef.params:
+                if p.default is not None:
+                    raise ParserError("a method of a trait cannot have default arguments", p.line, p.col, len(p.name))
+            if any(m.name == fdef.name for m in methods):
+                raise ParserError(f"duplicate method `{name}`", fdef.line, fdef.col, 3)
+            methods.append(fdef)
+        self.eat(TokenKind.DEDENT)
+        return methods
+
     # ------- enums (spec 77) -------
     def parse_enum_def(self) -> A.EnumDef:
         kw = self.eat(TokenKind.KW_ENUM, "'enum'")
@@ -293,10 +350,12 @@ class Parser:
         self.eat(TokenKind.DEDENT)
         return A.EnumDef(name_tok.value, variants, kw.line, kw.col, pos, payloads)
 
-    def _parse_method(self, class_name: str) -> "tuple[A.FuncDef, bool]":
+    def _parse_method(self, class_name: str, self_type: Optional[str] = None,
+                      bodiless: Optional[List[str]] = None) -> "tuple[A.FuncDef, bool]":
         """`def m(self, params) -> R:` in a class body, lowered to a function
         `Class.m` with `self: Class` as its first parameter (spec 33). Without
-        `self` it is static (spec 98); the second result says so."""
+        `self` it is static (spec 98); the second result says so. The body may
+        be missing if `bodiless` is given, and the name is then added to it."""
         kw = self.eat(TokenKind.KW_DEF, "'def'")
         name_tok = self.eat(TokenKind.IDENT, "method name")
         self._reject_type_params("a method")
@@ -307,7 +366,7 @@ class Parser:
         if not is_static:
             self.i += 1
             params.append(A.Param(
-                "self", A.TypeName(class_name, self_tok.line, self_tok.col),
+                "self", A.TypeName(self_type or class_name, self_tok.line, self_tok.col),
                 self_tok.line, self_tok.col,
             ))
         elif self.cur.kind != TokenKind.RPAREN:
@@ -318,9 +377,13 @@ class Parser:
         self._check_default_order(params)
         self.eat(TokenKind.ARROW, "'->' after parameter list")
         ret_ty = self.parse_type()
-        self.eat(TokenKind.COLON, "':' to start method body")
-        self.eat(TokenKind.NEWLINE)
-        body = self.parse_block()
+        body: List[A.Stmt] = []
+        if bodiless is not None and self.match(TokenKind.NEWLINE):
+            bodiless.append(name_tok.value)
+        else:
+            self.eat(TokenKind.COLON, "':' to start method body")
+            self.eat(TokenKind.NEWLINE)
+            body = self.parse_block()
         return A.FuncDef(f"{class_name}.{name_tok.value}", params, ret_ty, body, kw.line, kw.col), is_static
 
     # ------- function definitions -------
@@ -349,7 +412,7 @@ class Parser:
                               self.cur.line, self.cur.col, 1)
 
     def _parse_type_params(self) -> List[A.TypeParam]:
-        """`[T, U]` after the name of a function (spec 108), if it is there."""
+        """`[T, U: Trait]` after the name of a function (spec 108), if it is there."""
         if self.cur.kind != TokenKind.LBRACK:
             return []
         self.i += 1
@@ -358,7 +421,12 @@ class Parser:
             tok = self.eat(TokenKind.IDENT, "type parameter name")
             if any(p.name == tok.value for p in names):
                 raise ParserError(f"duplicate type parameter `{tok.value}`", tok.line, tok.col, len(tok.value))
-            names.append(A.TypeParam(tok.value, tok.line, tok.col))
+            bounds: List[A.TypeName] = []
+            if self.match(TokenKind.COLON):
+                bounds.append(self._parse_trait_name())
+                while self.match(TokenKind.PLUS):
+                    bounds.append(self._parse_trait_name())
+            names.append(A.TypeParam(tok.value, tok.line, tok.col, bounds))
             if not self._next_item(TokenKind.RBRACK):
                 break
         self.eat(TokenKind.RBRACK, "']' after the type parameters")

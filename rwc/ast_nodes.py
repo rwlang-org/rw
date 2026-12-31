@@ -662,6 +662,7 @@ class TypeParam:
     name: str
     line: int
     col: int
+    bounds: List["TypeName"] = field(default_factory=list)   # `T: A + B` (spec 109)
 
 
 @dataclass
@@ -740,6 +741,28 @@ class EnumDef:
 
 
 @dataclass
+class TraitDef:
+    """`trait Name:` (spec 109). Each method is a FuncDef `Name.method` with
+    `self: Self`; those in `required` have no body."""
+    name: str
+    methods: List["FuncDef"]
+    required: List[str]
+    line: int
+    col: int
+
+
+@dataclass
+class ImplDef:
+    """`impl Trait for Type:` (spec 109). Its methods are functions of the
+    module too; sema names them after the type."""
+    trait: TypeName
+    type_expr: TypeExpr
+    methods: List["FuncDef"]
+    line: int
+    col: int
+
+
+@dataclass
 class ConstDef:
     """Module-level `NAME: T = expr` (specs 35 and 97). Sema replaces the value
     by a ConstValue."""
@@ -758,3 +781,5 @@ class Module:
     classes: List[ClassDef] = field(default_factory=list)
     constants: List[ConstDef] = field(default_factory=list)
     enums: List[EnumDef] = field(default_factory=list)
+    traits: List[TraitDef] = field(default_factory=list)
+    impls: List[ImplDef] = field(default_factory=list)

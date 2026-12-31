@@ -22,7 +22,7 @@ class _Desugarer:
         return f"__for_{base}_{n}"
 
     def module(self, mod: A.Module) -> A.Module:
-        for fn in mod.functions:
+        for fn in [*mod.functions, *(m for t in mod.traits for m in t.methods)]:
             fn.body = self._block(fn.body)
         return mod
 

@@ -43,7 +43,7 @@ def main() -> int:
     return 0
 ```
 
-モジュールのトップレベルに書けるのは次の 7 種類だけです。`import` は他の
+モジュールのトップレベルに書けるのは次の 9 種類だけです。`import` は他の
 すべてより前に置きます。
 
 | 要素 | 例 |
@@ -53,6 +53,8 @@ def main() -> int:
 | 型エイリアス | `type Score = Dict[string, int]` |
 | レコード | `class Point:` |
 | 列挙型 | `enum Color:` |
+| trait | `trait Shape:`（[4.18](#418-trait)） |
+| trait の実装 | `impl Shape for Circle:` |
 | 関数 | `def add(a: int, b: int) -> int:` |
 | C の関数 | `extern "c" def abs(n: i32) -> i32` |
 
@@ -178,6 +180,8 @@ Some None Ok Err
 | `select` | `select:` だけの行で文として（[6.3](#63-チャネル)） |
 | `pass` | `pass` だけの行で文として（[4.9](#49-break--continue--pass)） |
 | `self` | メソッドの第 1 引数 |
+| `trait`, `impl` | トップレベルの項目の先頭（[4.18](#418-trait)） |
+| `Self` | trait と impl の中で型として |
 | `_` | タプル分解で値を捨てる、値の `match` でワイルドカード |
 | `str` など組み込み関数名 | 関数呼び出しとして（[8 章](#8-組み込み関数リファレンス)） |
 
@@ -1373,8 +1377,8 @@ def main() -> int:
   型から決まります（`x: Option[int] = first([])`）。どちらからも決まらなければ
   エラーです。
 - 型パラメータはどんな型にもなりうるので、`T` 型の値にできるのは、保存する・
-  渡す・返すことだけです。`==` や `print` などが必要なら、関数を引数で受け取り
-  ます。
+  渡す・返すことだけです。`==` や `print` などが必要なら、trait
+  （[4.18](#418-trait)）を指定するか、関数を引数で受け取ります。
 - ジェネリックな関数を値として使うには、文脈が Callable 型を与える必要があります
   （`f: Callable[[int], List[int]] = one`）。
 - メソッド、入れ子の関数、レコード、enum は型パラメータを持てません。
@@ -1382,6 +1386,57 @@ def main() -> int:
   同じです。
 
 詳細: [spec 108](../specs/108-generic-functions.md)
+
+### 4.18 trait
+
+```rw
+trait Shape:
+    def area(self) -> float
+
+    def describe(self) -> string:            # 既定の実装  
+        return f"area {self.area()}"
+
+class Square:
+    side: float
+
+impl Shape for Square:
+    def area(self) -> float:
+        return self.side * self.side
+
+def total[T: Shape](shapes: List[T]) -> float:
+    sum = 0.0
+    for s in shapes:
+        sum += s.area()
+    return sum
+
+def main() -> int:
+    print(Square(2.0).describe())            # area 4
+    print(total([Square(1.0), Square(2.0)])) # 5
+    return 0
+```
+
+- `trait` はメソッドの一覧です。どのメソッドも `self` を取ります。本体のない
+  メソッドはすべての `impl` が実装しなければならず、本体のあるものは既定の実装に
+  なります。`Self` は trait を実装する型です。
+- `impl Trait for Type:` は、同じシグネチャのメソッドを型に与えます。型はレコード、
+  enum のほか、`int` や `List[int]` などでも構いません。trait か型のどちらかを
+  定義したモジュールに書きます。
+- `[T: Shape]` は `Shape` を実装する型だけを受け付けます。`[T: Shape + Show]` は
+  両方を求めます。関数の中の `x.area()` は、`T` になった型のメソッドを呼びます。
+- 次の trait は組み込みです。型を構成するものがすべて持っていれば、その型も
+  持ちます。自分で実装することはできません。
+
+| trait | できること | 持つ型 |
+|---|---|---|
+| `Eq` | `==`、`!=`、`in`、`assert_eq` | 比較できる型（[3.13](#313-等値順序print)） |
+| `Ord` | `<`、`<=`、`>`、`>=` と `Eq` | 数値、`string` |
+| `Show` | `print`、`str`、f 文字列 | 表示できる型 |
+| `Hashable` | Dict のキー、と `Eq` | 整数、`bool`、`string`、それらの enum とタプル |
+
+- trait は型ではありません。円と正方形を混ぜた `List[Shape]` は作れないので、
+  enum を使ってください。
+
+詳細: [spec 109](../specs/109-traits.md)
 
 ---
 
@@ -2287,7 +2342,7 @@ def test_add() -> void:
 | コレクション | [09](../specs/09-list-type.md), [22](../specs/22-generic-list.md), [29](../specs/29-list-syntax.md), [31](../specs/31-dict.md), [36](../specs/36-dict-literals.md), [37](../specs/37-tuples.md), [90](../specs/90-dict-keys.md), [102](../specs/102-list-comprehensions.md) |
 | Option / Result / match | [10](../specs/10-option-type.md), [11](../specs/11-result-type.md), [30](../specs/30-generic-option-result.md), [38](../specs/38-value-match.md), [74](../specs/74-tuple-patterns.md), [75](../specs/75-match-exhaustiveness.md), [77](../specs/77-enums.md), [79](../specs/79-error-handling.md), [87](../specs/87-enum-payloads.md), [96](../specs/96-if-case-unwrap.md) |
 | 構文 | [13](../specs/13-for-range-loop.md), [14](../specs/14-ternary-expr.md), [27](../specs/27-compound-assignment.md), [32](../specs/32-local-inference.md), [34](../specs/34-fstrings.md), [35](../specs/35-constants.md), [41](../specs/41-default-keyword-args.md), [47](../specs/47-with-defer.md), [85](../specs/85-multi-line-brackets.md), [89](../specs/89-in-operator.md), [91](../specs/91-for-unpacking.md), [92](../specs/92-format-specs.md), [93](../specs/93-string-literals.md), [95](../specs/95-panic-never.md), [97](../specs/97-constant-expressions.md), [99](../specs/99-iterators.md), [101](../specs/101-small-syntax.md) |
-| レコード・関数値・クロージャ・ジェネリクス | [20](../specs/20-records.md), [21](../specs/21-function-values.md), [33](../specs/33-methods.md), [71](../specs/71-closures.md), [98](../specs/98-record-extras.md), [108](../specs/108-generic-functions.md) |
+| レコード・関数値・クロージャ・ジェネリクス | [20](../specs/20-records.md), [21](../specs/21-function-values.md), [33](../specs/33-methods.md), [71](../specs/71-closures.md), [98](../specs/98-record-extras.md), [108](../specs/108-generic-functions.md), [109](../specs/109-traits.md) |
 | 変換と演算 | [26](../specs/26-conversions.md), [42](../specs/42-checked-division.md), [80](../specs/80-sized-integers.md), [83](../specs/83-overflow-arithmetic.md), [88](../specs/88-structural-equality.md) |
 | C との連携 | [81](../specs/81-extern-c.md) |
 | モジュール | [17](../specs/17-namespaced-imports.md), [54](../specs/54-stdlib-bufio.md), [100](../specs/100-alias-imports.md), [105](../specs/105-project-manifest.md), [106](../specs/106-package-namespaces.md), [107](../specs/107-git-dependencies.md) |

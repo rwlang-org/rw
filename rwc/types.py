@@ -237,12 +237,63 @@ class PtrType(Type):
         self.name = f"ptr[{elem}]"
 
 
+class Trait:
+    """What a type can do (spec 109): a set of methods that `impl` gives to a
+    type, or one of the builtin traits below, which follow from its parts."""
+
+    def __init__(self, name: str, module: Optional[str]) -> None:
+        self.name = name if module is None else f"{module}.{name}"
+        self.module = module
+        # Method name -> the key of its declaration.
+        self.methods: Dict[str, Tuple[Optional[str], str]] = {}
+        self.impls: Set[Type] = set()
+
+    def __str__(self) -> str:
+        return self.name
+
+    def __deepcopy__(self, memo: Dict[int, Any]) -> "Trait":
+        return self
+
+
+EQ = Trait("Eq", None)
+SHOW = Trait("Show", None)
+ORD = Trait("Ord", None)
+HASHABLE = Trait("Hashable", None)
+BUILTIN_TRAITS: Dict[str, Trait] = {t.name: t for t in (EQ, SHOW, ORD, HASHABLE)}
+
+
 class TypeVar(Type):
     """A type parameter of a generic function (spec 108), as its definition
-    sees it: a type nothing is known about."""
+    sees it: a type about which only its traits are known."""
 
-    def __init__(self, name: str) -> None:
+    def __init__(self, name: str, bounds: Tuple[Trait, ...] = ()) -> None:
         self.name = name
+        self.bounds = bounds
+
+    def has(self, trait: Trait) -> bool:
+        # What can be ordered or hashed can also be compared.
+        return trait in self.bounds or trait is EQ and (ORD in self.bounds or HASHABLE in self.bounds)
+
+
+def _var_has(t: Type, trait: Trait) -> bool:
+    return isinstance(t, TypeVar) and t.has(trait)
+
+
+def is_ordered(t: Type) -> bool:
+    """Whether `<` works on `t`."""
+    return is_numeric(t) or t is STRING or _var_has(t, ORD)
+
+
+def implements(t: Type, trait: Trait) -> bool:
+    if trait is EQ:
+        return not_comparable(t) is None
+    if trait is SHOW:
+        return not_printable(t) is None
+    if trait is ORD:
+        return is_ordered(t)
+    if trait is HASHABLE:
+        return not_hashable(t) is None
+    return _var_has(t, trait) or t in trait.impls
 
 
 def _parts(t: Type) -> Optional[List[Type]]:
@@ -350,13 +401,14 @@ def _find_leaf(t: Type, accepts: Callable[[Type], bool], seen: Set[Type]) -> Opt
 def not_printable(t: Type) -> Optional[Type]:
     """The type inside `t` (or `t` itself) that print() and str() cannot
     show, or None if there is none (spec 88)."""
-    return _find_leaf(t, lambda x: is_integer(x) or x in (FLOAT, BOOL, STRING, BYTES), set())
+    return _find_leaf(t, lambda x: is_integer(x) or x in (FLOAT, BOOL, STRING, BYTES) or _var_has(x, SHOW), set())
 
 
 def not_comparable(t: Type) -> Optional[Type]:
     """Likewise for `==` (spec 88)."""
     return _find_leaf(
-        t, lambda x: is_integer(x) or x in (FLOAT, BOOL, STRING, BYTES) or isinstance(x, PtrType), set())
+        t, lambda x: is_integer(x) or x in (FLOAT, BOOL, STRING, BYTES) or isinstance(x, PtrType)
+        or _var_has(x, EQ), set())
 
 
 def not_hashable(t: Type) -> Optional[Type]:
@@ -365,7 +417,7 @@ def not_hashable(t: Type) -> Optional[Type]:
     seen: Set[Type] = set()
 
     def find(x: Type) -> Optional[Type]:
-        if is_integer(x) or x is BOOL or x is STRING or x in seen:
+        if is_integer(x) or x is BOOL or x is STRING or _var_has(x, HASHABLE) or x in seen:
             return None
         if not isinstance(x, (TupleType, EnumType)):
             return x

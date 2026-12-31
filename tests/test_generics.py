@@ -157,8 +157,8 @@ def map[T, U](xs: List[T], f: Callable[[T], U]) -> List[U]:
 
 '''
 MAIN = "def main() -> int:\n    return 0\n"
-OPAQUE = ("`T` is a type parameter: it stands for any type, so a value of type `T` "
-          "can only be stored, passed on, and returned")
+OPAQUE = ("`T` stands for any type; a trait allows more, such as `[T: Show]` for print and str, "
+          "`Eq` for ==, `Ord` for <, and `Hashable` for Dict keys")
 
 
 def _analyze(src: str):

@@ -59,7 +59,7 @@ void int float bool string Bytes List Option Result Future
 Some None Ok Err
 ```
 
-`select`, `pass`, `self`, `tuple`, `Tuple`, `Dict`, `Channel`,
+`trait`, `impl`, `select`, `pass`, `self`, `tuple`, `Tuple`, `Dict`, `Channel`,
 `Callable`, `ptr`, `chan_recv`, `chan_send`, `timeout`, and `_` are identifiers
 that the grammar treats specially in one place each. So is `range`, by one of the
 [rules outside the grammar](#rules-outside-the-grammar).
@@ -96,9 +96,10 @@ import        = "import" module_name [ "as" IDENT ] NEWLINE
 module_name   = IDENT [ "." IDENT ] ;
 import_name   = IDENT [ "as" IDENT ] ;
 
-definition    = function | extern | type_alias | constant | class | enum ;
+definition    = function | extern | type_alias | constant | class | enum | trait | impl ;
 function      = "def" IDENT [ type_params ] "(" [ params ] ")" "->" type ":" block ;
-type_params   = "[" IDENT { "," IDENT } [ "," ] "]" ;
+type_params   = "[" type_param { "," type_param } [ "," ] "]" ;
+type_param    = IDENT [ ":" trait_name { "+" trait_name } ] ;
 params        = param { "," param } [ "," ] ;
 param         = IDENT ":" type [ "=" expr ] ;
 extern        = "extern" STRING "def" IDENT "(" [ params ] ")" "->" type [ "as" STRING ] NEWLINE ;
@@ -113,6 +114,13 @@ method_params = "self" { "," param } [ "," ] | params ;
 
 enum          = "enum" IDENT ":" NEWLINE INDENT variant { variant } DEDENT ;
 variant       = IDENT [ "(" type { "," type } [ "," ] ")" ] NEWLINE ;
+
+trait         = "trait" IDENT ":" NEWLINE INDENT trait_item { trait_item } DEDENT ;
+trait_item    = signature ( NEWLINE | ":" block ) | pass ;
+signature     = "def" IDENT "(" "self" { "," IDENT ":" type } [ "," ] ")" "->" type ;
+impl          = "impl" trait_name "for" type ":" NEWLINE INDENT impl_item { impl_item } DEDENT ;
+impl_item     = signature ":" block | pass ;
+trait_name    = IDENT [ "." IDENT ] ;
 ```
 
 ### Types

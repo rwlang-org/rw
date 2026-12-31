@@ -1,0 +1,81 @@
+# Traits (spec 109): what a type can do, and functions for every type that can.
+trait Shape:
+    def area(self) -> float
+
+    def name(self) -> string:
+        return "shape"
+
+    def describe(self) -> string:
+        return f"{self.name()} of area {self.area():.2f}"
+
+class Circle:
+    r: float
+
+class Square:
+    side: float
+
+impl Shape for Circle:
+    def area(self) -> float:
+        return 3.14159 * self.r * self.r
+
+    def name(self) -> string:
+        return "circle"
+
+impl Shape for Square:
+    def area(self) -> float:
+        return self.side * self.side
+
+def total[T: Shape](shapes: List[T]) -> float:
+    sum = 0.0
+    for s in shapes:
+        sum += s.area()
+    return sum
+
+# `Ord` is for `<`, `Show` for print and str, `Eq` for ==, `Hashable` for keys.
+def largest[T: Ord](xs: List[T]) -> Option[T]:
+    best: Option[T] = None
+    for x in xs:
+        match best:
+            case Some(b):
+                if b < x:
+                    best = Some(x)
+            case None:
+                best = Some(x)
+    return best
+
+def count[K: Hashable](xs: List[K]) -> Dict[K, int]:
+    seen: Dict[K, int] = {}
+    for x in xs:
+        seen[x] = unwrap_or(dict_get(seen, x), 0) + 1
+    return seen
+
+def show_all[T: Show](xs: List[T]) -> string:
+    return str_join([str(x) for x in xs], ", ")
+
+# A trait can be implemented for a builtin type, too.
+trait Double:
+    def double(self) -> Self
+
+impl Double for int:
+    def double(self) -> Self:
+        return self * 2
+
+impl Double for string:
+    def double(self) -> string:
+        return self + self
+
+def quadruple[T: Double](x: T) -> T:
+    return x.double().double()
+
+def main() -> int:
+    print(Circle(1.0).describe())
+    s = Square(2.0)
+    print(s.describe())
+    print(total([s, Square(3.0)]))
+    print(largest([3, 9, 4]))
+    print(largest(["b", "a"]))
+    print(count(["x", "y", "x"]))
+    print(show_all([1.5, 2.0]))
+    print(quadruple(5))
+    print(quadruple("ab"))
+    return 0

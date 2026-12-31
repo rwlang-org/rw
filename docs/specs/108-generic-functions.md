@@ -33,8 +33,8 @@ def main() -> int:
 ## Non-Goals
 
 - Generic records and enums ([#324](https://github.com/rwlang-org/rw/issues/324)).
-- Bounds, such as "a `T` that can be compared". They need traits
-  ([#104](https://github.com/rwlang-org/rw/issues/104)).
+- Bounds, such as "a `T` that can be compared". They need traits, which are
+  [spec 109](109-traits.md).
 - Type parameters on methods, nested functions, and `extern "c"` functions.
 - Naming the types in a call (`f[int](x)`). A declared variable does the same.
 
