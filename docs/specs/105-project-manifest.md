@@ -33,15 +33,17 @@ shapes = { path = "../shapes" }
 ## Non-Goals
 
 - Fetching packages and a lock file ([#306](https://github.com/rwlang-org/rw/issues/306)).
-- A namespace for each package ([#305](https://github.com/rwlang-org/rw/issues/305)):
-  module names stay global in a program, so a local `util.rw` is also what a
-  dependency's `import util` finds.
+- A namespace for each package: [spec 106](106-package-namespaces.md), which also
+  changed how modules of dependencies are imported.
 - Subdirectories in `import` (`import a.b`) and visibility
   ([#101](https://github.com/rwlang-org/rw/issues/101)).
 - `rwc init`, and build options in the manifest.
 - Comparing the name of a dependency with the `name` in its own manifest.
 
 ## Search order
+
+*[Spec 106](106-package-namespaces.md) replaced steps 3 and 4 before a release:
+dependencies are imported as `import dep.foo`.*
 
 The project root is the nearest directory with an `rw.toml`, starting at the entry
 file's directory and going up. `import foo` then takes the first `foo.rw` in:
@@ -87,8 +89,6 @@ Cycles between modules are still an error.
 - A forgotten `rw.toml` in a directory far above the program now matters. It only
   adds places to look after the entry file's directory, and an invalid one is
   reported with its path.
-- A dependency can hide a standard library module of the same name for the whole
-  program. #305 removes this.
 - In a source checkout, the compiler's version is the one recorded when it was
   installed. After pulling a release, run `uv sync` again, or `package.rw` is
   compared with the old version.

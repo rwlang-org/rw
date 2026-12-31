@@ -1,4 +1,4 @@
-"""rw.toml and the import search path (spec 105)."""
+"""rw.toml, and the packages that imports resolve in (specs 105 and 106)."""
 
 import subprocess
 import sys
@@ -61,49 +61,124 @@ def test_nearest_manifest_is_the_root(tmp_path):
     assert "cannot find module 'geo'" in error(tmp_path / "sub/main.rw").message
 
 
+DEP_MAIN = MAIN.replace("import geo", "import shapes.geo")
+
+
 def test_path_dependency(tmp_path):
     write(tmp_path, {
         "app/rw.toml": PKG + '[dependencies]\nshapes = { path = "../shapes" }\n',
-        "app/main.rw": MAIN,
+        "app/main.rw": DEP_MAIN,
         "shapes/geo.rw": GEO,      # a dependency does not need a manifest
     })
     assert Path(load(tmp_path / "app/main.rw").paths["geo"]) == tmp_path / "shapes/geo.rw"
 
 
-def test_root_comes_before_dependencies_and_they_before_the_stdlib(tmp_path):
-    toml = PKG + '[dependencies]\nlib = { path = "lib" }\n'
-    write(tmp_path, {"rw.toml": toml, "geo.rw": GEO, "lib/geo.rw": GEO, "lib/json.rw": GEO,
-                     "main.rw": "import json\n" + MAIN})
-    prog = load(tmp_path / "main.rw")
-    assert Path(prog.paths["geo"]) == tmp_path / "geo.rw"
-    assert Path(prog.paths["json"]) == tmp_path / "lib/json.rw"
+def test_dependency_module_needs_its_package(tmp_path):
+    write(tmp_path, {"rw.toml": PKG + '[dependencies]\nshapes = { path = "s" }\n', "s/geo.rw": GEO, "main.rw": MAIN})
+    d = error(tmp_path / "main.rw")
+    assert "cannot find module 'geo'" in d.message
+    assert d.help == "it is in a dependency: `import shapes.geo`"
+
+
+def test_unknown_dependency(tmp_path):
+    write(tmp_path, {"rw.toml": PKG + '[dependencies]\nshape = { path = "s" }\n', "s/geo.rw": GEO, "main.rw": DEP_MAIN})
+    d = error(tmp_path / "main.rw")
+    assert d.message == f"no dependency `shapes` in {tmp_path / 'rw.toml'}"
+    assert d.help == "did you mean `shape`?"
+    (tmp_path / "rw.toml").unlink()
+    assert "a missing rw.toml" in error(tmp_path / "main.rw").message
+
+
+def test_module_missing_from_a_dependency(tmp_path):
+    write(tmp_path, {"rw.toml": PKG + '[dependencies]\nshapes = { path = "s" }\n', "s/x.rw": GEO, "main.rw": DEP_MAIN,
+                     "geo.rw": GEO})
+    assert error(tmp_path / "main.rw").message == \
+        f"cannot find module 'shapes.geo' (looked for {tmp_path / 's/geo.rw'})"
 
 
 def test_dependencies_of_dependencies_and_cycles(tmp_path):
     write(tmp_path, {
         "app/rw.toml": PKG + '[dependencies]\na = { path = "../a" }\n',
-        "app/main.rw": "import one\ndef main() -> int:\n    return one.f()\n",
+        "app/main.rw": "import a.one\ndef main() -> int:\n    return one.f()\n",
+        "app/base.rw": "def n() -> int:\n    return 1\n",
         "a/rw.toml": '[package]\nname = "a"\n[dependencies]\nb = { path = "../b" }\n',
-        "a/one.rw": "import geo\ndef f() -> int:\n    return geo.area(1, 1)\n",
+        "a/one.rw": "import b.geo\ndef f() -> int:\n    return geo.area(1, 1)\n",
         "b/rw.toml": '[package]\nname = "b"\n[dependencies]\na = { path = "../a" }\napp = { path = "../app" }\n',
-        "b/geo.rw": GEO,
+        "b/geo.rw": "import app.base\n" + GEO,
     })
-    assert Path(load(tmp_path / "app/main.rw").paths["geo"]) == tmp_path / "b/geo.rw"
+    prog = load(tmp_path / "app/main.rw")
+    assert set(prog.modules) == {"one", "geo", "base"}
+    # Only a package's own dependencies can be imported.
+    write(tmp_path, {"app/main.rw": "import b.geo\ndef main() -> int:\n    return 0\n"})
+    assert error(tmp_path / "app/main.rw").message.startswith("no dependency `b`")
 
 
-def test_module_in_two_dependencies(tmp_path):
-    toml = PKG + '[dependencies]\na = { path = "a" }\nb = { path = "b" }\n'
-    write(tmp_path, {"rw.toml": toml, "main.rw": MAIN, "a/geo.rw": GEO, "b/geo.rw": GEO})
-    d = error(tmp_path / "main.rw")
-    assert (d.message, d.line) == ("module 'geo' is in more than one dependency: a, b", 1)
+def test_cycle_between_modules_of_two_packages(tmp_path):
+    write(tmp_path, {
+        "app/rw.toml": PKG + '[dependencies]\na = { path = "../a" }\n',
+        "app/main.rw": "import two\ndef main() -> int:\n    return 0\n",
+        "app/two.rw": "import a.one\n",
+        "a/rw.toml": '[package]\nname = "a"\n[dependencies]\napp = { path = "../app" }\n',
+        "a/one.rw": "import app.two\n",
+    })
+    assert error(tmp_path / "app/main.rw").message == "import cycle detected: main -> two -> one -> two"
+
+
+# Three packages with a `util` each, a `json` that is not the stdlib's, and
+# records with the same name.
+SAME_NAMES = {
+    "app/rw.toml": PKG + '[dependencies]\na = { path = "../a" }\nb = { path = "../b" }\n',
+    "app/json.rw": "class Value:\n    n: int\ndef name() -> string:\n    return \"app json\"\n",
+    "app/util.rw": "def name() -> string:\n    return \"app\"\n",
+    "app/main.rw": """import a.lib as la
+import b.lib as lb
+import util
+import json
+import b.util as bu
+
+def main() -> int:
+    print(f"{util.name()} {la.name()} {lb.name()} {bu.name()} {json.name()}")
+    print(json.Value(1))
+    print(la.parse("[1, 2]"))
+    f = bu.name
+    print(await (spawn la.name()) + f())
+    return 0
+""",
+    "a/util.rw": "LIMIT: int = 1\nclass Value:\n    a: int\ndef name() -> string:\n    return \"a\"\n",
+    "a/lib.rw": "import util\nimport json\ndef name() -> string:\n    return util.name() + str(util.LIMIT)\n"
+                "def parse(s: string) -> int:\n    return unwrap(json.parse(s)).size()\n",
+    "b/util.rw": "LIMIT: int = 2\nclass Value:\n    b: int\ndef name() -> string:\n    return \"b\"\n",
+    "b/lib.rw": "from util import name as n, LIMIT, Value\ndef name() -> string:\n    return n() + str(Value(LIMIT).b)\n",
+}
+
+
+@pytest.mark.parametrize("opt", ["0", "2"])
+def test_same_module_names_in_every_package(tmp_path, opt):
+    write(tmp_path, SAME_NAMES)
+    r = rwc("run", "-O", opt, "app/main.rw", cwd=tmp_path)
+    assert (r.returncode, r.stdout.splitlines()) == \
+        (0, ["app a1 b2 b app json", "Value(n=1)", "2", "a1b"]), r.stderr
+
+
+def test_same_type_names_are_told_apart_in_errors(tmp_path):
+    main = """import a.util as ua
+import b.util as ub
+def main() -> int:
+    v: ua.Value = ub.Value(1)
+    return 0
+"""
+    write(tmp_path, SAME_NAMES | {"app/main.rw": main})
+    r = rwc("check", "app/main.rw", cwd=tmp_path)
+    assert r.returncode == 1
+    assert "`util.Value`" in r.stderr and "`b/util.Value`" in r.stderr
 
 
 def test_missing_module_names_every_place(tmp_path):
     toml = PKG + '[dependencies]\na = { path = "a" }\n'
     write(tmp_path, {"rw.toml": toml, "src/main.rw": MAIN, "a/x.rw": GEO})
     msg = error(tmp_path / "src/main.rw").message
-    places = [tmp_path / "src/geo.rw", tmp_path / "geo.rw", tmp_path / "a/geo.rw"]
-    assert f"looked for {', '.join(map(str, places))} and " in msg
+    places = [tmp_path / "src/geo.rw", tmp_path / "geo.rw"]
+    assert f"looked for {places[0]}, {places[1]} and " in msg
     assert msg.endswith("stdlib/geo.rw)")
 
 
@@ -173,8 +248,8 @@ def test_run_check_and_test_use_the_manifest(tmp_path):
     write(tmp_path, {
         "rw.toml": PKG + '[dependencies]\nshapes = { path = "vendor/shapes" }\n',
         "vendor/shapes/geo.rw": GEO,
-        "twice.rw": "import geo\ndef twice(n: int) -> int:\n    return geo.area(n, 2)\n",
-        "examples/main.rw": MAIN,
+        "twice.rw": "import shapes.geo\ndef twice(n: int) -> int:\n    return geo.area(n, 2)\n",
+        "examples/main.rw": DEP_MAIN,
         "tests/test_twice.rw": "import twice\ndef test_twice() -> void:\n    assert_eq(twice.twice(4), 8)\n",
     })
     r = rwc("run", "examples/main.rw", cwd=tmp_path)

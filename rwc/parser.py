@@ -200,25 +200,32 @@ class Parser:
     def parse_import(self) -> A.Import:
         if self.cur.kind == TokenKind.KW_FROM:
             return self._parse_from_import()
-        # Plain `import IDENT [as IDENT] NEWLINE`.
+        # Plain `import [IDENT .] IDENT [as IDENT] NEWLINE`.
         kw = self.eat(TokenKind.KW_IMPORT, "'import'")
-        name_tok = self.eat(TokenKind.IDENT, "module name after 'import'")
+        package, name = self._parse_module_name("module name after 'import'")
         alias = None
         if self.match(TokenKind.KW_AS):
             alias = self.eat(TokenKind.IDENT, "alias after 'as'").value
         self.eat(TokenKind.NEWLINE)
-        return A.Import(name_tok.value, alias, None, kw.line, kw.col)
+        return A.Import(name, alias, None, kw.line, kw.col, package, name)
+
+    def _parse_module_name(self, what: str) -> "tuple[Optional[str], str]":
+        """`geo` or, for a module of a dependency, `shapes.geo` (spec 106)."""
+        first = self.eat(TokenKind.IDENT, what).value
+        if not self.match(TokenKind.DOT):
+            return None, first
+        return first, self.eat(TokenKind.IDENT, "module name after '.'").value
 
     def _parse_from_import(self) -> A.Import:
-        # `from IDENT import IDENT [as IDENT] { ',' IDENT [as IDENT] }`
+        # `from [IDENT .] IDENT import IDENT [as IDENT] { ',' IDENT [as IDENT] }`
         kw = self.eat(TokenKind.KW_FROM, "'from'")
-        mod_tok = self.eat(TokenKind.IDENT, "module name after 'from'")
+        package, module = self._parse_module_name("module name after 'from'")
         self.eat(TokenKind.KW_IMPORT, "'import' after module name")
         names: List[tuple] = [self._parse_import_name()]
         while self.match(TokenKind.COMMA):
             names.append(self._parse_import_name())
         self.eat(TokenKind.NEWLINE)
-        return A.Import(mod_tok.value, None, names, kw.line, kw.col)
+        return A.Import(module, None, names, kw.line, kw.col, package, module)
 
     def _parse_import_name(self) -> tuple:
         """Parse `IDENT [as IDENT]`, returning (name, alias|None)."""

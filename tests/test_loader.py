@@ -128,10 +128,11 @@ def test_stdlib_modules_import_only_stdlib(tmp_path):
     assert prog.paths["json"].endswith("stdlib/json.rw")
 
 
-def test_local_module_clashing_with_a_stdlib_dependency(tmp_path):
-    _write(tmp_path, "json", LIB)
-    src = "import template\nimport json\n\ndef main() -> int:\n    return 0\n"
+def test_local_module_and_stdlib_module_with_one_name(tmp_path):
+    # template imports the stdlib's json, the entry file its own.
+    local = _write(tmp_path, "json", LIB)
+    src = "import template\nimport json\n\ndef main() -> int:\n    return json.add(1, 2)\n"
     entry_path = _write(tmp_path, "main", src)
-    with pytest.raises(CompileError) as ei:
-        load_program(src, entry_path)
-    assert "a local module shadows a standard library module" in ei.value.diagnostic.message
+    prog = load_program(src, entry_path)
+    assert prog.paths["json"].endswith("stdlib/json.rw")
+    assert prog.paths[prog.root.imports[1].module] == local

@@ -43,7 +43,7 @@ Reusable code, and tools for everyday editing. Required:
 - [x] A formatter, `rwc fmt` ([#44](https://github.com/rwlang-org/rw/issues/44))
 - [ ] Libraries from other projects ([#57](https://github.com/rwlang-org/rw/issues/57)):
   - [x] `rw.toml` and `path` dependencies ([#304](https://github.com/rwlang-org/rw/issues/304))
-  - [ ] A namespace for each package ([#305](https://github.com/rwlang-org/rw/issues/305))
+  - [x] A namespace for each package ([#305](https://github.com/rwlang-org/rw/issues/305))
   - [ ] Dependencies from git, and a lock file ([#306](https://github.com/rwlang-org/rw/issues/306))
 
 Wanted, but not blocking:

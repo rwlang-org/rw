@@ -40,7 +40,7 @@ rw の標準ライブラリは `stdlib/` に置かれた rw のソースファ�
 `import foo` は次の順に `foo.rw` を探します（`rwc/loader.py`）。
 
 1. **エントリファイルと同じディレクトリ**（`rwc run app.rw` なら `app.rw` のあるディレクトリ）
-2. `rw.toml` があれば、**プロジェクトのルートとその依存**（仕様 105）
+2. `rw.toml` があれば、**プロジェクトのルート**（仕様 105）
 3. **標準ライブラリのディレクトリ**。既定ではリポジトリ直下の `stdlib/`（`rwc` パッケージの隣、`runtime/` と同じ階層）です。環境変数 `RW_STDLIB` を設定すると、そのディレクトリが `stdlib/` の**代わりに**使われます（追加ではなく置き換えです）。
 
 どこにも見つからなければ、探したパスをすべて示すエラーになります。
@@ -60,14 +60,7 @@ from json import Value, parse  # parse(...), Value
 ### 注意点
 
 - **ローカルのモジュールが優先されます。** エントリファイルの隣に `url.rw` を置くと、標準ライブラリの `url` は読み込まれません。
-- **標準ライブラリのモジュールが import するのは標準ライブラリだけです。** `template` の `import json` は、エントリファイルの隣に `json.rw` があっても `stdlib/json.rw` を読みます。ただし、プログラムが自作の `json` と、`json` に依存する標準ライブラリのモジュール（`template`）を両方使うと、モジュール名が衝突して次のエラーになります。
-
-  ```text
-  error: module 'json' is both .../stdlib/json.rw and ./json.rw: a local module shadows a standard library module used by another import; rename the local one
-  ```
-
-  標準ライブラリと同じ名前（`bufio` `fs` `json` `log` `path` `process` `template` `url`）を自作モジュールに付けるのは避けてください。
-- モジュール名の空間は 1 つだけです。同じ名前のモジュールが複数読み込まれることはありません。
+- **標準ライブラリのモジュールが import するのは標準ライブラリだけです。** `template` の `import json` は、エントリファイルの隣に `json.rw` があっても `stdlib/json.rw` を読みます。自作の `json` と `template` を一緒に使っても構いません。
 - 標準ライブラリのモジュールは通常の rw モジュールです。プログラムと一緒にコンパイルされ、互いに import でき、`main` を定義してはいけません。
 
 ## モジュール共通の約束事
