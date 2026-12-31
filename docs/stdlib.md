@@ -40,9 +40,10 @@ The only dependency between modules is `template` → `json`.
 `import foo` looks for `foo.rw` in this order (`rwc/loader.py`):
 
 1. **The entry file's directory** (for `rwc run app.rw`, the directory containing `app.rw`).
-2. **The standard library directory.** By default this is `stdlib/` at the repository root (next to the `rwc` package, alongside `runtime/`). If the environment variable `RW_STDLIB` is set, that directory is used **instead of** `stdlib/` (it replaces it; it is not added to it).
+2. **The project root and its dependencies**, when there is an `rw.toml` (spec 105).
+3. **The standard library directory.** By default this is `stdlib/` at the repository root (next to the `rwc` package, alongside `runtime/`). If the environment variable `RW_STDLIB` is set, that directory is used **instead of** `stdlib/` (it replaces it; it is not added to it).
 
-If neither has the file, the error names both paths:
+If none has the file, the error names every path:
 
 ```text
 error: cannot find module 'nosuchmod' (looked for ./nosuchmod.rw and /path/to/rw/stdlib/nosuchmod.rw)

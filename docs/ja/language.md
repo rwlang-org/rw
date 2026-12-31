@@ -68,7 +68,7 @@ def main() -> int:
 | `rwc run FILE [-O N] [--unchecked] [-W no-RULE] [--warn-as-error] [-l LIB] [-L DIR]` | 一時ディレクトリでビルドして実行し、その終了ステータスを返す。プログラムへ引数は渡せない |
 | `rwc check [-q] [-W no-RULE] [--warn-as-error] FILE...` | 型検査だけを行う。IR 生成もリンクもしない。成功したファイルごとに `FILE: ok` を表示（`-q` で抑止）。1 つでも失敗すれば終了ステータス 1 |
 | `rwc test [PATH...] [-k SUBSTR] [--timeout SEC] [-v] [-l LIB] [-L DIR]` | `test_*.rw` / `*_test.rw` 内の `test_*` 関数を実行する（[9.4](#94-テストrwc-test-と-assert_eq)） |
-| `rwc watch [--interval SEC] [-O N] [--unchecked] [-l LIB] [-L DIR] [-W no-RULE] [--warn-as-error] FILE [-- ARGS...]` | `FILE` をビルドして実行し、同じディレクトリの `.rw` ファイルが変わるたびに停止・再ビルド・再実行する。ビルドエラーは表示して次の変更を待つ。Ctrl-C で終了（[spec 72](../specs/72-rwc-watch.md)） |
+| `rwc watch [--interval SEC] [-O N] [--unchecked] [-l LIB] [-L DIR] [-W no-RULE] [--warn-as-error] FILE [-- ARGS...]` | `FILE` をビルドして実行し、import できるファイル（[7.2](#72-探索パス)）が変わるたびに停止・再ビルド・再実行する。ビルドエラーは表示して次の変更を待つ。Ctrl-C で終了（[spec 72](../specs/72-rwc-watch.md)） |
 | `rwc emit-ir FILE [--unchecked]` | 生成した LLVM IR を標準出力に書く |
 | `rwc emit-ast FILE` | エントリモジュールの AST を表示する |
 | `rwc --version` | バージョンを表示する |
@@ -1795,12 +1795,33 @@ from geo import Vec, area as circle_area, PI
 `import foo` は次の順に `foo.rw` を探します。
 
 1. エントリファイルと同じディレクトリ
-2. 標準ライブラリのディレクトリ（リポジトリの `stdlib/`、環境変数
+2. `rw.toml` があれば、プロジェクトのルート、続いてその依存
+3. 標準ライブラリのディレクトリ（リポジトリの `stdlib/`、環境変数
    `RW_STDLIB` で変更可能）
 
-同名ならローカルのモジュールが標準ライブラリより優先されます。見つから
-なければ、両方のパスを示してエラーになります。取り込まれたモジュールが
-さらに import する場合も、探索の起点はエントリファイルのディレクトリです。
+最初に見つかったものを使うので、同名ならローカルのモジュールが標準ライブラリ
+より優先されます。見つからなければ、探したパスをすべて示してエラーになります。
+取り込まれたモジュールがさらに import する場合も、エントリファイルの
+ディレクトリから同じ順に探します。
+
+**プロジェクトのマニフェスト**: エントリファイルのディレクトリから上に向かって
+最初に見つかる `rw.toml` が、プロジェクトのルートを示します。
+
+```toml
+[package]
+name = "myapp"
+rw = ">=0.1.1"                       # 省略可。対応するコンパイラ
+
+[dependencies]
+shapes = { path = "../shapes" }      # このファイルからの相対パス
+```
+
+これで `examples/demo.rw` や `tests/test_geo.rw` からルートの `geo.rw` を、
+どのファイルからも `../shapes` のモジュールを import できます。依存の依存も
+探します。サブディレクトリは探しません。プロジェクトにはなく、2 つの依存に
+あるモジュールはエラーです。
+
+詳細: [spec 105](../specs/105-project-manifest.md)
 
 ### 7.3 規則
 
@@ -2216,7 +2237,7 @@ def test_add() -> void:
 | レコード・関数値・クロージャ | [20](../specs/20-records.md), [21](../specs/21-function-values.md), [33](../specs/33-methods.md), [71](../specs/71-closures.md), [98](../specs/98-record-extras.md) |
 | 変換と演算 | [26](../specs/26-conversions.md), [42](../specs/42-checked-division.md), [80](../specs/80-sized-integers.md), [83](../specs/83-overflow-arithmetic.md), [88](../specs/88-structural-equality.md) |
 | C との連携 | [81](../specs/81-extern-c.md) |
-| モジュール | [17](../specs/17-namespaced-imports.md), [54](../specs/54-stdlib-bufio.md), [100](../specs/100-alias-imports.md) |
+| モジュール | [17](../specs/17-namespaced-imports.md), [54](../specs/54-stdlib-bufio.md), [100](../specs/100-alias-imports.md), [105](../specs/105-project-manifest.md) |
 | 並行処理 | [39](../specs/39-sleep-and-clocks.md), [44](../specs/44-channels.md), [45](../specs/45-await-all-any.md), [46](../specs/46-mutex.md), [76](../specs/76-rwlock-condvar.md), [78](../specs/78-select.md), [82](../specs/82-cancel-timeout.md), [86](../specs/86-spawn-any-call.md), [103](../specs/103-select-send-timeout.md) |
 | I/O とネットワーク | [12](../specs/12-netpoller-tcp.md), [15](../specs/15-file-io.md), [16](../specs/16-async-file-io.md), [25](../specs/25-blocking-fd-offload.md), [50](../specs/50-dial-listen-open.md), [51](../specs/51-io-errors.md), [52](../specs/52-write-all.md), [53](../specs/53-io-timeouts.md), [56](../specs/56-socket-options.md), [69](../specs/69-udp.md) |
 | OS・プロセス・ファイルシステム | [40](../specs/40-os-api.md), [43](../specs/43-random.md), [57](../specs/57-signals-graceful-shutdown.md), [59](../specs/59-fs-path.md), [61](../specs/61-process.md) |

@@ -14,6 +14,7 @@ from pathlib import Path
 
 from .diagnostics import CompileError, WarningPolicy
 from .driver import compile_source
+from .manifest import find_manifest, search_path
 
 Snapshot = dict[str, float]
 
@@ -23,17 +24,30 @@ def _say(msg: str) -> None:
 
 
 def snapshot(entry: Path) -> Snapshot:
-    """Modification times of every `.rw` file next to `entry`. Imports
-    resolve to that directory (or the stdlib, which does not change while
-    you edit), so this covers the program's own modules, including ones
+    """Modification times of every `.rw` file in the directories `entry` can
+    import from, and of the manifests that name them (spec 105). The stdlib
+    is left out, as it does not change while you edit. This covers modules
     that do not exist yet."""
     snap: Snapshot = {}
-    for p in sorted(entry.parent.glob("*.rw")):
+    for p in _watched(entry.parent):
         try:
             snap[str(p)] = p.stat().st_mtime_ns
         except OSError:
             pass  # removed between glob and stat
     return snap
+
+
+def _watched(entry_dir: Path) -> list[Path]:
+    try:
+        search = search_path(entry_dir)
+        dirs = search.local + [d for _, d in search.dependencies]
+        manifests = search.manifests
+    except CompileError as e:
+        # Wait for the manifest to be fixed: the nearest one and the one at fault.
+        nearest = find_manifest(entry_dir)
+        dirs = [entry_dir]
+        manifests = [Path(e.diagnostics[0].file)] + ([nearest] if nearest else [])
+    return [p for d in dirs for p in sorted(d.glob("*.rw"))] + manifests
 
 
 def _stop(proc: subprocess.Popen, grace: float = 2.0) -> None:
@@ -69,8 +83,8 @@ def watch(
     link_libs: Sequence[str] = (),
     link_dirs: Sequence[str] = (),
 ) -> int:
-    """Build and run `entry`; on every change to a `.rw` file in its
-    directory, stop the running program and do it again. Runs until
+    """Build and run `entry`; on every change to a file it can
+    import, stop the running program and do it again. Runs until
     interrupted (Ctrl-C), then stops the program and returns 0."""
     args = args or []
     proc: subprocess.Popen | None = None

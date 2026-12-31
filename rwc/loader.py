@@ -1,7 +1,8 @@
 """Module loader: resolves `import` statements into a program graph.
 
 The entry `.rw` file may `import foo`, which is resolved to `foo.rw` in the
-*same directory* as the entry file (spec 17), or else to the bundled
+*same directory* as the entry file (spec 17), in the project's root or its
+dependencies when there is an `rw.toml` (spec 105), or else in the bundled
 standard library in `<repo>/stdlib/` (spec 54).
 Imported modules may themselves import (transitive imports). Import cycles
 are detected and reported as errors.
@@ -23,6 +24,7 @@ from . import ast_nodes as A
 from .desugar import desugar_module
 from .diagnostics import CompileError, Diagnostic
 from .lexer import LexerError, tokenize
+from .manifest import search_path
 from .parser import ParserError, parse
 from .resources import rw_home
 
@@ -70,11 +72,12 @@ def stdlib_dir() -> Path:
 def load_program(root_source: str, root_filename: str) -> LoadedProgram:
     """Load the entry module and all transitively imported modules.
 
-    `import foo` is resolved to `<dir-of-root>/foo.rw`. Raises CompileError on a
+    `import foo` is resolved along the entry file's search path, then in the
+    standard library (spec 105). Raises CompileError on a
     missing module, an import cycle, or a `main` defined in an imported module.
     """
     root_path = Path(root_filename)
-    base_dir = root_path.parent
+    search = search_path(root_path.parent)
     root_name = root_path.stem
 
     root = _parse_module(root_source, root_filename)
@@ -109,10 +112,20 @@ def load_program(root_source: str, root_filename: str) -> LoadedProgram:
             if Path(mod_filename).resolve().parent == std.resolve():
                 candidates = [std / f"{target}.rw"]
             else:
-                candidates = [base_dir / f"{target}.rw", std / f"{target}.rw"]
+                candidates = [d / f"{target}.rw" for d in search.local]
+                deps = [(name, d / f"{target}.rw") for name, d in search.dependencies]
+                if not any(p.is_file() for p in candidates):
+                    found = [name for name, p in deps if p.is_file()]
+                    if len(found) > 1:
+                        raise CompileError(Diagnostic(
+                            mod_filename, imp.line, imp.col, max(1, len(target)),
+                            f"module '{target}' is in more than one dependency: {', '.join(found)}",
+                        ))
+                candidates += [p for _, p in deps] + [std / f"{target}.rw"]
             target_path = next((p for p in candidates if p.is_file()), None)
             if target_path is None:
-                looked = " and ".join(str(c) for c in candidates)
+                *init, last = [str(c) for c in candidates]
+                looked = f"{', '.join(init)} and {last}" if init else last
                 raise CompileError(Diagnostic(
                     mod_filename, imp.line, imp.col, max(1, len(target)),
                     f"cannot find module '{target}' (looked for {looked})",
