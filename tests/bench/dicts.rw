@@ -1,0 +1,11 @@
+# Dict lookups and inserts with int and string keys.
+def main() -> int:
+    counts: Dict[int, int] = {}
+    names: Dict[string, int] = {}
+    for i in range(1000000):
+        k = i * 7919 % 5003
+        counts[k] = (counts[k] if k in counts else 0) + 1
+        if i % 8 == 0:
+            names[f"k{k}"] = i
+    print(len(counts) + len(names) + counts[17])
+    return 0

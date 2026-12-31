@@ -1,0 +1,13 @@
+# Checked arithmetic, comparisons, and list indexing in nested loops.
+def main() -> int:
+    n = 500
+    a = [(i * 7 + 3) % 101 for i in range(n * n)]
+    total = 0
+    for i in range(n):
+        for j in range(n):
+            s = 0
+            for k in range(n):
+                s += a[i * n + k] * a[k * n + j]
+            total = (total + s) % 1000003
+    print(total)
+    return 0
