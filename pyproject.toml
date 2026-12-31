@@ -14,6 +14,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "pytest>=8",
+    "pytest-cov>=7,<8",
     "ruff>=0.7,<1",
     "black>=24.10,<25",
     "mypy>=1.13,<2",
@@ -46,3 +47,15 @@ strict = false
 ignore_missing_imports = true
 # Policy: enable strict mode gradually.
 # Add per-module overrides to tighten checks incrementally.
+
+[tool.coverage.run]
+source = ["rwc"]
+branch = true
+# Many tests run `python -m rwc.cli` in a subprocess.
+patch = ["subprocess"]
+parallel = true
+
+[tool.coverage.report]
+# The suite covers about 96%; below 90% the coverage job fails.
+fail_under = 90
+exclude_also = ["if TYPE_CHECKING:", "raise AssertionError"]
