@@ -1,0 +1,9 @@
+# Without `pub`, a name is visible only in the files of this directory.
+type Coord = float
+
+pub class Point:
+    x: Coord
+    y: Coord
+
+    def scale(self, k: float) -> Point:
+        return Point(self.x * k, self.y * k)

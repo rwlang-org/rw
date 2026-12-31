@@ -69,7 +69,7 @@ def main() -> int:
 |---|---|
 | `rwc build FILE [-o OUT] [-O N] [--unchecked] [-W no-RULE] [--warn-as-error] [-l LIB] [-L DIR]` | 実行ファイルを作る。`-o` を省略すると `FILE` から拡張子を除いたパス。`-l` / `-L` で C ライブラリをリンクする（[4.16](#416-c-の呼び出しextern-c)） |
 | `rwc run FILE [-O N] [--unchecked] [-W no-RULE] [--warn-as-error] [-l LIB] [-L DIR]` | 一時ディレクトリでビルドして実行し、その終了ステータスを返す。プログラムへ引数は渡せない |
-| `rwc check [-q] [-W no-RULE] [--warn-as-error] PATH...` | 型検査だけを行う。IR 生成もリンクもしない。ディレクトリを渡すと、その下のすべての `.rw` ファイルが対象になる。`main` のないファイルはライブラリとして検査する。成功したファイルごとに `FILE: ok` を表示（`-q` で抑止）。1 つでも失敗すれば終了ステータス 1 |
+| `rwc check [-q] [-W no-RULE] [--warn-as-error] PATH...` | 型検査だけを行う。IR 生成もリンクもしない。ディレクトリを渡すと、その下のすべての `.rw` ファイルが対象になる。`main` のないファイルはライブラリとして検査する。ディレクトリのモジュール（[7.3](#73-複数ファイルのモジュール)）のファイルはまとめて検査する。成功したファイルごとに `FILE: ok` を表示（`-q` で抑止）。1 つでも失敗すれば終了ステータス 1 |
 | `rwc fmt [--check] PATH...` | ファイルと、ディレクトリ内の `.rw` ファイルをその場で整形する。`--check` は書き込まずに差分を表示し、整形されていないファイルがあれば終了ステータス 1 を返す。`-` は標準入力を整形して標準出力に書く（[spec 104](../specs/104-rwc-fmt.md)） |
 | `rwc add URL [--tag TAG \| --rev COMMIT] [--name NAME]` | git リポジトリへの依存を `rw.toml` に加えて取得する。既定は最新の `X.Y.Z` タグ、なければ現在のコミット（[spec 107](../specs/107-git-dependencies.md)） |
 | `rwc remove NAME` | `rw.toml` から依存を取り除く |
@@ -1968,6 +1968,11 @@ from geo import Vec, area as circle_area, PI
   あっても衝突しません。
 - 取り込んだモジュールで起きたエラーは、そのモジュールのファイル名と行で
   報告されます。
+- 定義の前に `pub` を書くと、他のモジュールから使えるようになります。`pub` が 1 つも
+  ないモジュールでは、すべての名前を使えます。`pub` が 1 つでもあるモジュールと、
+  ディレクトリのモジュール（[7.3](#73-複数ファイルのモジュール)）では、`pub` の付いた名前だけを
+  使えます。`pub` は関数、型、`extern`、定数の前に書き、`impl` と `import` には
+  付けられません。使える型のフィールドとメソッドは、すべて使えます。
 
 ### 7.2 探索パス
 
@@ -1979,7 +1984,8 @@ from geo import Vec, area as circle_area, PI
    `RW_STDLIB` で変更可能）
 
 最初に見つかったものを使うので、同名ならローカルのモジュールが標準ライブラリ
-より優先されます。見つからなければ、探したパスをすべて示してエラーになります。
+より優先されます。どの場所でも、`foo` はディレクトリでも構いません
+（[7.3](#73-複数ファイルのモジュール)）。見つからなければ、探したパスをすべて示してエラーになります。
 
 **プロジェクトのマニフェスト**: エントリファイルのディレクトリから上に向かって
 最初に見つかる `rw.toml` が、プロジェクトのルートを示します。
@@ -2012,14 +2018,45 @@ import できます。サブディレクトリは探しません。
 詳細: [spec 105](../specs/105-project-manifest.md)、[spec 106](../specs/106-package-namespaces.md)、
 [spec 107](../specs/107-git-dependencies.md)
 
-### 7.3 規則
+### 7.3 複数ファイルのモジュール
+
+`import geometry` は、ディレクトリ `geometry/` も探します。その直下にあるすべての
+`.rw` ファイルが、1 つのモジュールになります。
+
+```rw
+# geometry/point.rw
+pub class Point:
+    x: float
+    y: float
+
+# geometry/shape.rw
+pub def width(a: Point, b: Point) -> float:
+    return distance(a.x, b.x)
+
+def distance(a: float, b: float) -> float:      # geometry/ のファイルだけで使える
+    return b - a if b > a else a - b
+```
+
+- ファイルどうしは、`pub` の有無によらず、import なしで互いの名前を使えます。1 つの
+  ファイルに書いた import は、すべてのファイルで使えます。2 つのファイルで同じ名前を
+  定義することはできません。
+- 他のモジュールから使えるのは、`pub` の付いた名前だけです。
+- テストファイル（`test_*.rw`、`*_test.rw`）とサブディレクトリは、モジュールに
+  含まれません。`rw.toml` のあるディレクトリは独立したプロジェクトで、モジュールには
+  なりません。
+- `geometry.rw` と `geometry/` が並んでいるとエラーです。
+- エントリファイルは、つねに 1 ファイルのモジュールです。
+
+詳細: [spec 117](../specs/117-directory-modules.md)
+
+### 7.4 規則
 
 - 取り込まれるモジュールは `main` を定義してはいけません。
 - 循環 import（エントリファイル自身や自分自身の import を含む）はエラー
   です。エラーメッセージに循環の経路が表示されます。
 - 1 つのモジュールは何度 import されても 1 回だけ読み込まれます。
 
-### 7.4 標準ライブラリ
+### 7.5 標準ライブラリ
 
 `stdlib/` には rw で書かれた次のモジュールがあります。各モジュールの API は
 [標準ライブラリのドキュメント](../stdlib.md) を見てください。
@@ -2396,7 +2433,7 @@ def test_add() -> void:
 ```
 
 - テストファイルは `test_*.rw` または `*_test.rw` という名前の普通の
-  モジュールで、`main` を定義しません。
+  モジュールで、`main` を定義しません。テストに `pub` は要りません。
 - テストは引数のないトップレベル関数 `test_*` です。戻り値は無視されます。
 - 各テストは別プロセスで並列に実行され、正常に戻れば成功、`assert` や
   `assert_eq` の失敗、実行時チェック、`os_exit(n)`（n ≠ 0）、クラッシュ、
@@ -2426,7 +2463,7 @@ def test_add() -> void:
 | レコード・関数値・クロージャ・ジェネリクス | [20](../specs/20-records.md), [21](../specs/21-function-values.md), [33](../specs/33-methods.md), [71](../specs/71-closures.md), [98](../specs/98-record-extras.md), [108](../specs/108-generic-functions.md), [109](../specs/109-traits.md), [115](../specs/115-generic-types.md) |
 | 変換と演算 | [26](../specs/26-conversions.md), [42](../specs/42-checked-division.md), [80](../specs/80-sized-integers.md), [83](../specs/83-overflow-arithmetic.md), [88](../specs/88-structural-equality.md) |
 | C との連携 | [81](../specs/81-extern-c.md) |
-| モジュール | [17](../specs/17-namespaced-imports.md), [54](../specs/54-stdlib-bufio.md), [100](../specs/100-alias-imports.md), [105](../specs/105-project-manifest.md), [106](../specs/106-package-namespaces.md), [107](../specs/107-git-dependencies.md) |
+| モジュール | [17](../specs/17-namespaced-imports.md), [54](../specs/54-stdlib-bufio.md), [100](../specs/100-alias-imports.md), [105](../specs/105-project-manifest.md), [106](../specs/106-package-namespaces.md), [107](../specs/107-git-dependencies.md), [117](../specs/117-directory-modules.md) |
 | 並行処理 | [39](../specs/39-sleep-and-clocks.md), [44](../specs/44-channels.md), [45](../specs/45-await-all-any.md), [46](../specs/46-mutex.md), [76](../specs/76-rwlock-condvar.md), [78](../specs/78-select.md), [82](../specs/82-cancel-timeout.md), [86](../specs/86-spawn-any-call.md), [103](../specs/103-select-send-timeout.md), [112](../specs/112-colorless-functions.md) |
 | I/O とネットワーク | [12](../specs/12-netpoller-tcp.md), [15](../specs/15-file-io.md), [16](../specs/16-async-file-io.md), [25](../specs/25-blocking-fd-offload.md), [50](../specs/50-dial-listen-open.md), [51](../specs/51-io-errors.md), [52](../specs/52-write-all.md), [53](../specs/53-io-timeouts.md), [56](../specs/56-socket-options.md), [69](../specs/69-udp.md) |
 | OS・プロセス・ファイルシステム | [40](../specs/40-os-api.md), [43](../specs/43-random.md), [57](../specs/57-signals-graceful-shutdown.md), [59](../specs/59-fs-path.md), [61](../specs/61-process.md) |

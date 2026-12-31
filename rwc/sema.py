@@ -15,7 +15,7 @@ import re
 from contextlib import contextmanager
 from dataclasses import dataclass, field, fields, is_dataclass, replace
 from pathlib import Path
-from typing import Callable, Dict, Iterator, List, Optional, Set, Tuple, Union, get_args
+from typing import Callable, Dict, Iterable, Iterator, List, Optional, Set, Tuple, Union, get_args
 
 from . import ast_nodes as A
 from . import types as T
@@ -836,6 +836,7 @@ class Sema:
         for mod_name, mod in self._all_modules:
             self._enter_module(mod_name)
             with self._recovering():
+                self._require_public_imports(mod)
                 self._import_envs[mod_name] = self._build_import_env(mod)
                 self._bind_imported_classes(mod)
                 self._bind_imported_traits(mod)
@@ -1151,7 +1152,9 @@ class Sema:
                     self.filename, name.line, name.col, len(name.module),
                     f"module '{name.module}' is not imported here",
                 ))
-            known = self._traits_by_module.get(self._import_env[name.module], {})
+            real = self._import_env[name.module]
+            self._require_public(real, name.name, name.line, name.col, len(name.module) + 1 + len(name.name))
+            known = self._traits_by_module.get(real, {})
         else:
             known = {**T.BUILTIN_TRAITS, **self.trait_map}
         if name.name not in known:
@@ -1241,7 +1244,7 @@ class Sema:
             node.name = mkey[1]
             self.result.functions[mkey] = FuncSig(mkey[1], params, ret, node, key[0], decl.never)
             self.result.instances.append(mkey)
-            origin = f"{Path(self.filename).name}:{impl.line}"
+            origin = self._where(impl.line)
             self._pending_instances.append(_Instance(mkey, this, 0, origin))
 
     def _require_trait(self, ty: T.Type, trait: T.Trait, param: str, func: str, line: int, col: int,
@@ -1358,7 +1361,7 @@ class Sema:
             name, [(n, T.substitute(t, types)) for n, t in sig.params],
             T.substitute(sig.return_type, types), node, key[0], sig.never)
         self.result.instances.append(ikey)
-        origin = f"{Path(self.filename).name}:{line}"
+        origin = self._where(line)
         self._pending_instances.append(_Instance(ikey, types, depth, origin))
         return ikey
 
@@ -1372,6 +1375,7 @@ class Sema:
         elif (isinstance(expr, A.FieldAccess) and isinstance(expr.obj, A.Name)
                 and expr.obj.name not in locals_ and expr.obj.name in self._import_env):
             key = (self._import_env[expr.obj.name], expr.field)
+            self._require_public(*key, expr.line, expr.col, len(expr.field))
         return key if key in self._generics else None
 
     def _generic_value(self, expr: Union[A.Name, A.FieldAccess], key: FuncKey) -> T.Type:
@@ -1810,13 +1814,14 @@ class Sema:
                 f"module '{qualifier}' is not imported here",
             ))
         real = self._import_env[qualifier]
+        self._require_public(real, name, line, col, len(qualifier) + 1 + len(name))
         classes, aliases = self._classes_by_module.get(real, {}), self._aliases_by_module.get(real, {})
         found = classes.get(name) or aliases.get(name)
         if found is None:
             raise CompileError(Diagnostic(
                 self.filename, line, col, len(qualifier) + 1 + len(name),
                 f"module '{qualifier}' has no type `{name}`",
-                help=did_you_mean(name, [*classes, *aliases]),
+                help=did_you_mean(name, self._visible(real, [*classes, *aliases])),
             ))
         return found
 
@@ -1856,6 +1861,37 @@ class Sema:
                         f"imported name `{local}` collides with a local function or class",
                     ))
                 self.class_map[local] = src_classes[src_name]
+
+    # ---------- visibility (spec 117) ----------
+    def _require_public_imports(self, mod: A.Module) -> None:
+        for imp in mod.imports:
+            for name, _ in imp.names or []:
+                self._require_public(imp.module, name, imp.line, imp.col, 4)
+
+    def _require_public(self, module: str, name: str, line: int, col: int, length: int) -> None:
+        """Reject the use of a name that the imported `module` keeps to itself.
+        A name that it does not have is left to the caller."""
+        mod = self.program.modules[module]
+        if not mod.sealed or name in mod.public:
+            return
+        found = next((d for defs in (mod.functions, mod.type_aliases, mod.classes, mod.constants, mod.enums, mod.traits)
+                      for d in defs if d.name == name), None)
+        if found is not None:
+            file, at = self.program.locate(self.program.paths[module], found.line)
+            message, hint = f"`{name}` of module '{module}' is not `pub`", f"it is defined at {file}:{at}"
+        elif any(name == (alias or n) for imp in mod.imports for n, alias in imp.names or []):
+            message, hint = f"`{name}` is an import of module '{module}'", "import it from the module that defines it"
+        else:
+            return
+        raise CompileError(Diagnostic(self.filename, line, col, length, message, help=hint))
+
+    def _visible(self, module: str, names: Iterable[str]) -> List[str]:
+        mod = self.program.modules[module]
+        return [n for n in names if not mod.sealed or n in mod.public]
+
+    def _where(self, line: int) -> str:
+        file, at = self.program.locate(self.filename, line)
+        return f"{Path(file).name}:{at}"
 
     def _build_import_env(self, mod: A.Module) -> Dict[str, str]:
         """Resolve module qualifiers for one module: visible name -> real
@@ -1898,10 +1934,10 @@ class Sema:
                     raise CompileError(Diagnostic(
                         self.filename, imp.line, imp.col, max(1, len(src_name)),
                         f"module '{imp.module}' has no function, type, or constant `{src_name}`",
-                        help=did_you_mean(src_name, [
+                        help=did_you_mean(src_name, self._visible(imp.module, [
                             *self._module_funcs(imp.module), *self._classes_by_module.get(imp.module, {}),
                             *self._aliases_by_module.get(imp.module, {}),
-                            *self._consts_by_module.get(imp.module, {})]),
+                            *self._consts_by_module.get(imp.module, {})])),
                     ))
                 if local in _BUILTIN_FUNCS and local not in _SHADOWABLE:
                     raise CompileError(Diagnostic(
@@ -2915,6 +2951,7 @@ class Sema:
             and expr.obj.name in self._import_env
         ):
             real_mod = self._import_env[expr.obj.name]
+            self._require_public(real_mod, expr.field, expr.line, expr.col, len(expr.field))
             qconst = self._consts_by_module.get(real_mod, {}).get(expr.field)
             if qconst is not None:  # `mod.NAME` (spec 35)
                 self.result.const_refs[id(expr)] = qconst[0]
@@ -2925,8 +2962,8 @@ class Sema:
                 raise CompileError(Diagnostic(
                     self.filename, expr.line, expr.col, len(expr.field),
                     f"module '{expr.obj.name}' has no function `{expr.field}`",
-                    help=did_you_mean(expr.field, [*self._module_funcs(real_mod),
-                                                   *self._consts_by_module.get(real_mod, {})]),
+                    help=did_you_mean(expr.field, self._visible(real_mod, [
+                        *self._module_funcs(real_mod), *self._consts_by_module.get(real_mod, {})])),
                 ))
             if key in self._generics:
                 return self._generic_value(expr, key)
@@ -3158,11 +3195,13 @@ class Sema:
                 ))
             real_module = self._import_env[call.module]
             key: FuncKey = (real_module, call.callee)
+            self._require_public(real_module, call.callee, call.line, call.col,
+                                 len(call.module) + 1 + len(call.callee))
             if key not in self.result.functions:
                 raise CompileError(Diagnostic(
                     self.filename, call.line, call.col, len(call.callee),
                     f"module '{call.module}' has no function `{call.callee}`",
-                    help=did_you_mean(call.callee, self._module_funcs(real_module)),
+                    help=did_you_mean(call.callee, self._visible(real_module, self._module_funcs(real_module))),
                 ))
         elif call.callee in self._from_env:
             # Unqualified call to a `from x import y` name.
@@ -3288,6 +3327,8 @@ class Sema:
                 return self._check_static_call(fn, id(call), static_cls, call.callee, call.args,
                                                call.line, call.col, locals_)
             real = self._import_env.get(call.module)
+            if real:
+                self._require_public(real, call.callee, call.line, call.col, len(call.module) + 1 + len(call.callee))
             qcls = self._classes_by_module.get(real, {}).get(call.callee) if real else None
             if qcls is not None:
                 return self._check_constructor(fn, call, locals_, qcls)
@@ -3730,7 +3771,9 @@ class Sema:
             found = self.class_map.get(obj.name)
         elif (isinstance(obj, A.FieldAccess) and isinstance(obj.obj, A.Name)
               and obj.obj.name not in locals_ and obj.obj.name in self._import_env):
-            found = self._classes_by_module.get(self._import_env[obj.obj.name], {}).get(obj.field)
+            real = self._import_env[obj.obj.name]
+            self._require_public(real, obj.field, obj.line, obj.col, len(obj.field))
+            found = self._classes_by_module.get(real, {}).get(obj.field)
         return found
 
     def _enum_variant(self, ty: T.EnumType, expr: A.FieldAccess) -> T.Type:
@@ -4483,5 +4526,7 @@ def analyze(module: A.Module, filename: str = "<input>") -> SemaResult:
 
 
 def analyze_program(program: LoadedProgram, filename: str = "<input>", require_main: bool = True) -> SemaResult:
-    with deep_recursion(lambda: too_deep(filename)):
-        return Sema(program, filename, require_main).analyze()
+    with deep_recursion(lambda: too_deep(filename)), program.locating_errors():
+        result = Sema(program, filename, require_main).analyze()
+    result.warnings = [program.relocate(w) for w in result.warnings]
+    return result

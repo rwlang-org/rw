@@ -4,6 +4,8 @@ The entry `.rw` file may `import foo`, which is resolved to `foo.rw` in the
 *same directory* as the entry file (spec 17), in the project's root when there
 is an `rw.toml` (spec 105), or else in the bundled standard library in
 `<repo>/stdlib/` (spec 54). `import dep.foo` is in a dependency (spec 106).
+Instead of a file, `foo` can be a directory whose files make up one module
+(spec 117).
 Imported modules may themselves import (transitive imports). Import cycles
 are detected and reported as errors.
 
@@ -16,17 +18,22 @@ and parse the reachable modules.
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field
+from contextlib import contextmanager
+from dataclasses import dataclass, field, fields, is_dataclass, replace
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, Iterator, List, Optional, Tuple
 
 from . import ast_nodes as A
 from .desugar import desugar_module
 from .diagnostics import CompileError, Diagnostic, deep_recursion, did_you_mean, too_deep
 from .lexer import LexerError, tokenize
-from .manifest import Package, load_package
+from .manifest import MANIFEST, Package, load_package
 from .parser import ParserError, parse
 from .resources import rw_home
+
+# The files of a directory module are parsed into one module. Line numbers keep
+# them apart: line n of file i is i * _FILE_LINES + n.
+_FILE_LINES = 1_000_000
 
 
 @dataclass
@@ -38,23 +45,128 @@ class LoadedProgram:
     # Imported modules by their module name (the `foo` in `import foo`).
     # The root module is NOT included here.
     modules: Dict[str, A.Module] = field(default_factory=dict)
-    # Source text per module, keyed by module name (root included under
-    # root_name), for diagnostics that need to render a snippet.
-    sources: Dict[str, str] = field(default_factory=dict)
-    # File path per module, keyed like `sources`, so diagnostics raised while
-    # checking an imported module can name the right file.
+    # File or directory path per module, keyed by module name (root included
+    # under root_name), so diagnostics raised while checking an imported module
+    # can name the right file.
     paths: Dict[str, str] = field(default_factory=dict)
+    # The files of each directory module, by the path of the directory.
+    files: Dict[str, List[str]] = field(default_factory=dict)
+
+    def locate(self, path: str, line: int) -> Tuple[str, int]:
+        """The file and the line in it that `line` of the module at `path` is."""
+        if path not in self.files:
+            return path, line
+        return self.files[path][line // _FILE_LINES], line % _FILE_LINES
+
+    def relocate(self, d: Diagnostic) -> Diagnostic:
+        file, line = self.locate(d.file, d.line)
+        return replace(d, file=file, line=line)
+
+    @contextmanager
+    def locating_errors(self) -> Iterator[None]:
+        """Errors raised in the block name the files of directory modules."""
+        try:
+            yield
+        except CompileError as e:
+            raise CompileError(*map(self.relocate, e.diagnostics), truncated=e.truncated) from e
 
 
-def _parse_module(source: str, filename: str) -> A.Module:
-    """Tokenize, parse, and desugar a single source string into a Module."""
+def is_test_file(p: Path) -> bool:
+    return p.suffix == ".rw" and (p.name.startswith("test_") or p.stem.endswith("_test"))
+
+
+def _parse_module(source: str, filename: str, base: int = 0) -> A.Module:
+    """Tokenize, parse, and desugar a single source string into a Module.
+    `base` is added to its line numbers, but not to those of errors."""
     try:
         with deep_recursion(lambda: too_deep(filename)):
-            return desugar_module(parse(tokenize(source, filename=filename)))
+            return desugar_module(parse(tokenize(source, filename, base + 1)))
     except LexerError as e:
-        raise CompileError(Diagnostic(filename, e.line, e.col, e.length, e.message)) from e
+        raise CompileError(Diagnostic(filename, e.line - base, e.col, e.length, e.message)) from e
     except ParserError as e:
-        raise CompileError(Diagnostic(filename, e.line, e.col, e.length, e.message)) from e
+        raise CompileError(Diagnostic(filename, e.line - base, e.col, e.length, e.message)) from e
+
+
+def module_files(path: Path) -> List[Path]:
+    """The files of the directory module at `path`; none if it is not one."""
+    if not path.is_dir() or (path / MANIFEST).exists():
+        return []
+    return sorted(p for p in path.glob("*.rw") if p.is_file() and not is_test_file(p))
+
+
+def directory_module_of(file: Path) -> Optional[Path]:
+    """The directory module that `file` seems to be a part of, for `rwc check`.
+    Nothing marks one, so go by what it cannot do without: a definition with
+    `pub`, no `main`, no import of its own files, and a name."""
+    files = module_files(file.parent)
+    if file not in files or not file.parent.resolve().name.isidentifier():
+        return None
+    try:
+        parts = [_parse_module(f.read_text(encoding="utf-8"), str(f)) for f in files]
+    except (CompileError, OSError, UnicodeDecodeError):
+        return None   # checking the files one by one reports it
+    own = {f.stem for f in files}
+    if not any(p.public for p in parts) or any(
+            _find_main(p) or any(i.package is None and i.module in own for i in p.imports) for p in parts):
+        return None
+    return file.parent
+
+
+def _load_directory(files: List[Path]) -> A.Module:
+    """Parse the files of a directory module into one (spec 117)."""
+    mod = A.Module(sealed=True)
+    for i, path in enumerate(files):
+        part = _parse_module(path.read_text(encoding="utf-8"), str(path), i * _FILE_LINES)
+        for f in fields(A.Module):
+            if isinstance(items := getattr(part, f.name), list):
+                getattr(mod, f.name).extend(items)
+    # Several files can import the same thing.
+    seen: set = set()
+    imports = []
+    for imp in mod.imports:
+        if imp.names is not None:
+            wanted = [n for n in imp.names if (imp.package, imp.module, n) not in seen]
+            seen.update((imp.package, imp.module, n) for n in wanted)
+            imp.names = wanted
+            if wanted:
+                imports.append(imp)
+        elif (imp.package, imp.module, imp.alias or imp.name, None) not in seen:
+            seen.add((imp.package, imp.module, imp.alias or imp.name, None))
+            imports.append(imp)
+    mod.imports = imports
+    _sort_aliases(mod)
+    return mod
+
+
+def _sort_aliases(mod: A.Module) -> None:
+    """Put each type alias after those it is made of: within a file they are
+    in that order, but the order of the files means nothing."""
+    by_name = {a.name: a for a in mod.type_aliases}
+    done: List[A.TypeAlias] = []
+    entered: set = set()
+
+    def names(node: object) -> Iterator[str]:
+        if isinstance(node, A.TypeName) and node.module is None:
+            yield node.name
+        if isinstance(node, (list, tuple)):
+            for x in node:
+                yield from names(x)
+        elif is_dataclass(node):
+            for f in fields(node):
+                yield from names(getattr(node, f.name))
+
+    def visit(alias: A.TypeAlias) -> None:
+        if id(alias) in entered:
+            return
+        entered.add(id(alias))
+        for n in names(alias.target):
+            if n in by_name:
+                visit(by_name[n])
+        done.append(alias)
+
+    for a in mod.type_aliases:
+        visit(a)
+    mod.type_aliases = done
 
 
 def _find_main(mod: A.Module) -> Optional[A.FuncDef]:
@@ -89,10 +201,9 @@ def load_program(root_source: str, root_filename: str) -> LoadedProgram:
     root = _parse_module(root_source, root_filename)
 
     program = LoadedProgram(root=root, root_name=root_name)
-    program.sources[root_name] = root_source
     program.paths[root_name] = root_filename
 
-    # A module is identified by its file. Its key is its name, or
+    # A module is identified by its file or directory. Its key is its name, or
     # "<package>/<name>" when another file already has that name.
     entry_file = Path(os.path.abspath(root_filename)).resolve()
     keys: Dict[Path, str] = {entry_file: root_name}
@@ -105,7 +216,7 @@ def load_program(root_source: str, root_filename: str) -> LoadedProgram:
         return key
 
     def find(imp: A.Import, owner: Package, filename: str) -> "tuple[Path, Package]":
-        """The file `imp` means in a module of `owner`, and its package."""
+        """The file or directory `imp` means in a module of `owner`, and its package."""
         name = f"{imp.module}.rw"
         written = f"{imp.package}.{imp.module}" if imp.package else imp.module
 
@@ -126,11 +237,19 @@ def load_program(root_source: str, root_filename: str) -> LoadedProgram:
             if owner is not std:
                 places += [(d / name, std) for d in std.dirs]
         for path, pkg in places:
-            if path.is_file() or path.resolve() == entry_file:
+            is_file = path.is_file() or path.resolve() == entry_file
+            directory = path.with_suffix("")
+            if module_files(directory):
+                if is_file:
+                    raise fail(f"module '{written}' is both {path} and the directory {directory}", "rename one of them")
+                return directory, pkg
+            if is_file:
                 return path, pkg
+        if imp.package is None and filename in program.files and (Path(filename) / name).is_file():
+            raise fail(f"`{name}` is a file of the same module", "remove the import; its names are visible here")
         *init, last = [str(p) for p, _ in places]
         looked = f"{', '.join(init)} and {last}" if init else last
-        others = [n for n, d in owner.dependencies.items() if (d.dirs[-1] / name).is_file()]
+        others = [n for n, d in owner.dependencies.items() if (d.dirs[-1] / name).is_file() or module_files(d.dirs[-1] / imp.module)]
         raise fail(f"cannot find module '{written}' (looked for {looked})",
                    f"it is in a dependency: `import {others[0]}.{imp.module}`" if others and not imp.package else None)
 
@@ -148,8 +267,14 @@ def load_program(root_source: str, root_filename: str) -> LoadedProgram:
             if key is not None:
                 imp.module = key
                 continue  # already parsed via another import
-            source = path.read_text(encoding="utf-8")
-            target = _parse_module(source, str(path))
+            files = module_files(path)
+            if files:
+                program.files[str(path)] = [str(f) for f in files]
+                target = _load_directory(files)
+            else:
+                target = _parse_module(path.read_text(encoding="utf-8"), str(path))
+                # `rwc test` imports the test files, whose tests need no `pub`.
+                target.sealed = bool(target.public) and not is_test_file(path)
 
             target_main = _find_main(target)
             if target_main is not None:
@@ -160,9 +285,9 @@ def load_program(root_source: str, root_filename: str) -> LoadedProgram:
 
             key = imp.module = keys[path.resolve()] = key_for(written, pkg)
             program.modules[key] = target
-            program.sources[key] = source
             program.paths[key] = str(path)
             visit(target, pkg, str(path), stack + [key])
 
-    visit(root, package, root_filename, [root_name])
+    with program.locating_errors():
+        visit(root, package, root_filename, [root_name])
     return program

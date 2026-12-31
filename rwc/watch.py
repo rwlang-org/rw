@@ -28,7 +28,7 @@ def snapshot(entry: Path) -> Snapshot:
     """Modification times of every `.rw` file in the directories `entry` can
     import from, and of the manifests that name them (spec 105). The stdlib
     is left out, as it does not change while you edit. This covers modules
-    that do not exist yet."""
+    that do not exist yet, and those that are directories (spec 117)."""
     snap: Snapshot = {}
     for p in _watched(entry.parent):
         try:
@@ -49,7 +49,7 @@ def _watched(entry_dir: Path) -> list[Path]:
         nearest = find_manifest(entry_dir)
         dirs = [entry_dir]
         manifests = [Path(e.diagnostics[0].file)] + ([nearest, nearest.with_name(LOCK)] if nearest else [])
-    return [p for d in dirs for p in sorted(d.glob("*.rw"))] + manifests
+    return [p for d in dirs for p in sorted([*d.glob("*.rw"), *d.glob("*/*.rw")])] + manifests
 
 
 def _stop(proc: subprocess.Popen, grace: float = 2.0) -> None:

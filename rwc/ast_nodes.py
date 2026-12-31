@@ -821,3 +821,7 @@ class Module:
     enums: List[EnumDef] = field(default_factory=list)
     traits: List[TraitDef] = field(default_factory=list)
     impls: List[ImplDef] = field(default_factory=list)
+    # The names defined with `pub`, and whether only those are visible to other
+    # modules (spec 117; the loader decides).
+    public: List[str] = field(default_factory=list)
+    sealed: bool = False

@@ -10,9 +10,10 @@ from typing import Callable, Optional
 
 from . import __version__
 from .diagnostics import WARNING_RULES, CompileError, Diagnostic, WarningPolicy
-from .driver import check_source, compile_source, emit_ast, emit_ir, run_executable
+from .driver import check_directory, check_source, compile_source, emit_ast, emit_ir, run_executable
 from .formatter import format_source
 from .lexer import LexerError
+from .loader import directory_module_of
 from .parser import ParserError
 
 
@@ -133,10 +134,19 @@ def cmd_emit_ir(args: argparse.Namespace) -> int:
 def cmd_check(args: argparse.Namespace) -> int:
     """Type-check each file without generating code (spec 48)."""
     status = 0
+    checked: dict[Path, bool] = {}   # directory modules, and whether they passed
     for src_path in _rw_files(args.inputs):
         source = _read_source(src_path)
+        directory = directory_module_of(src_path)
         try:
-            check_source(source, filename=str(src_path), warnings=_warning_policy(args))
+            if directory is None:
+                check_source(source, filename=str(src_path), warnings=_warning_policy(args))
+            elif directory not in checked:
+                checked[directory] = False
+                check_directory(directory, _warning_policy(args))
+                checked[directory] = True
+            elif not checked[directory]:
+                continue   # reported with the first file
         except CompileError as e:
             _report(e, source, src_path)
             status = 1

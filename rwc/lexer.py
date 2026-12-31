@@ -247,7 +247,7 @@ _DIGITS = frozenset("0123456789")
 
 
 class Lexer:
-    def __init__(self, source: str, filename: str = "<input>") -> None:
+    def __init__(self, source: str, filename: str = "<input>", first_line: int = 1) -> None:
         # Normalize line endings; keep trailing newline to simplify loop.
         if not source.endswith("\n"):
             source = source + "\n"
@@ -255,7 +255,7 @@ class Lexer:
         self.filename = filename
         self.tokens: list[Token] = []
         self.indents: list[int] = [0]  # column stack
-        self.line = 1
+        self.line = first_line
         self.col = 1
         self.i = 0  # absolute char index
         # Open brackets, innermost last: (char, line, col). While one is open,
@@ -714,6 +714,6 @@ class Lexer:
         raise LexerError(f"unexpected character: {ch!r}", line, col, 1)
 
 
-def tokenize(source: str, filename: str = "<input>") -> list[Token]:
+def tokenize(source: str, filename: str = "<input>", first_line: int = 1) -> list[Token]:
     """Convenience entry point used by tests and downstream stages."""
-    return Lexer(source, filename).lex()
+    return Lexer(source, filename, first_line).lex()

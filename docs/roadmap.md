@@ -51,15 +51,15 @@ Wanted, but not blocking:
 
 - [x] `match` as an expression ([#13](https://github.com/rwlang-org/rw/issues/13))
 - [ ] Debug information for lldb / gdb ([#54](https://github.com/rwlang-org/rw/issues/54))
-- [ ] A step-by-step tutorial ([#65](https://github.com/rwlang-org/rw/issues/65))
+- [x] A step-by-step tutorial ([#65](https://github.com/rwlang-org/rw/issues/65))
 
 ## Later, about a year
 
 - [x] Traits ([#104](https://github.com/rwlang-org/rw/issues/104))
-- [ ] Packages of several files, and visibility ([#101](https://github.com/rwlang-org/rw/issues/101))
+- [x] Modules of several files, and `pub` ([#101](https://github.com/rwlang-org/rw/issues/101))
 - [ ] A language server ([#51](https://github.com/rwlang-org/rw/issues/51))
 - [ ] TLS ([#235](https://github.com/rwlang-org/rw/issues/235))
-- [ ] A formal grammar ([#64](https://github.com/rwlang-org/rw/issues/64))
+- [x] A formal grammar ([#64](https://github.com/rwlang-org/rw/issues/64))
 
 ## Not planned before 1.0
 

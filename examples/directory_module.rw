@@ -1,0 +1,14 @@
+# The module `geometry` is a directory: its files are one module, and only
+# the names defined with `pub` can be used here (spec 117).
+import geometry
+from geometry import Point, Shape
+
+def show[T: Shape](name: string, shape: T) -> void:
+    print(f"{name}: {shape.area()}")
+
+def main() -> int:
+    show("unit", geometry.unit())
+    corner = Point(1.5, 2.0).scale(2.0)
+    show("rect", geometry.Rect(Point(0.0, 0.0), corner))
+    # geometry.side(0.0, 1.0) is an error: `side` is not `pub`
+    return 0

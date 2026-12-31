@@ -59,7 +59,7 @@ void int float bool string Bytes List Option Result Future
 Some None Ok Err
 ```
 
-`trait`, `impl`, `select`, `pass`, `self`, `tuple`, `Tuple`, `Dict`, `Channel`,
+`pub`, `trait`, `impl`, `select`, `pass`, `self`, `tuple`, `Tuple`, `Dict`, `Channel`,
 `Callable`, `ptr`, `chan_recv`, `chan_send`, `timeout`, and `_` are identifiers
 that the grammar treats specially in one place each. So is `range`, by one of the
 [rules outside the grammar](#rules-outside-the-grammar).
@@ -96,7 +96,7 @@ import        = "import" module_name [ "as" IDENT ] NEWLINE
 module_name   = IDENT [ "." IDENT ] ;
 import_name   = IDENT [ "as" IDENT ] ;
 
-definition    = function | extern | type_alias | constant | class | enum | trait | impl ;
+definition    = [ "pub" ] ( function | extern | type_alias | constant | class | enum | trait ) | impl ;
 function      = "def" IDENT [ type_params ] "(" [ params ] ")" "->" type ":" block ;
 type_params   = "[" type_param { "," type_param } [ "," ] "]" ;
 type_param    = IDENT [ ":" trait_name { "+" trait_name } ] ;
