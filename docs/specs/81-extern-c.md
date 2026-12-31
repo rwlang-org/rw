@@ -107,9 +107,10 @@ Symbols starting with `rw_`, and `main`, belong to the runtime.
 - Sema: registers the signature like any function, then checks the types
   above, builtin-name collisions, reserved symbols, and that every
   declaration of one symbol agrees. Bodies are not checked.
-- Irgen: `declare` with the C symbol. Integers narrower than 32 bits and
-  `bool` get `signext` / `zeroext`, as clang emits, so the caller does the C
-  ABI promotion. `ptr[T]` is `i8*`. Two declarations of one symbol share the
+- Irgen: `declare` with the C symbol. Arguments narrower than 32 bits
+  and `bool` get `signext` / `zeroext`, so the caller does the C ABI
+  promotion. Results carry no such attribute: AAPCS64 (Linux arm64) leaves
+  their upper bits unspecified, so the caller extends them. `ptr[T]` is `i8*`. Two declarations of one symbol share the
   `declare`.
 - Runtime: `rw_cstr`, `rw_str_from_cptr`, `rw_bytes_from_ptr`.
 - Driver / CLI: `-l` / `-L` go to clang before the runtime's own libraries.

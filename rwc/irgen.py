@@ -539,8 +539,8 @@ class IRGen:
     def _declare_extern(self, symbol: str, fty: ir.FunctionType, sig) -> ir.Function:
         """`declare` a C function (spec 81). Sema has checked that every
         declaration of one symbol has the same signature. Integers narrower
-        than 32 bits and bools carry signext / zeroext, as clang emits them,
-        so the C ABI's promotion to int is done by the caller."""
+        than 32 bits and bools carry signext / zeroext as arguments, so the
+        C ABI's promotion to int is done by the caller."""
         if symbol in self.mod.globals:
             return self.mod.get_global(symbol)
         fn = ir.Function(self.mod, fty, symbol)
@@ -555,8 +555,8 @@ class IRGen:
             fn.args[i].name = pname
             if ext(pt):
                 fn.args[i].add_attribute(ext(pt))
-        if ext(sig.return_type):
-            fn.return_value.add_attribute(ext(sig.return_type))
+        # No attribute on the result: AAPCS64 (Linux arm64) leaves the upper
+        # bits of a narrow result unspecified, so the caller must extend it.
         return fn
 
     # ---------- C main shim ----------
