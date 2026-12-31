@@ -1349,6 +1349,40 @@ def main() -> int:
 
 詳細: [spec 81](../specs/81-extern-c.md)
 
+### 4.17 ジェネリックな関数
+
+```rw
+def map[T, U](xs: List[T], f: Callable[[T], U]) -> List[U]:
+    return [f(x) for x in xs]
+
+def first[T](xs: List[T]) -> Option[T]:
+    for x in xs:
+        return Some(x)
+    return None
+
+def main() -> int:
+    print(map([1, 2], lambda x: x * 10))     # [10, 20]
+    print(map([1, 2], lambda x: str(x)))     # ["1", "2"]
+    print(first(["a", "b"]))                 # Some("a")
+    return 0
+```
+
+- トップレベル関数の名前の後の `[T, U]` で型パラメータを宣言します。引数・
+  戻り値・本体で型として使えます。
+- 呼び出しでは型を書きません。引数から決まり、決まらなければ結果に期待される
+  型から決まります（`x: Option[int] = first([])`）。どちらからも決まらなければ
+  エラーです。
+- 型パラメータはどんな型にもなりうるので、`T` 型の値にできるのは、保存する・
+  渡す・返すことだけです。`==` や `print` などが必要なら、関数を引数で受け取り
+  ます。
+- ジェネリックな関数を値として使うには、文脈が Callable 型を与える必要があります
+  （`f: Callable[[int], List[int]] = one`）。
+- メソッド、入れ子の関数、レコード、enum は型パラメータを持てません。
+- 使われた型の組ごとに 1 回ずつコンパイルするので、呼び出しのコストは普通の関数と
+  同じです。
+
+詳細: [spec 108](../specs/108-generic-functions.md)
+
 ---
 
 ## 5. 式と演算子
@@ -2253,7 +2287,7 @@ def test_add() -> void:
 | コレクション | [09](../specs/09-list-type.md), [22](../specs/22-generic-list.md), [29](../specs/29-list-syntax.md), [31](../specs/31-dict.md), [36](../specs/36-dict-literals.md), [37](../specs/37-tuples.md), [90](../specs/90-dict-keys.md), [102](../specs/102-list-comprehensions.md) |
 | Option / Result / match | [10](../specs/10-option-type.md), [11](../specs/11-result-type.md), [30](../specs/30-generic-option-result.md), [38](../specs/38-value-match.md), [74](../specs/74-tuple-patterns.md), [75](../specs/75-match-exhaustiveness.md), [77](../specs/77-enums.md), [79](../specs/79-error-handling.md), [87](../specs/87-enum-payloads.md), [96](../specs/96-if-case-unwrap.md) |
 | 構文 | [13](../specs/13-for-range-loop.md), [14](../specs/14-ternary-expr.md), [27](../specs/27-compound-assignment.md), [32](../specs/32-local-inference.md), [34](../specs/34-fstrings.md), [35](../specs/35-constants.md), [41](../specs/41-default-keyword-args.md), [47](../specs/47-with-defer.md), [85](../specs/85-multi-line-brackets.md), [89](../specs/89-in-operator.md), [91](../specs/91-for-unpacking.md), [92](../specs/92-format-specs.md), [93](../specs/93-string-literals.md), [95](../specs/95-panic-never.md), [97](../specs/97-constant-expressions.md), [99](../specs/99-iterators.md), [101](../specs/101-small-syntax.md) |
-| レコード・関数値・クロージャ | [20](../specs/20-records.md), [21](../specs/21-function-values.md), [33](../specs/33-methods.md), [71](../specs/71-closures.md), [98](../specs/98-record-extras.md) |
+| レコード・関数値・クロージャ・ジェネリクス | [20](../specs/20-records.md), [21](../specs/21-function-values.md), [33](../specs/33-methods.md), [71](../specs/71-closures.md), [98](../specs/98-record-extras.md), [108](../specs/108-generic-functions.md) |
 | 変換と演算 | [26](../specs/26-conversions.md), [42](../specs/42-checked-division.md), [80](../specs/80-sized-integers.md), [83](../specs/83-overflow-arithmetic.md), [88](../specs/88-structural-equality.md) |
 | C との連携 | [81](../specs/81-extern-c.md) |
 | モジュール | [17](../specs/17-namespaced-imports.md), [54](../specs/54-stdlib-bufio.md), [100](../specs/100-alias-imports.md), [105](../specs/105-project-manifest.md), [106](../specs/106-package-namespaces.md), [107](../specs/107-git-dependencies.md) |

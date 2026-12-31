@@ -97,7 +97,8 @@ module_name   = IDENT [ "." IDENT ] ;
 import_name   = IDENT [ "as" IDENT ] ;
 
 definition    = function | extern | type_alias | constant | class | enum ;
-function      = "def" IDENT "(" [ params ] ")" "->" type ":" block ;
+function      = "def" IDENT [ type_params ] "(" [ params ] ")" "->" type ":" block ;
+type_params   = "[" IDENT { "," IDENT } [ "," ] "]" ;
 params        = param { "," param } [ "," ] ;
 param         = IDENT ":" type [ "=" expr ] ;
 extern        = "extern" STRING "def" IDENT "(" [ params ] ")" "->" type [ "as" STRING ] NEWLINE ;

@@ -39,7 +39,8 @@ Known limits of 0.1:
 
 Reusable code, and tools for everyday editing. Required:
 
-- [ ] Generic functions and records ([#105](https://github.com/rwlang-org/rw/issues/105))
+- [x] Generic functions ([#105](https://github.com/rwlang-org/rw/issues/105))
+- [ ] Generic records and enums ([#324](https://github.com/rwlang-org/rw/issues/324))
 - [x] A formatter, `rwc fmt` ([#44](https://github.com/rwlang-org/rw/issues/44))
 - [x] Libraries from other projects ([#57](https://github.com/rwlang-org/rw/issues/57)):
   - [x] `rw.toml` and `path` dependencies ([#304](https://github.com/rwlang-org/rw/issues/304))

@@ -10,8 +10,10 @@ Errors are collected and raised together in one CompileError (spec 84).
 
 from __future__ import annotations
 
+import copy
+import re
 from contextlib import contextmanager
-from dataclasses import dataclass, field, fields, is_dataclass
+from dataclasses import dataclass, field, fields, is_dataclass, replace
 from pathlib import Path
 from typing import Callable, Dict, Iterator, List, Optional, Tuple, Union, get_args
 
@@ -132,6 +134,16 @@ class ClosureInfo:
 
 
 @dataclass
+class _Instance:
+    """A generic function with types for its type parameters, whose body is
+    still to be checked (spec 108)."""
+    key: FuncKey
+    types: Dict[str, T.Type]
+    depth: int   # how many instances led to this one
+    origin: str  # where it was first needed: `file:line`
+
+
+@dataclass
 class _ClosureCtx:
     candidates: set
     used: set
@@ -150,6 +162,8 @@ class _Frame:
 class SemaResult:
     filename: str
     functions: Dict[FuncKey, FuncSig]
+    # The instances of generic functions, which are in `functions` too (spec 108).
+    instances: List[FuncKey] = field(default_factory=list)
     # Warnings (spec 73), in source order per function. Each has a `code`.
     warnings: List[Diagnostic] = field(default_factory=list)
     # id(expr_node) -> Type. We use object identity to avoid dataclass hash issues.
@@ -248,6 +262,11 @@ _BUILTIN_FUNCS: frozenset[str] = frozenset({
 _PAIRING = ("enumerate", "zip", "dict_items")
 _PAYLOAD = ("unwrap", "expect", "unwrap_or", "map_err")
 _SHADOWABLE = frozenset({*_PAIRING, *_PAYLOAD, "bytes_from_list", "list_from_bytes", "panic"})
+
+# Limits that stop a generic function that calls itself with other types each
+# time (spec 108).
+_MAX_INSTANCE_DEPTH = 64
+_MAX_INSTANCE_NAME = 4000
 
 # Overflow-aware arithmetic (spec 83): checked_* gives an Option, saturating_*
 # the nearest value of the type.
@@ -468,6 +487,13 @@ class Sema:
         # Closures being checked, innermost last (spec 71).
         self._closure_stack: List[_ClosureCtx] = []
         self._closure_counter = 0
+        # Generic functions (spec 108): the type parameters in scope; the
+        # definitions as they were before checking, which changes them; and the
+        # instances to check, and the one being checked.
+        self._type_vars: Dict[str, T.Type] = {}
+        self._generics: Dict[FuncKey, A.FuncDef] = {}
+        self._pending_instances: List[_Instance] = []
+        self._instance: Optional[_Instance] = None
         # Function / closure bodies being checked, innermost last (spec 73).
         self._frames: List[_Frame] = []
         # Type aliases (name -> resolved concrete Type), one map per module, with
@@ -532,6 +558,8 @@ class Sema:
         if isinstance(ty, A.TypeName) and ty.module is not None:
             return self._qualified_type(ty.module, ty.name, ty.line, ty.col)
         if isinstance(ty, A.TypeName):
+            if ty.name in self._type_vars:
+                return self._type_vars[ty.name]
             if ty.name in _BUILTIN_TYPES:
                 return _BUILTIN_TYPES[ty.name]
             if ty.name in self.type_alias_map:
@@ -545,7 +573,7 @@ class Sema:
                 ))
             raise CompileError(Diagnostic(
                 self.filename, ty.line, ty.col, len(ty.name), f"unknown type: {ty.name}",
-                help=did_you_mean(ty.name, [*_BUILTIN_TYPES, *self.type_alias_map, *self.class_map]),
+                help=did_you_mean(ty.name, [*self._type_vars, *_BUILTIN_TYPES, *self.type_alias_map, *self.class_map]),
             ))
         if isinstance(ty, A.TypePtr):
             return T.PtrType(self._resolve_type(ty.elem))
@@ -630,11 +658,28 @@ class Sema:
         """Keep an error for the final report, unless it only follows from an
         earlier one or repeats it."""
         d = err.diagnostic
+        d = self._explain_type_params(d)
         if T.ERROR_NAME in d.message or T.ERROR_NAME in (d.help or "") or d in self._errors:
             return
         if len(self._errors) == MAX_ERRORS:
             raise _TooManyErrors()
         self._errors.append(d)
+
+    def _explain_type_params(self, d: Diagnostic) -> Diagnostic:
+        """In a generic function (spec 108), say what a type parameter that an
+        error is about means, or which types the function was compiled for."""
+        if self._instance is not None:
+            name = self._instance.key[1]
+            name = name if len(name) <= 80 else name[:77] + "..."
+            note = f" (in `{name}`, needed at {self._instance.origin})"
+            return d if d.message.endswith(note) else replace(d, message=d.message + note)
+        if d.help is None:
+            for name in self._type_vars:
+                if re.search(rf"`[^`]*\b{name}\b[^`]*`", d.message):
+                    return replace(d, help=(
+                        f"`{name}` is a type parameter: it stands for any type, so a value of type "
+                        f"`{name}` can only be stored, passed on, and returned"))
+        return d
 
     @contextmanager
     def _recovering(self) -> Iterator[None]:
@@ -857,6 +902,7 @@ class Sema:
                             f"`{fn.name}` is a builtin; give the extern function another name",
                             help=f'keep the C symbol with `as`: `extern "c" def c_{fn.name}(...) -> ... as "{fn.name}"`',
                         ))
+                    self._type_vars = self._declare_type_params(fn)
                     params: List[Tuple[str, T.Type]] = []
                     seen: set[str] = set()
                     for p in fn.params:
@@ -880,6 +926,10 @@ class Sema:
                     if fn.extern_symbol is not None:
                         self._check_extern_types(fn, params, rt)
                     self.result.functions[key] = FuncSig(fn.name, params, rt, fn, mod_name, never)
+                    if fn.type_params:
+                        self._require_inferable(fn, params, rt)
+                        self._generics[(mod_name, fn.name)] = copy.deepcopy(fn)
+                self._type_vars = {}
 
         self._end_phase()
 
@@ -907,6 +957,7 @@ class Sema:
                     "main must return int",
                 ))
 
+        from_envs: Dict[Optional[str], Dict[str, FuncKey]] = {}
         # Second pass: check each function body, module by module, so that
         # `current_module` / visible imports / from-bindings are scoped correctly.
         for mod_name, mod in self._all_modules:
@@ -916,11 +967,252 @@ class Sema:
             except CompileError as e:
                 self._record(e)
                 continue   # its functions would only report the missing names
+            from_envs[mod_name] = self._from_env
             for fn in mod.functions:
                 with self._recovering():
+                    self._type_vars = {p.name: T.TypeVar(p.name) for p in fn.type_params}
                     self._check_func(fn)
+                self._type_vars = {}
+        self._end_phase()
+
+        # The generic functions, for the types they are used with (spec 108).
+        # Checking one may ask for more.
+        while self._pending_instances:
+            inst = self._instance = self._pending_instances.pop()
+            self._enter_module(inst.key[0])
+            self._from_env = from_envs[inst.key[0]]
+            self._type_vars = inst.types
+            shown = len(self.result.warnings)
+            with self._recovering():
+                self._check_func(self.result.functions[inst.key].node)
+            del self.result.warnings[shown:]   # the definition has given them
+        self._instance, self._type_vars = None, {}
+        self._end_phase()
 
         self._enter_module(None)
+
+    # ---------- generic functions (spec 108) ----------
+    def _declare_type_params(self, fn: A.FuncDef) -> Dict[str, T.Type]:
+        for p in fn.type_params:
+            if (p.name in _BUILTIN_TYPES or p.name == "Never" or p.name in self.type_alias_map
+                    or p.name in self.class_map):
+                raise CompileError(Diagnostic(
+                    self.filename, p.line, p.col, len(p.name),
+                    f"type parameter `{p.name}` has the name of a type",
+                    help="give the type parameter another name",
+                ))
+        return {p.name: T.TypeVar(p.name) for p in fn.type_params}
+
+    def _require_inferable(self, fn: A.FuncDef, params: List[Tuple[str, T.Type]], ret: T.Type) -> None:
+        used = T.type_vars(ret).union(*(T.type_vars(t) for _, t in params))
+        for p in fn.type_params:
+            if p.name not in used:
+                raise CompileError(Diagnostic(
+                    self.filename, p.line, p.col, len(p.name),
+                    f"type parameter `{p.name}` is not in the signature of `{fn.name}`",
+                    help="a call finds the types from the arguments and the result, so each type "
+                         "parameter must be in the type of a parameter or in the return type",
+                ))
+
+    def _instantiate(self, key: FuncKey, binding: Dict[str, T.Type], line: int, col: int) -> FuncKey:
+        """The key of generic function `key` for the types in `binding`."""
+        sig = self.result.functions[key]
+        names = [p.name for p in sig.node.type_params]
+        for n in names:
+            if binding[n] is T.VOID:
+                raise CompileError(Diagnostic(
+                    self.filename, line, col, len(sig.name),
+                    f"type parameter `{n}` of `{sig.name}` cannot be void",
+                ))
+        if any(T.type_vars(binding[n]) for n in names):
+            return key   # in a generic function: known when that is instantiated
+        types = {n: binding[n] for n in names}
+        name = f"{sig.name}[{', '.join(str(t) for t in types.values())}]"
+        ikey: FuncKey = (key[0], name)
+        if ikey in self.result.functions:
+            return ikey
+        depth = self._instance.depth + 1 if self._instance is not None else 0
+        if depth > _MAX_INSTANCE_DEPTH or len(name) > _MAX_INSTANCE_NAME:
+            raise CompileError(Diagnostic(
+                self.filename, line, col, len(sig.name),
+                f"`{sig.name}` calls itself with ever larger types",
+                help="each set of types is compiled separately, so there must be a finite number of them",
+            ))
+        node = copy.deepcopy(self._generics[key])
+        node.name, node.type_params = name, []
+        self.result.functions[ikey] = FuncSig(
+            name, [(n, T.substitute(t, types)) for n, t in sig.params],
+            T.substitute(sig.return_type, types), node, key[0], sig.never)
+        self.result.instances.append(ikey)
+        origin = f"{Path(self.filename).name}:{line}"
+        self._pending_instances.append(_Instance(ikey, types, depth, origin))
+        return ikey
+
+    def _generic_ref(self, expr: A.Expr, locals_: Dict[str, T.Type]) -> Optional[FuncKey]:
+        """The generic function that `expr` names, if it does."""
+        key: Optional[FuncKey] = None
+        if isinstance(expr, A.Name) and expr.name not in locals_ and expr.name not in self.const_map:
+            key = (self.current_module, expr.name)
+            if key not in self.result.functions:
+                key = self._from_env.get(expr.name)
+        elif (isinstance(expr, A.FieldAccess) and isinstance(expr.obj, A.Name)
+                and expr.obj.name not in locals_ and expr.obj.name in self._import_env):
+            key = (self._import_env[expr.obj.name], expr.field)
+        return key if key in self._generics else None
+
+    def _generic_value(self, expr: Union[A.Name, A.FieldAccess], key: FuncKey) -> T.Type:
+        """A generic function used as a value: the context says for which types."""
+        name = expr.name if isinstance(expr, A.Name) else expr.field
+        binding: Dict[str, T.Type] = {}
+        want = self._type_hints.get(id(expr))
+        ty = self._func_value_type(key)
+        if want is not None and not T.match_type(ty, want, binding):
+            raise CompileError(Diagnostic(
+                self.filename, expr.line, expr.col, len(name),
+                f"`{name}` has type `{ty}`, which does not fit `{want}`",
+            ))
+        for p in self.result.functions[key].node.type_params:
+            if p.name not in binding:
+                raise CompileError(Diagnostic(
+                    self.filename, expr.line, expr.col, len(name),
+                    f"cannot infer type parameter `{p.name}` of `{name}` used as a value",
+                    help="use it where a Callable type is expected: an argument, a variable "
+                         "declared with a Callable type, or a return value",
+                ))
+        key = self._instantiate(key, binding, expr.line, expr.col)
+        self.result.func_refs[id(expr)] = key
+        return T.substitute(ty, binding)
+
+    def _check_generic_call(self, fn: A.FuncDef, call: A.Call, key: FuncKey, sig: FuncSig,
+                            locals_: Dict[str, T.Type]) -> T.Type:
+        """A call to a generic function: find its type parameters from the
+        arguments, then from the type that the context expects, and last from
+        the arguments that do not have a type of their own."""
+        binding: Dict[str, T.Type] = {}
+        found_in: Dict[str, str] = {}   # type parameter -> what it was found from
+        defaults = {id(p.default) for p in sig.node.params if p.default is not None}
+
+        def match(pattern: T.Type, actual: T.Type, source: str) -> bool:
+            trial = dict(binding)
+            if not T.match_type(pattern, actual, trial):
+                return False
+            for n in trial.keys() - binding.keys():
+                found_in[n] = source
+            binding.update(trial)
+            return True
+
+        def known(t: T.Type) -> bool:
+            return T.type_vars(t) <= binding.keys()
+
+        def explain(pattern: T.Type) -> Optional[str]:
+            names = [p.name for p in sig.node.type_params
+                     if p.name in binding and p.name in T.type_vars(pattern)]
+            return "; ".join(f"`{n}` is `{binding[n]}`, from {found_in[n]}" for n in names) or None
+
+        def unknown() -> CompileError:
+            name = next(p.name for p in sig.node.type_params if p.name not in binding)
+            return CompileError(Diagnostic(
+                self.filename, call.line, call.col, len(call.callee),
+                f"cannot infer type parameter `{name}` of `{call.callee}`",
+                help=f"nothing in this call says what `{name}` is; declare the type of the argument, "
+                     "or of the variable that takes the result",
+            ))
+
+        def check(i: int) -> None:
+            arg, pattern = call.args[i], sig.params[i][1]
+            if known(pattern):
+                want = T.substitute(pattern, binding)
+                at = self._check_expr_expect(fn, arg, locals_, want)
+                ok = at == want
+            elif self._says_no_type(arg, locals_):
+                raise unknown()
+            else:
+                want = pattern
+                at = self._check_open_arg(fn, arg, pattern, binding, locals_)
+                ok = match(pattern, at, f"argument {i + 1}")
+            if not ok:
+                raise CompileError(Diagnostic(
+                    self.filename, call.line, call.col, len(call.callee),
+                    f"argument {i + 1} of `{call.callee}`: expected `{want}`, found `{at}`",
+                    help=explain(pattern) or conversion_hint(want, at),
+                ))
+
+        def wait(i: int) -> int:
+            """How long to put off argument i, for others to give the types
+            that it cannot be checked without, or says less about."""
+            arg, wanted = call.args[i], sig.params[i][1]
+            if known(wanted):
+                return 0
+            if self._says_no_type(arg, locals_):
+                return 3
+            if isinstance(wanted, T.FunctionType) and not all(known(p) for p in wanted.params):
+                return 2
+            return 1 if isinstance(arg, (A.OkExpr, A.ErrExpr)) else 0
+
+        later: List[int] = []
+        for i, arg in enumerate(call.args):
+            if id(arg) in defaults:
+                continue
+            if (isinstance(arg, A.Lambda) or _is_int_literal(arg) or _needs_context(arg)
+                    or self._says_no_type(arg, locals_) or self._generic_ref(arg, locals_) is not None):
+                later.append(i)
+            else:
+                check(i)
+        expected = self._type_hints.get(id(call))
+        if expected is not None and not known(sig.return_type):
+            match(sig.return_type, expected, "the type expected here")
+        while later:
+            i = min(later, key=wait)
+            later.remove(i)
+            check(i)
+        if any(p.name not in binding for p in sig.node.type_params):
+            raise unknown()
+        for i, arg in enumerate(call.args):
+            if id(arg) in defaults:
+                assert isinstance(arg, A.ConstValue)
+                arg = call.args[i] = replace(arg, type=T.substitute(arg.type, binding))
+                self._check_expr(fn, arg, locals_)
+        self.result.call_resolution[id(call)] = self._instantiate(key, binding, call.line, call.col)
+        return T.substitute(sig.return_type, binding)
+
+    def _says_no_type(self, arg: A.Expr, locals_: Dict[str, T.Type]) -> bool:
+        """Whether `arg` has a type only where one is expected: `None`, `[]`."""
+        if isinstance(arg, A.ListLit):
+            return not arg.elems
+        return isinstance(arg, A.NoneExpr) or any(self._is_builtin_call(arg, name, locals_)
+                   for name in ("list_new", "dict_new", "chan_new", "ptr_null"))
+
+    def _check_open_arg(self, fn: A.FuncDef, arg: A.Expr, pattern: T.Type, binding: Dict[str, T.Type],
+                        locals_: Dict[str, T.Type]) -> T.Type:
+        """Check an argument whose parameter type has unknown type parameters."""
+        if not isinstance(pattern, T.FunctionType):
+            return self._check_expr(fn, arg, locals_)
+        params = [T.substitute(p, binding) for p in pattern.params]
+        if isinstance(arg, A.Lambda) and len(arg.params) != len(params):
+            self._type_hints[id(arg)] = T.FunctionType(params, pattern.ret)   # for the error message
+        elif isinstance(arg, A.Lambda):
+            for name, pt in zip(arg.params, params, strict=True):
+                unknown = T.type_vars(pt) - self._type_vars.keys()
+                if unknown:
+                    raise CompileError(Diagnostic(
+                        self.filename, arg.line, arg.col, 6,
+                        f"cannot infer the type of `{name}` in this lambda: "
+                        f"nothing says what `{min(unknown)}` is",
+                        help="declare the type of the other arguments, or pass a function instead of a lambda",
+                    ))
+            # Nothing states what the lambda returns, so look at its body first.
+            ret = self._check_expr(fn, arg.body, {**locals_, **dict(zip(arg.params, params, strict=True))})
+            self._type_hints[id(arg)] = T.FunctionType(params, ret)
+        ref = self._generic_ref(arg, locals_)
+        if ref is not None:
+            # The parameters may be enough to know what the function returns.
+            ty = self._func_value_type(ref)
+            inner: Dict[str, T.Type] = {}
+            fits = len(ty.params) == len(params) and all(
+                [T.match_type(p, a, inner) for p, a in zip(ty.params, params, strict=True)])
+            # If it does not fit, the hint is there for the error message.
+            self._type_hints[id(arg)] = T.substitute(ty, inner) if fits else T.FunctionType(params, pattern.ret)
+        return self._check_expr(fn, arg, locals_)
 
     def _register_const(self, cdef: A.ConstDef, mod: A.Module) -> None:
         taken = (
@@ -1992,7 +2284,9 @@ class Sema:
         by itself should take: `list_new()` / `[]` (spec 22, 29) and `None` /
         `Some` / `Ok` / `Err` (spec 30). Follows the list argument of nested
         `list_push` calls and both arms of a ternary."""
-        if isinstance(expr, A.Lambda) and isinstance(expected, T.FunctionType):
+        if (isinstance(expr, (A.Lambda, A.Name, A.FieldAccess)) and isinstance(expected, T.FunctionType)
+                or isinstance(expr, A.Call) and not self._is_builtin(expr.callee)):
+            # A lambda, or a generic function that is called or used as a value.
             self._type_hints[id(expr)] = expected
         if isinstance(expected, T.ListType) and (
             self._is_builtin_call(expr, "list_new", locals_) or isinstance(expr, (A.ListLit, A.ListComp))
@@ -2081,6 +2375,8 @@ class Sema:
                 ref = (self.current_module, expr.name)
             elif expr.name in self._from_env:
                 ref = self._from_env[expr.name]
+            if ref is not None and ref in self._generics:
+                return self._generic_value(expr, ref)
             if ref is not None:
                 self.result.func_refs[id(expr)] = ref
                 return self._func_value_type(ref)
@@ -2246,6 +2542,8 @@ class Sema:
                     help=did_you_mean(expr.field, [*self._module_funcs(real_mod),
                                                    *self._consts_by_module.get(real_mod, {})]),
                 ))
+            if key in self._generics:
+                return self._generic_value(expr, key)
             self.result.func_refs[id(expr)] = key
             return self._func_value_type(key)
         if isinstance(expr, A.ListComp):
@@ -3636,6 +3934,8 @@ class Sema:
                 self.filename, call.line, call.col, len(call.callee),
                 f"`{call.callee}` expects {len(sig.params)} argument(s), got {len(call.args)}",
             ))
+        if key in self._generics:
+            return self._check_generic_call(fn, call, key, sig, locals_)
         for i, (arg, (pname, pty)) in enumerate(zip(call.args, sig.params)):
             at = self._check_expr_expect(fn, arg, locals_, pty)
             if at != pty:

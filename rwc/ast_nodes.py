@@ -658,6 +658,13 @@ class Param:
 
 
 @dataclass
+class TypeParam:
+    name: str
+    line: int
+    col: int
+
+
+@dataclass
 class FuncDef:
     name: str
     params: List[Param]
@@ -667,6 +674,8 @@ class FuncDef:
     col: int
     # `extern "c" def ...` (spec 81): the C symbol it names; the body is empty.
     extern_symbol: Optional[str] = None
+    # `def f[T, U](...)` (spec 108); empty for an ordinary function.
+    type_params: List[TypeParam] = field(default_factory=list)
 
 
 @dataclass

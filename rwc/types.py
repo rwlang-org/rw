@@ -21,6 +21,9 @@ class Type:
     def __hash__(self) -> int:
         return hash(repr(self))
 
+    def __deepcopy__(self, memo: Dict[int, Any]) -> "Type":
+        return self   # types are shared, also by copies of a function body
+
 
 class _Primitive(Type):
     def __init__(self, name: str) -> None:
@@ -232,6 +235,71 @@ class PtrType(Type):
     def __init__(self, elem: Type) -> None:
         self.elem = elem
         self.name = f"ptr[{elem}]"
+
+
+class TypeVar(Type):
+    """A type parameter of a generic function (spec 108), as its definition
+    sees it: a type nothing is known about."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+
+def _parts(t: Type) -> Optional[List[Type]]:
+    """The types `t` is written with; None if it is a plain name."""
+    if isinstance(t, FutureType):
+        return [t.inner]
+    if isinstance(t, (ChannelType, PtrType)):
+        return [t.elem]
+    if isinstance(t, FunctionType):
+        return [*t.params, t.ret]
+    if isinstance(t, (ListType, DictType, TupleType, OptionType, ResultType)):
+        return components(t)
+    return None
+
+
+def _with_parts(t: Type, parts: List[Type]) -> Type:
+    if isinstance(t, ListType):
+        return list_of(parts[0])
+    if isinstance(t, OptionType):
+        return option_of(parts[0])
+    if isinstance(t, ResultType):
+        return result_of(parts[0], parts[1])
+    if isinstance(t, TupleType):
+        return TupleType(parts)
+    if isinstance(t, FunctionType):
+        return FunctionType(parts[:-1], parts[-1])
+    return type(t)(*parts)
+
+
+def substitute(t: Type, binding: Dict[str, Type]) -> Type:
+    """`t` with the type parameters in `binding` replaced (spec 108)."""
+    if isinstance(t, TypeVar):
+        return binding.get(t.name, t)
+    parts = _parts(t)
+    if parts is None:
+        return t
+    return _with_parts(t, [substitute(p, binding) for p in parts])
+
+
+def type_vars(t: Type) -> Set[str]:
+    """The names of the type parameters in `t`."""
+    if isinstance(t, TypeVar):
+        return {t.name}
+    return {v for p in _parts(t) or [] for v in type_vars(p)}
+
+
+def match_type(pattern: Type, actual: Type, binding: Dict[str, Type]) -> bool:
+    """Whether `actual` is `pattern` with some types for its type parameters.
+    Adds those found to `binding`, and respects those already there. The type
+    parameters in `actual` are the caller's own, and stand for themselves."""
+    if isinstance(pattern, TypeVar):
+        return binding.setdefault(pattern.name, actual) == actual
+    want, have = _parts(pattern), _parts(actual)
+    if want is None or have is None:
+        return pattern == actual
+    return type(pattern) is type(actual) and len(want) == len(have) and all(
+        [match_type(w, h, binding) for w, h in zip(want, have, strict=True)])
 
 
 def is_integer(t: object) -> bool:
