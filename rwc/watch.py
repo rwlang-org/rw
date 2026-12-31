@@ -14,7 +14,7 @@ from pathlib import Path
 
 from .diagnostics import CompileError, WarningPolicy
 from .driver import compile_source
-from .manifest import find_manifest, search_path
+from .manifest import find_manifest, load_package
 
 Snapshot = dict[str, float]
 
@@ -39,9 +39,9 @@ def snapshot(entry: Path) -> Snapshot:
 
 def _watched(entry_dir: Path) -> list[Path]:
     try:
-        search = search_path(entry_dir)
-        dirs = search.local + [d for _, d in search.dependencies]
-        manifests = search.manifests
+        packages = load_package(entry_dir).walk()
+        dirs = [d for p in packages for d in p.dirs]
+        manifests = [p.manifest for p in packages if p.manifest]
     except CompileError as e:
         # Wait for the manifest to be fixed: the nearest one and the one at fault.
         nearest = find_manifest(entry_dir)

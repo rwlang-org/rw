@@ -40,7 +40,7 @@ The only dependency between modules is `template` → `json`.
 `import foo` looks for `foo.rw` in this order (`rwc/loader.py`):
 
 1. **The entry file's directory** (for `rwc run app.rw`, the directory containing `app.rw`).
-2. **The project root and its dependencies**, when there is an `rw.toml` (spec 105).
+2. **The project root**, when there is an `rw.toml` (spec 105).
 3. **The standard library directory.** By default this is `stdlib/` at the repository root (next to the `rwc` package, alongside `runtime/`). If the environment variable `RW_STDLIB` is set, that directory is used **instead of** `stdlib/` (it replaces it; it is not added to it).
 
 If none has the file, the error names every path:
@@ -60,14 +60,7 @@ from json import Value, parse  # parse(...), Value
 ### Caveats
 
 - **A local module wins.** With a `url.rw` next to the entry file, the standard library's `url` is not loaded.
-- **A standard library module imports only standard library modules.** `template`'s `import json` reads `stdlib/json.rw` even if a `json.rw` sits next to the entry file. But if a program uses both its own `json` and a standard library module that depends on `json` (`template`), the module names clash and loading fails:
-
-  ```text
-  error: module 'json' is both .../stdlib/json.rw and ./json.rw: a local module shadows a standard library module used by another import; rename the local one
-  ```
-
-  Avoid giving your own modules the names of standard library modules (`bufio` `fs` `json` `log` `path` `process` `template` `url`).
-- There is a single module namespace. A module name is never loaded twice.
+- **A standard library module imports only standard library modules.** `template`'s `import json` reads `stdlib/json.rw` even if a `json.rw` sits next to the entry file. A program can use its own `json` and `template` together.
 - Standard library modules are ordinary rw modules: they are compiled together with the program, may import each other, and must not define `main`.
 
 ## Conventions shared across modules

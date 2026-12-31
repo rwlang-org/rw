@@ -679,13 +679,19 @@ class TypeAlias:
 
 @dataclass
 class Import:
-    module: str                                                  # e.g. "math_lib"
+    # The name as written, e.g. "math_lib". The loader replaces it with the key
+    # of the loaded module, which differs when two modules share a name (spec 106).
+    module: str
     # `import x as m` (PR3). None for plain import.
     alias: Optional[str]
     # `from x import y[, z as w]` (PR2). List of (name, alias). None for plain import.
     names: Optional[List["tuple[str, Optional[str]]"]]
     line: int
     col: int
+    # `import shapes.geo`: the dependency the module is in (spec 106).
+    package: Optional[str] = None
+    # The name as written; `module` before the loader replaced it.
+    name: str = ""
 
 
 @dataclass

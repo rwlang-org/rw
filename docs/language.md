@@ -1815,6 +1815,7 @@ Details: [spec 82](specs/82-cancel-timeout.md)
 ```rw
 import geo                          # geo.f(...), geo.Vec(...), geo.PI
 import geo as g                     # g.f(...)
+import shapes.geo as sg             # module geo of the dependency shapes (7.2)
 from geo import Vec, area as circle_area, PI
 ```
 
@@ -1837,14 +1838,12 @@ from geo import Vec, area as circle_area, PI
 `import foo` looks for `foo.rw` in this order:
 
 1. the directory of the entry file
-2. the project root and then its dependencies, when there is an `rw.toml`
+2. the project root, when there is an `rw.toml`
 3. the standard library directory (the repository's `stdlib/`, overridable
    with the environment variable `RW_STDLIB`)
 
 The first one found is used, so a local module shadows a standard library module
-of the same name. If there is none, the error names every path. When an imported
-module imports further modules, the same order applies, starting from the entry
-file's directory.
+of the same name. If there is none, the error names every path.
 
 **The project manifest.** The nearest `rw.toml` in the entry file's directory or
 above it marks the project root:
@@ -1859,11 +1858,16 @@ shapes = { path = "../shapes" }      # relative to this file
 ```
 
 With it, `examples/demo.rw` and `tests/test_geo.rw` can import `geo.rw` from the
-root, and every file can import the modules in `../shapes`. The dependencies of a
-dependency are searched too. Subdirectories are not searched. A module that is in
-two dependencies, but not in the project, is an error.
+root. Subdirectories are not searched.
 
-Details: [spec 105](specs/105-project-manifest.md)
+**Packages.** A project, each dependency, and the standard library are separate
+packages. `import shapes.geo` or `from shapes.geo import area` takes `geo.rw` from the
+dependency `shapes`, and the module is then called `geo`. An import inside a
+dependency looks only in that dependency and the standard library, so packages can
+have modules with the same name. A package imports only from the dependencies in
+its own `rw.toml`.
+
+Details: [spec 105](specs/105-project-manifest.md), [spec 106](specs/106-package-namespaces.md)
 
 ### 7.3 Rules
 
@@ -2284,7 +2288,7 @@ inference, no `for`, and so on).
 | Records, function values, closures | [20](specs/20-records.md), [21](specs/21-function-values.md), [33](specs/33-methods.md), [71](specs/71-closures.md), [98](specs/98-record-extras.md) |
 | Conversions and arithmetic | [26](specs/26-conversions.md), [42](specs/42-checked-division.md), [80](specs/80-sized-integers.md), [83](specs/83-overflow-arithmetic.md), [88](specs/88-structural-equality.md) |
 | C interop | [81](specs/81-extern-c.md) |
-| Modules | [17](specs/17-namespaced-imports.md), [54](specs/54-stdlib-bufio.md), [100](specs/100-alias-imports.md), [105](specs/105-project-manifest.md) |
+| Modules | [17](specs/17-namespaced-imports.md), [54](specs/54-stdlib-bufio.md), [100](specs/100-alias-imports.md), [105](specs/105-project-manifest.md), [106](specs/106-package-namespaces.md) |
 | Concurrency | [39](specs/39-sleep-and-clocks.md), [44](specs/44-channels.md), [45](specs/45-await-all-any.md), [46](specs/46-mutex.md), [76](specs/76-rwlock-condvar.md), [78](specs/78-select.md), [82](specs/82-cancel-timeout.md), [86](specs/86-spawn-any-call.md), [103](specs/103-select-send-timeout.md) |
 | I/O and networking | [12](specs/12-netpoller-tcp.md), [15](specs/15-file-io.md), [16](specs/16-async-file-io.md), [25](specs/25-blocking-fd-offload.md), [50](specs/50-dial-listen-open.md), [51](specs/51-io-errors.md), [52](specs/52-write-all.md), [53](specs/53-io-timeouts.md), [56](specs/56-socket-options.md), [69](specs/69-udp.md) |
 | OS, processes, file system | [40](specs/40-os-api.md), [43](specs/43-random.md), [57](specs/57-signals-graceful-shutdown.md), [59](specs/59-fs-path.md), [61](specs/61-process.md) |
