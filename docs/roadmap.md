@@ -41,6 +41,10 @@ Reusable code, and tools for everyday editing. Required:
 
 - [ ] Generic functions and records ([#105](https://github.com/rwlang-org/rw/issues/105))
 - [x] A formatter, `rwc fmt` ([#44](https://github.com/rwlang-org/rw/issues/44))
+- [ ] Libraries from other projects ([#57](https://github.com/rwlang-org/rw/issues/57)):
+  - [x] `rw.toml` and `path` dependencies ([#304](https://github.com/rwlang-org/rw/issues/304))
+  - [ ] A namespace for each package ([#305](https://github.com/rwlang-org/rw/issues/305))
+  - [ ] Dependencies from git, and a lock file ([#306](https://github.com/rwlang-org/rw/issues/306))
 
 Wanted, but not blocking:
 
@@ -51,7 +55,7 @@ Wanted, but not blocking:
 ## Later, about a year
 
 - [ ] Traits / protocols ([#104](https://github.com/rwlang-org/rw/issues/104))
-- [ ] Packages and visibility ([#101](https://github.com/rwlang-org/rw/issues/101)), then a package manager ([#57](https://github.com/rwlang-org/rw/issues/57))
+- [ ] Packages of several files, and visibility ([#101](https://github.com/rwlang-org/rw/issues/101))
 - [ ] A language server ([#51](https://github.com/rwlang-org/rw/issues/51))
 - [ ] TLS ([#235](https://github.com/rwlang-org/rw/issues/235))
 - [ ] A formal grammar ([#64](https://github.com/rwlang-org/rw/issues/64))

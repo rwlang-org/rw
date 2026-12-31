@@ -40,9 +40,10 @@ rw の標準ライブラリは `stdlib/` に置かれた rw のソースファ�
 `import foo` は次の順に `foo.rw` を探します（`rwc/loader.py`）。
 
 1. **エントリファイルと同じディレクトリ**（`rwc run app.rw` なら `app.rw` のあるディレクトリ）
-2. **標準ライブラリのディレクトリ**。既定ではリポジトリ直下の `stdlib/`（`rwc` パッケージの隣、`runtime/` と同じ階層）です。環境変数 `RW_STDLIB` を設定すると、そのディレクトリが `stdlib/` の**代わりに**使われます（追加ではなく置き換えです）。
+2. `rw.toml` があれば、**プロジェクトのルートとその依存**（仕様 105）
+3. **標準ライブラリのディレクトリ**。既定ではリポジトリ直下の `stdlib/`（`rwc` パッケージの隣、`runtime/` と同じ階層）です。環境変数 `RW_STDLIB` を設定すると、そのディレクトリが `stdlib/` の**代わりに**使われます（追加ではなく置き換えです）。
 
-どちらにも見つからなければ、両方のパスを示すエラーになります。
+どこにも見つからなければ、探したパスをすべて示すエラーになります。
 
 ```text
 error: cannot find module 'nosuchmod' (looked for ./nosuchmod.rw and /path/to/rw/stdlib/nosuchmod.rw)
