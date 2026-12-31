@@ -14,7 +14,7 @@ python3 -m venv /venv
 # llvmlite 0.44's setup.py does not work with newer setuptools.
 echo 'setuptools<75' > /tmp/constraints.txt
 PIP_CONSTRAINT=/tmp/constraints.txt LLVM_CONFIG=/usr/bin/llvm15-config \
-    /venv/bin/pip install -q --disable-pip-version-check llvmlite==0.44.0 pytest
+    /venv/bin/pip install -q --disable-pip-version-check llvmlite==0.44.0 pytest 'hypothesis<7'
 
 # Work on a copy: objects built on the host are for another libc.
 mkdir /work

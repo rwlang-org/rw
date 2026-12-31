@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import sys
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
-from typing import Callable, Iterable, List, Literal, Optional
+from typing import Callable, Iterable, Iterator, List, Literal, Optional
 
 
 @dataclass
@@ -141,3 +143,28 @@ class CompileError(Exception):
         self.diagnostic = diagnostic
         self.diagnostics = [diagnostic, *more]
         self.truncated = truncated
+
+
+# The compiler walks the AST recursively and takes a few to a few dozen Python
+# frames per level. The default limit of 1000 is not enough for 100 nested
+# parentheses; far beyond this one, the C stack would overflow.
+RECURSION_LIMIT = 10_000
+TOO_DEEP = "the program is nested too deeply"
+
+
+@contextmanager
+def deep_recursion(error: Callable[[], Exception]) -> Iterator[None]:
+    """Allow deep recursion inside the block; raise `error()` if it is still
+    not enough."""
+    old = sys.getrecursionlimit()
+    sys.setrecursionlimit(max(old, RECURSION_LIMIT))
+    try:
+        yield
+    except RecursionError:
+        raise error() from None
+    finally:
+        sys.setrecursionlimit(old)
+
+
+def too_deep(filename: str) -> CompileError:
+    return CompileError(Diagnostic(filename, 1, 1, 1, TOO_DEEP))

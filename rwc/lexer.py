@@ -242,6 +242,10 @@ class LexerError(Exception):
         self.length = length
 
 
+# Not str.isdigit(), which is also true for characters such as "³" and "٣".
+_DIGITS = frozenset("0123456789")
+
+
 class Lexer:
     def __init__(self, source: str, filename: str = "<input>") -> None:
         # Normalize line endings; keep trailing newline to simplify loop.
@@ -380,7 +384,7 @@ class Lexer:
                 self._read_string(start_line, start_col)
             elif ch.isalpha() or ch == "_":
                 self._read_ident(start_line, start_col)
-            elif ch.isdigit():
+            elif ch in _DIGITS:
                 self._read_number(start_line, start_col)
             else:
                 self._track_bracket(ch, start_line, start_col)
@@ -460,7 +464,7 @@ class Lexer:
             self.i < len(self.source)
             and self.source[self.i] == "."
             and self.i + 1 < len(self.source)
-            and self.source[self.i + 1].isdigit()
+            and self.source[self.i + 1] in _DIGITS
         ):
             is_float = True
             self._advance()  # consume '.'
@@ -471,7 +475,7 @@ class Lexer:
             j = self.i + 1
             if j < len(self.source) and self.source[j] in ("+", "-"):
                 j += 1
-            if j < len(self.source) and self.source[j].isdigit():
+            if j < len(self.source) and self.source[j] in _DIGITS:
                 is_float = True
                 self._advance()  # 'e'/'E'
                 if self.source[self.i] in ("+", "-"):

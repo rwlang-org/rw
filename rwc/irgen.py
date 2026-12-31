@@ -18,6 +18,7 @@ from llvmlite import ir
 
 from . import ast_nodes as A
 from . import types as T
+from .diagnostics import deep_recursion, too_deep
 from .loader import LoadedProgram
 from .sema import FuncKey, SemaResult
 
@@ -2985,4 +2986,5 @@ class FunctionCtx:
 
 
 def generate(program: LoadedProgram, sema: SemaResult, checked: bool = True) -> ir.Module:
-    return IRGen(program, sema, checked).generate()
+    with deep_recursion(lambda: too_deep(program.paths.get(program.root_name, "<input>"))):
+        return IRGen(program, sema, checked).generate()
