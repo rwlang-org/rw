@@ -11,11 +11,14 @@ jobs:
       fail-fast: false
       matrix:
         # Supported: Python 3.11-3.13 (pyproject requires >= 3.11) on Linux
-        # and macOS; every version on Linux, the pinned one on macOS.
+        # and macOS; every version on Linux x86_64, the pinned one on macOS
+        # and Linux arm64.
         os: [ubuntu-latest]
         python: ["3.11", "3.12", "3.13"]
         include:
           - os: macos-latest
+            python: "3.12"
+          - os: ubuntu-24.04-arm
             python: "3.12"
           # Programs build at -O2 by default (spec 70); keep -O0 covered.
           - os: ubuntu-latest
