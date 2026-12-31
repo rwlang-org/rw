@@ -1,0 +1,21 @@
+def fetch(name: string, ms: int) -> string:
+    sleep(ms)                 # stands for a slow network request
+    return f"data of {name}"
+
+def main() -> int:
+    start = time_ms()
+
+    a = spawn fetch("a", 200)
+    b = spawn fetch("b", 200)
+    print("both are running")
+    print(await a)
+    print(await b)
+
+    # Any number of tasks: spawn them in a list, then wait for all.
+    tasks = [spawn fetch(f"page {i}", 200) for i in range(1, 4)]
+    for page in await_all(tasks):
+        print(page)
+
+    elapsed = time_ms() - start
+    print(elapsed < 800)      # five requests of 200 ms each
+    return 0
