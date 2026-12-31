@@ -34,6 +34,20 @@ pip install https://github.com/rwlang-org/rw/releases/download/v<version>/rw-<ve
 rwc run hello.rw
 ```
 
+### Docker
+
+From the first release after 0.1.1, there is an image for x86_64 and arm64 with
+clang, the Boehm GC, and git:
+
+```sh
+docker run --rm -v "$PWD:/work" ghcr.io/rwlang-org/rw run hello.rw
+```
+
+`rwc build` writes a Linux binary that needs `libgc.so.1` where it runs. Add
+`--user "$(id -u):$(id -g)"` on Linux so that the files belong to you.
+
+### Wheel
+
 An installed wheel builds `librw.a` next to its copy of the runtime, or under
 `~/.cache/rw/<version>/` if that directory is read-only. `RW_HOME` points rwc
 at another directory holding `runtime/`, `stdlib/`, and `scripts/`.
