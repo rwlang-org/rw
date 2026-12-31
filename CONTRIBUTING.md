@@ -95,6 +95,15 @@ short rw program (or runtime call) that fails without the fix. Name the
 platform and the cause in a comment on the test. A failure you cannot fix right
 away becomes an issue with that program, the output, and the name of the CI job.
 
+### Documentation
+
+The site is built from `docs/` with MkDocs, and a push to main publishes it.
+A broken link fails the build. To look at your changes:
+
+```sh
+uv run --extra docs mkdocs serve
+```
+
 ### E2E samples
 
 The E2E tests are structured by compiling `examples/*.rw` with `rwc` and comparing the results against `*.rw.expected`. When you add a new language feature, please add the corresponding sample and expected file.
