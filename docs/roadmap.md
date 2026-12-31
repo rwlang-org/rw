@@ -63,5 +63,6 @@ Wanted, but not blocking:
 
 ## Not planned before 1.0
 
+- WebAssembly: there is a plan ([spec 114](specs/114-wasm-plan.md))
 - Windows ([#86](https://github.com/rwlang-org/rw/issues/86))
 - Exceptions: errors stay values ([spec 79](specs/79-error-handling.md))

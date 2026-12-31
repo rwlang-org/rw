@@ -665,9 +665,18 @@ type Score = Dict[string, int]
 共有し、書き換えは全員から見えます。この区別はクロージャのキャプチャ
 （[4.15](#415-クロージャ入れ子の-def-と-lambda)）にもそのまま当てはまります。
 
-メモリは Boehm GC が回収します。明示的な解放はありません。
+`spawn` の引数と、クロージャがキャプチャする変数も同じ扱いです。値はコピーされ、
+参照は共有されます。複数のファイバーが同じレコードや辞書を使い、どれかが書き込む
+場合は、`Mutex` か `RWLock` で守るか、チャネルで受け渡してください。コンパイラは
+検査しません。守らずに書き込むと、更新が失われたり、`Dict` が壊れて操作が終わらなく
+なったりします。
 
-詳細: [spec 67](../specs/67-garbage-collection.md)
+メモリは Boehm GC が回収します。明示的な解放はありません。ファイルやソケットなどの
+ディスクリプタは GC では閉じられないので、`with` か `defer`
+（[4.12](#412-with--defer)）を使ってください。
+
+詳細: [spec 67](../specs/67-garbage-collection.md)、
+[spec 113](../specs/113-values-and-sharing.md)
 
 ### 3.13 等値、順序、print
 
@@ -1653,6 +1662,8 @@ def main() -> int:
 - 引数と戻り値の型に制限はありません。`parse(s: string) -> Result[int, string]`
   に対する `spawn parse(s)` は `Future[Result[int, string]]` です。
 - 関数とメソッドでは、キーワード引数と既定値が使えます。
+- 関数に非同期の印は付けません。どの関数も待つことができ、`await` は `main` を
+  含めてどこでも使えます（[spec 112](../specs/112-colorless-functions.md)）。
 - `await e` は `Future[T]` の完了を待って `T` を返します。ファイバーの中では
   そのファイバーだけが待ち（ワーカーは他のファイバーを実行します）、
   メインスレッドではブロックします。1 つの `Future` を `await` できるのは
@@ -2372,8 +2383,8 @@ def test_add() -> void:
 | 変換と演算 | [26](../specs/26-conversions.md), [42](../specs/42-checked-division.md), [80](../specs/80-sized-integers.md), [83](../specs/83-overflow-arithmetic.md), [88](../specs/88-structural-equality.md) |
 | C との連携 | [81](../specs/81-extern-c.md) |
 | モジュール | [17](../specs/17-namespaced-imports.md), [54](../specs/54-stdlib-bufio.md), [100](../specs/100-alias-imports.md), [105](../specs/105-project-manifest.md), [106](../specs/106-package-namespaces.md), [107](../specs/107-git-dependencies.md) |
-| 並行処理 | [39](../specs/39-sleep-and-clocks.md), [44](../specs/44-channels.md), [45](../specs/45-await-all-any.md), [46](../specs/46-mutex.md), [76](../specs/76-rwlock-condvar.md), [78](../specs/78-select.md), [82](../specs/82-cancel-timeout.md), [86](../specs/86-spawn-any-call.md), [103](../specs/103-select-send-timeout.md) |
+| 並行処理 | [39](../specs/39-sleep-and-clocks.md), [44](../specs/44-channels.md), [45](../specs/45-await-all-any.md), [46](../specs/46-mutex.md), [76](../specs/76-rwlock-condvar.md), [78](../specs/78-select.md), [82](../specs/82-cancel-timeout.md), [86](../specs/86-spawn-any-call.md), [103](../specs/103-select-send-timeout.md), [112](../specs/112-colorless-functions.md) |
 | I/O とネットワーク | [12](../specs/12-netpoller-tcp.md), [15](../specs/15-file-io.md), [16](../specs/16-async-file-io.md), [25](../specs/25-blocking-fd-offload.md), [50](../specs/50-dial-listen-open.md), [51](../specs/51-io-errors.md), [52](../specs/52-write-all.md), [53](../specs/53-io-timeouts.md), [56](../specs/56-socket-options.md), [69](../specs/69-udp.md) |
 | OS・プロセス・ファイルシステム | [40](../specs/40-os-api.md), [43](../specs/43-random.md), [57](../specs/57-signals-graceful-shutdown.md), [59](../specs/59-fs-path.md), [61](../specs/61-process.md) |
 | 標準ライブラリ・Web | [58](../specs/58-json.md), [60](../specs/60-log.md), [62](../specs/62-url-web-requests.md), [63](../specs/63-web-static-middleware.md), [64](../specs/64-web-keepalive.md), [65](../specs/65-web-chunked-requests.md), [66](../specs/66-template.md), [111](../specs/111-text-and-utf8.md) |
-| ツールとランタイム | [48](../specs/48-rwc-check.md), [49](../specs/49-did-you-mean.md), [67](../specs/67-garbage-collection.md), [68](../specs/68-rwc-test.md), [70](../specs/70-optimization-levels.md), [84](../specs/84-multiple-errors.md), [104](../specs/104-rwc-fmt.md) |
+| ツールとランタイム | [48](../specs/48-rwc-check.md), [49](../specs/49-did-you-mean.md), [67](../specs/67-garbage-collection.md), [113](../specs/113-values-and-sharing.md), [114](../specs/114-wasm-plan.md), [68](../specs/68-rwc-test.md), [70](../specs/70-optimization-levels.md), [84](../specs/84-multiple-errors.md), [104](../specs/104-rwc-fmt.md) |
