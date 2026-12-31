@@ -7,7 +7,7 @@
 # llvmlite has no musl wheel, so it is built against Alpine's LLVM 15.
 set -eu
 
-apk add -q bash clang make pkgconf gc-dev musl-dev git procps \
+apk add -q bash clang curl make pkgconf gc-dev musl-dev git procps \
     python3 python3-dev py3-pip g++ llvm15-dev llvm15-static
 
 python3 -m venv /venv
