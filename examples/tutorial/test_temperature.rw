@@ -1,0 +1,7 @@
+import temperature
+
+def test_boiling() -> void:
+    assert_eq(temperature.to_fahrenheit(100.0), 212.0)
+
+def test_there_and_back() -> void:
+    assert_eq(temperature.to_celsius(temperature.to_fahrenheit(20.0)), 20.0)
