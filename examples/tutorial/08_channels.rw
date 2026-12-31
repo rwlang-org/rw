@@ -1,0 +1,34 @@
+def square_worker(jobs: Channel[int], results: Channel[int]) -> int:
+    done = 0
+    for n in jobs:            # ends when jobs is closed and empty
+        chan_send(results, n * n)
+        done += 1
+    return done
+
+def main() -> int:
+    jobs: Channel[int] = chan_new(10)
+    results: Channel[int] = chan_new(10)
+    workers = [spawn square_worker(jobs, results) for i in range(3)]
+
+    for n in range(1, 6):
+        chan_send(jobs, n)
+    chan_close(jobs)
+    done = 0
+    for d in await_all(workers):
+        done += d
+    print(f"{done} jobs done")
+    chan_close(results)
+
+    total = 0
+    for r in results:
+        total += r
+    print(total)              # 1 + 4 + 9 + 16 + 25
+
+    # Wait for whichever comes first.
+    slow: Channel[string] = chan_new(0)
+    select:
+        case chan_recv(slow) as v:
+            print("got a value")
+        case timeout(50):
+            print("nothing came")
+    return 0
