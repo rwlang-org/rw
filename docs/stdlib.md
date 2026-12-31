@@ -2,7 +2,7 @@
 
 The rw standard library is a set of rw source files in `stdlib/`. It is separate from the builtins compiled into the C runtime (`read`, `str_find`, `fs_kind`, and so on): the modules are written in the same language as user programs and compiled the same way. This document covers each module's public API, error behaviour, and usage examples. It is based on the code in `stdlib/*.rw`.
 
-The design intent of each module is in the specs under `docs/specs/` (54, 58, 59, 60, 61, 62, 66).
+The design intent of each module is in the specs under `docs/specs/` (54, 58, 59, 60, 61, 62, 66, 111).
 
 ## Contents
 
@@ -17,6 +17,7 @@ The design intent of each module is in the specs under `docs/specs/` (54, 58, 59
 - [process: child processes](#process-child-processes)
 - [template: Mustache-style templates](#template-mustache-style-templates)
 - [url: percent-encoding and query strings](#url-percent-encoding-and-query-strings)
+- [utf8: characters in text](#utf8-characters-in-text)
 - [An example library: the web framework](#an-example-library-the-web-framework)
 - [Adding a standard library module](#adding-a-standard-library-module)
 
@@ -32,6 +33,7 @@ The design intent of each module is in the specs under `docs/specs/` (54, 58, 59
 | [`process`](#process-child-processes) | `import process` | Starting child processes, their I/O, waiting, and signals | 61 |
 | [`template`](#template-mustache-style-templates) | `import template` | Mustache-style templates rendered from a `json.Value` | 66 |
 | [`url`](#url-percent-encoding-and-query-strings) | `import url` | Percent-encoding and decoding, query string parsing | 62 |
+| [`utf8`](#utf8-characters-in-text) | `import utf8` | Counting, splitting, decoding, and checking UTF-8 text | 111 |
 
 The only dependency between modules is `template` → `json`.
 
@@ -1015,6 +1017,73 @@ a b+c
 100%
 a%20b%26c%3Dd%2F%C3%A9~
 /search?q=rw%20%26%20go
+```
+
+---
+
+## utf8: characters in text
+
+```rw
+import utf8
+```
+
+A `string` is a sequence of bytes, and `len(s)` and `s[i]` count bytes. This module finds the characters (code points) of UTF-8 text in it. A code point is an `int`, as for `chr`; a character is a `string` of one or more bytes.
+
+### Functions
+
+| Function | Returns |
+|---|---|
+| `count(s: string) -> int` | the number of characters |
+| `chars(s: string) -> List[string]` | the characters. Joined, they give `s` again |
+| `codepoints(s: string) -> List[int]` | the code points |
+| `from_codepoints(cps: List[int]) -> string` | the text of these code points. An invalid one becomes U+FFFD |
+| `decode(s: string, i: int) -> tuple[int, int]` | the code point that starts at byte `i`, and its length in bytes. `(0xFFFD, 0)` if `i` is outside `s` |
+| `valid(s: string) -> bool` | whether all of `s` is valid UTF-8. Use it to check input from outside |
+
+Nothing here fails: a byte that is not part of valid UTF-8 counts as one character, with the code point U+FFFD and the length 1. Something that looks like one character can be several code points, such as `e` followed by a combining accent; the module does not group them.
+
+### Example
+
+```rw
+import utf8
+
+# Cut `s` to at most `width` characters, without cutting one in half.
+def shorten(s: string, width: int) -> string:
+    if utf8.count(s) <= width:
+        return s
+    return str_join(utf8.chars(s)[:width - 1], "") + "…"
+
+def main() -> int:
+    s = "aé日😀"
+    print(f"{len(s)} bytes, {utf8.count(s)} characters")
+    for c in utf8.chars(s):
+        cp, size = utf8.decode(c, 0)
+        print(f"{c} {cp} {size}")
+    print(utf8.codepoints(s))
+    print(utf8.from_codepoints([114, 119, 0x1F600]))
+    print(shorten("こんにちは、世界", 6))
+    print(shorten("short", 6))
+
+    broken = "a" + str_from_byte(0xFF) + "b"
+    print(f"{utf8.valid(s)} {utf8.valid(broken)}")
+    print(utf8.codepoints(broken))
+    return 0
+```
+
+Output:
+
+```text
+10 bytes, 4 characters
+a 97 1
+é 233 2
+日 26085 3
+😀 128512 4
+[97, 233, 26085, 128512]
+rw😀
+こんにちは…
+short
+true false
+[97, 65533, 98]
 ```
 
 ---

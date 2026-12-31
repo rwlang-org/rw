@@ -2,7 +2,7 @@
 
 rw の標準ライブラリは `stdlib/` に置かれた rw のソースファイルです。C ランタイムに組み込まれた builtin（`read`、`str_find`、`fs_kind` など）とは別物で、ユーザーのプログラムと同じ言語で書かれ、同じようにコンパイルされます。この文書は各モジュールの公開 API・エラー時の挙動・使用例をまとめたものです。記述は `stdlib/*.rw` のコードに基づいています。
 
-各モジュールの設計意図は `docs/specs/` の仕様書（54, 58, 59, 60, 61, 62, 66）にあります。
+各モジュールの設計意図は `docs/specs/` の仕様書（54, 58, 59, 60, 61, 62, 66, 111）にあります。
 
 ## 目次
 
@@ -17,6 +17,7 @@ rw の標準ライブラリは `stdlib/` に置かれた rw のソースファ�
 - [process: 子プロセス](#process-子プロセス)
 - [template: Mustache 風テンプレート](#template-mustache-風テンプレート)
 - [url: パーセントエンコーディングとクエリ文字列](#url-パーセントエンコーディングとクエリ文字列)
+- [utf8: テキストの文字](#utf8-テキストの文字)
 - [ライブラリの例: Web フレームワーク](#ライブラリの例-web-フレームワーク)
 - [標準ライブラリにモジュールを追加する](#標準ライブラリにモジュールを追加する)
 
@@ -32,6 +33,7 @@ rw の標準ライブラリは `stdlib/` に置かれた rw のソースファ�
 | [`process`](#process-子プロセス) | `import process` | 子プロセスの起動、入出力、終了待ち、シグナル送信 | 61 |
 | [`template`](#template-mustache-風テンプレート) | `import template` | `json.Value` を入力とする Mustache 風テンプレート | 66 |
 | [`url`](#url-パーセントエンコーディングとクエリ文字列) | `import url` | パーセントエンコード／デコード、クエリ文字列の解析 | 62 |
+| [`utf8`](#utf8-テキストの文字) | `import utf8` | UTF-8 テキストの文字数、分割、デコード、検査 | 111 |
 
 モジュール間の依存は `template` → `json` の 1 本だけです。
 
@@ -1015,6 +1017,73 @@ a b+c
 100%
 a%20b%26c%3Dd%2F%C3%A9~
 /search?q=rw%20%26%20go
+```
+
+---
+
+## utf8: テキストの文字
+
+```rw
+import utf8
+```
+
+`string` はバイト列で、`len(s)` や `s[i]` はバイト単位です。このモジュールは、その中の UTF-8 テキストを文字（コードポイント）ごとに扱います。コードポイントは `chr` と同じく `int`、文字は 1 バイト以上の `string` で表します。
+
+### 関数
+
+| 関数 | 戻り値 |
+|---|---|
+| `count(s: string) -> int` | 文字数 |
+| `chars(s: string) -> List[string]` | 文字のリスト。つなげると `s` に戻ります |
+| `codepoints(s: string) -> List[int]` | コードポイントのリスト |
+| `from_codepoints(cps: List[int]) -> string` | コードポイントの並びを表すテキスト。不正な値は U+FFFD になります |
+| `decode(s: string, i: int) -> tuple[int, int]` | バイト位置 `i` から始まるコードポイントと、そのバイト数。`i` が範囲外なら `(0xFFFD, 0)` |
+| `valid(s: string) -> bool` | `s` 全体が正しい UTF-8 かどうか。外から来た入力の検査に使います |
+
+失敗する関数はありません。正しい UTF-8 の一部でないバイトは、コードポイント U+FFFD、長さ 1 の 1 文字として数えます。`e` と結合アクセントのように、1 文字に見えても複数のコードポイントからなるものはまとめません。
+
+### 例
+
+```rw
+import utf8
+
+# Cut `s` to at most `width` characters, without cutting one in half.
+def shorten(s: string, width: int) -> string:
+    if utf8.count(s) <= width:
+        return s
+    return str_join(utf8.chars(s)[:width - 1], "") + "…"
+
+def main() -> int:
+    s = "aé日😀"
+    print(f"{len(s)} bytes, {utf8.count(s)} characters")
+    for c in utf8.chars(s):
+        cp, size = utf8.decode(c, 0)
+        print(f"{c} {cp} {size}")
+    print(utf8.codepoints(s))
+    print(utf8.from_codepoints([114, 119, 0x1F600]))
+    print(shorten("こんにちは、世界", 6))
+    print(shorten("short", 6))
+
+    broken = "a" + str_from_byte(0xFF) + "b"
+    print(f"{utf8.valid(s)} {utf8.valid(broken)}")
+    print(utf8.codepoints(broken))
+    return 0
+```
+
+出力:
+
+```text
+10 bytes, 4 characters
+a 97 1
+é 233 2
+日 26085 3
+😀 128512 4
+[97, 233, 26085, 128512]
+rw😀
+こんにちは…
+short
+true false
+[97, 65533, 98]
 ```
 
 ---

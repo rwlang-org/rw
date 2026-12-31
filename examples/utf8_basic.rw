@@ -1,0 +1,25 @@
+# Characters in UTF-8 text (spec 111). A string is bytes; utf8 finds the code
+# points in it.
+import utf8
+
+# Cut `s` to at most `width` characters, without cutting one in half.
+def shorten(s: string, width: int) -> string:
+    if utf8.count(s) <= width:
+        return s
+    return str_join(utf8.chars(s)[:width - 1], "") + "…"
+
+def main() -> int:
+    s = "aé日😀"
+    print(f"{len(s)} bytes, {utf8.count(s)} characters")
+    for c in utf8.chars(s):
+        cp, size = utf8.decode(c, 0)
+        print(f"{c} {cp} {size}")
+    print(utf8.codepoints(s))
+    print(utf8.from_codepoints([114, 119, 0x1F600]))
+    print(shorten("こんにちは、世界", 6))
+    print(shorten("short", 6))
+
+    broken = "a" + str_from_byte(0xFF) + "b"
+    print(f"{utf8.valid(s)} {utf8.valid(broken)}")
+    print(utf8.codepoints(broken))
+    return 0
