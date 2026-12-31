@@ -158,19 +158,23 @@ select_case   = "chan_recv" "(" expr ")" [ "as" IDENT ]
               | "timeout" "(" expr ")"
               | "_" ;
 
-return        = "return" [ exprs ] NEWLINE ;
+return        = "return" ( [ exprs ] NEWLINE | match_value ) ;
 assert        = "assert" expr [ "," expr ] NEWLINE ;
 defer         = "defer" expr NEWLINE ;
 break         = "break" NEWLINE ;
 continue      = "continue" NEWLINE ;
 pass          = "pass" NEWLINE ;
 
-variable      = IDENT ":" type "=" expr NEWLINE ;
-assignment    = postfix assign_op expr NEWLINE ;
-assign_op     = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" ;
+variable      = IDENT ":" type "=" value ;
+assignment    = postfix ( "=" value | compound_op expr NEWLINE ) ;
+compound_op   = "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" ;
 unpacking     = IDENT "," names "=" exprs NEWLINE ;
 call          = expr NEWLINE ;
 exprs         = expr { "," expr } ;
+
+value         = expr NEWLINE | match_value ;
+match_value   = "match" expr ":" NEWLINE INDENT value_arm { value_arm } DEDENT ;
+value_arm     = "case" pattern ":" ( exprs NEWLINE | return | break | continue | block ) ;
 ```
 
 ### Patterns

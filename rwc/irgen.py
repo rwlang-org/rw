@@ -643,6 +643,11 @@ class IRGen:
         if isinstance(stmt, A.ValueMatch):
             self._emit_value_match(stmt, ctx)
             return
+        if isinstance(stmt, A.Yield):
+            v = self._emit_expr(stmt.value, ctx)
+            if self.sema.expr_types[id(stmt.value)] is not T.VOID:
+                b.store(v, ctx.value_slots[-1])
+            return
         if isinstance(stmt, A.SelectStmt):
             self._emit_select(stmt, ctx)
             return
@@ -1747,6 +1752,13 @@ class IRGen:
             return ctx.builder.insert_value(tagged, v, 1)
         if isinstance(expr, A.IfExpr):
             return self._emit_if_expr(expr, ctx)
+        if isinstance(expr, A.MatchExpr):
+            ty = self.sema.expr_types[id(expr)]
+            slot = None if ty is T.VOID else ctx.alloca(llvm_type_of(ty), name="match.value")
+            ctx.value_slots.append(slot)
+            self._emit_stmt(expr.match, ctx)
+            ctx.value_slots.pop()
+            return b.load(slot) if slot is not None else ir.Constant(I64, ir.Undefined)
         if isinstance(expr, A.FormatExpr):
             return self._emit_format(expr, ctx)
         raise RuntimeError(f"unsupported expr: {type(expr).__name__}")
@@ -2972,6 +2984,9 @@ class FunctionCtx:
         # Stack of enclosing loops as (cond_bb, end_bb); continue -> cond_bb,
         # break -> end_bb. Pushed/popped around each While body emission.
         self.loop_stack: list = []
+        # Where the arms of the enclosing match expressions put their value;
+        # None if no arm has one (spec 110).
+        self.value_slots: List[Optional[ir.Value]] = []
         # Pending cleanups (spec 47), innermost last: ("defer", stmt, depth)
         # or ("with", (value, type), depth), where depth is len(loop_stack)
         # when pushed. Emitted before return / break / continue leaves them.

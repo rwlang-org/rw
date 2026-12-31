@@ -150,6 +150,13 @@ class _ClosureCtx:
 
 
 @dataclass
+class _MatchValue:
+    """A match expression whose arms are being checked (spec 110)."""
+    loops: int                      # how many loops were open around it
+    type: Optional[T.Type] = None   # of the first arm that has a value
+
+
+@dataclass
 class _Frame:
     """A function or closure body being checked: the locals it declares
     (name, line, col) and the names read in it, for the unused-variable
@@ -507,6 +514,7 @@ class Sema:
         self._impls: List[Tuple[Optional[str], A.ImplDef, T.Trait, T.Type]] = []
         # Function / closure bodies being checked, innermost last (spec 73).
         self._frames: List[_Frame] = []
+        self._match_values: List[_MatchValue] = []
         # Type aliases (name -> resolved concrete Type), one map per module, with
         # the imported ones (spec 100); `type_alias_map` is the current one.
         self._aliases_by_module: Dict[Optional[str], Dict[str, T.Type]] = {}
@@ -1773,6 +1781,9 @@ class Sema:
             if isinstance(s, A.Defer) and not top:
                 raise CompileError(Diagnostic(self.filename, s.line, s.col, 5,
                                               "defer is only allowed at the top level of a function"))
+            value = getattr(s, "value", None)
+            if isinstance(value, A.MatchExpr):
+                self._reject_nested_defer([value.match], False)
             for attr in ("then_body", "else_body", "body", "some_block", "none_block",
                          "ok_block", "err_block", "update"):
                 inner = getattr(s, attr, None)
@@ -2005,7 +2016,8 @@ class Sema:
         ctx = _ClosureCtx(set(candidates), set())
         self._closure_stack.append(ctx)
         self._frames.append(_Frame())
-        saved_loops, saved_defer = self._loops, self._in_defer
+        saved_loops, saved_defer, saved_values = self._loops, self._in_defer, self._match_values
+        self._match_values = []
         self._loops = []   # break / continue do not cross into a closure
         self._in_defer = 0
         try:
@@ -2013,7 +2025,7 @@ class Sema:
             ended = self._check_block(synth, body, inner, ret)
         finally:
             self._closure_stack.pop()
-            self._loops, self._in_defer = saved_loops, saved_defer
+            self._loops, self._in_defer, self._match_values = saved_loops, saved_defer, saved_values
         self._pop_frame()
         if ret is not T.VOID and not ended:
             raise CompileError(Diagnostic(self.filename, line, col, max(1, len(label)),
@@ -2409,7 +2421,7 @@ class Sema:
                     "`break` used outside of a loop",
                 ))
             self._loops[-1] = True
-            return False
+            return self._leaves_match_value()
 
         if isinstance(stmt, A.Continue):
             if not self._loops:
@@ -2417,7 +2429,10 @@ class Sema:
                     self.filename, stmt.line, stmt.col, 8,
                     "`continue` used outside of a loop",
                 ))
-            return False
+            return self._leaves_match_value()
+
+        if isinstance(stmt, A.Yield):
+            return self._check_yield(fn, stmt, locals_)
 
         if isinstance(stmt, A.Assert):
             cond_ty = self._check_expr(fn, stmt.cond, locals_)
@@ -2539,6 +2554,8 @@ class Sema:
             # `x: u8 = 1 + 2`: the literals take the expected integer type (spec 80).
             self._hint_expected(expr.left, expected, locals_)
             self._hint_expected(expr.right, expected, locals_)
+        elif isinstance(expr, A.MatchExpr):
+            self._type_hints[id(expr)] = expected
         elif isinstance(expr, A.IfExpr):
             self._hint_expected(expr.then, expected, locals_)
             self._hint_expected(expr.els, expected, locals_)
@@ -2939,6 +2956,8 @@ class Sema:
             return self._check_variant(fn, expr, locals_)
         if isinstance(expr, A.FormatExpr):
             return self._check_format(fn, expr, locals_)
+        if isinstance(expr, A.MatchExpr):
+            return self._check_match_expr(fn, expr, locals_)
         if isinstance(expr, A.IfExpr):
             ct = self._check_expr(fn, expr.cond, locals_)
             if ct is not T.BOOL:
@@ -3690,6 +3709,13 @@ class Sema:
             else:
                 rows.append(("any",))
         missing = _missing_case([[r] for r in rows], [tt])
+        if missing is not None and stmt.gives_value:
+            raise CompileError(Diagnostic(
+                self.filename, stmt.line, stmt.col, 5,
+                "this match has no value for " + (f"some `{tt}` values" if set(missing[0]) <= set("_(), ")
+                                                  else f"`{missing[0]}`"),
+                help="add a `case _:` arm, or a `case` for the missing values",
+            ))
         if missing is not None and not self._in_stdlib():
             self.result.warnings.append(Diagnostic(
                 self.filename, stmt.line, stmt.col, 5,
@@ -3700,6 +3726,49 @@ class Sema:
                 code="non-exhaustive-match",
             ))
         return missing is None and all_return
+
+    def _leaves_match_value(self) -> bool:
+        """Whether `break` / `continue` here ends an arm of a match expression,
+        so that the arm needs no value."""
+        return bool(self._match_values) and self._match_values[-1].loops == len(self._loops)
+
+    def _check_match_expr(self, fn: A.FuncDef, expr: A.MatchExpr, locals_: Dict[str, T.Type]) -> T.Type:
+        """`x = match e:` (spec 110): each arm gives a value of one type, or
+        leaves in another way."""
+        sig = self.result.functions[(self.current_module, fn.name)]
+        ctx = _MatchValue(len(self._loops), self._type_hints.get(id(expr)))
+        errors = len(self._errors)
+        self._match_values.append(ctx)
+        try:
+            ended = self._check_stmt(fn, expr.match, dict(locals_), T.NEVER if sig.never else sig.return_type)
+        finally:
+            self._match_values.pop()
+        if len(self._errors) > errors:
+            # Already reported; a message with ERROR_NAME is not shown.
+            raise CompileError(Diagnostic(self.filename, expr.line, expr.col, 5, T.ERROR_NAME))
+        if not ended:
+            raise CompileError(Diagnostic(
+                self.filename, expr.line, expr.col, 5, "a case of this match gives no value",
+                help="the last line of each `case` must be a value, `return`, `break`, `continue`, "
+                     "or a call that does not come back",
+            ))
+        return ctx.type or T.VOID
+
+    def _check_yield(self, fn: A.FuncDef, stmt: A.Yield, locals_: Dict[str, T.Type]) -> bool:
+        ctx = self._match_values[-1]
+        ty = (self._check_expr(fn, stmt.value, locals_) if ctx.type is None
+              else self._check_expr_expect(fn, stmt.value, locals_, ctx.type))
+        if ty is T.VOID:
+            return self._never_returns(stmt.value)
+        if ctx.type is None:
+            ctx.type = ty
+        if ty != ctx.type:
+            raise CompileError(Diagnostic(
+                self.filename, stmt.line, stmt.col, 1,
+                f"this case of the match has type `{ty}`, expected `{ctx.type}`",
+                help=conversion_hint(ctx.type, ty),
+            ))
+        return True
 
     def _check_select(self, fn: A.FuncDef, stmt: A.SelectStmt,
                       locals_: Dict[str, T.Type], ret_ty: T.Type) -> bool:

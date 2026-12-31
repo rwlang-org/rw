@@ -33,6 +33,9 @@ class _Desugarer:
         return out
 
     def _stmt(self, s: A.Stmt) -> List[A.Stmt]:
+        value = getattr(s, "value", None)
+        if isinstance(value, A.MatchExpr):
+            self._stmt(value.match)   # lowers the blocks of its arms in place
         if isinstance(s, A.For):
             return self._lower_for(s)
         if isinstance(s, A.If):
