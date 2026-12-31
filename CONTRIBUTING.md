@@ -48,6 +48,19 @@ To run just a single test file:
 uv run pytest tests/test_irgen.py -v
 ```
 
+### Property tests
+
+`tests/test_property.py` feeds random text and damaged programs to the front
+end: whatever the input, it must return a result or a diagnostic. A normal run
+uses a small fixed set. After changing the lexer or the parser, search further:
+
+```sh
+RW_FUZZ_EXAMPLES=20000 uv run pytest tests/test_property.py
+```
+
+The `fuzz` workflow does this every week. When it finds something, add the
+input it prints as an ordinary test next to the fix.
+
 ### Benchmarks
 
 `tests/bench/` has small programs that measure run time; the runner also

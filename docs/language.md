@@ -45,7 +45,7 @@ def main() -> int:
     return 0
 ```
 
-Only six kinds of items may appear at the top level of a module. `import`s
+Only seven kinds of items may appear at the top level of a module. `import`s
 come before everything else.
 
 | Item | Example |
@@ -56,6 +56,7 @@ come before everything else.
 | record | `class Point:` |
 | enum | `enum Color:` |
 | function | `def add(a: int, b: int) -> int:` |
+| C function | `extern "c" def abs(n: i32) -> i32` |
 
 Statements (assignments, expressions) cannot appear at the top level. There
 are no mutable global variables.
@@ -129,6 +130,9 @@ of 4 or more is an error.
 
 ## 2. Lexical structure
 
+The complete grammar, in EBNF, is in
+[spec 02](specs/02-syntax-and-types.md); this chapter explains the tokens.
+
 ### 2.1 Comments and lines
 
 - Source is UTF-8 text.
@@ -149,7 +153,7 @@ the block.
 - Any indentation width works, but lines in one block must line up. A
   dedent that matches no enclosing depth is an error.
 - Mixing tabs and spaces in one line's indentation is an error.
-- A block cannot be empty. There is no `pass`.
+- A block cannot be empty; write `pass` ([4.9](#49-break--continue--pass)).
 
 ### 2.3 Identifiers
 
@@ -176,7 +180,7 @@ These names are not keywords, but have a special meaning in certain positions.
 
 | Name | Where it is special |
 |---|---|
-| `Dict`, `Callable`, `Channel`, `tuple` / `Tuple` | in type position, followed by `[` |
+| `Dict`, `Callable`, `Channel`, `ptr`, `tuple` / `Tuple` | in type position, followed by `[` |
 | `Mutex` | as a type name |
 | `Never` | as the return type of a function ([4.1](#41-functions)) |
 | `range` | only in a `for x in range(...)` header |
@@ -295,11 +299,11 @@ Details: [spec 34](specs/34-fstrings.md), [spec 92](specs/92-format-specs.md),
 ```
 +  -  *  /  %  &  |  ^  ~  <<  >>
 == !=  <  <=  >  >=
-=  +=  -=  *=  /=  %=  &=  |=  ^=
+=  +=  -=  *=  /=  %=  &=  |=  ^=  <<=  >>=
 (  )  [  ]  {  }  ,  :  .  ->  ?
 ```
 
-There is no `**`, `//`, `<<=`, `>>=`, `++`, `--`, or `!`.
+There is no `**`, `//`, `++`, `--`, or `!`.
 
 ---
 
