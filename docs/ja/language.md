@@ -1183,6 +1183,29 @@ def describe(r: Result[int, Option[string]]) -> string:
 [spec 75](../specs/75-match-exhaustiveness.md)、[spec 77](../specs/77-enums.md)、
 [spec 87](../specs/87-enum-payloads.md)
 
+**値としての `match`**
+
+```rw
+def parse(s: string) -> Result[int, string]:
+    n = match str_to_int(s):
+        case Some(v): v
+        case None: return Err("not a number: " + s)
+    return match n:
+        case 0: Err("zero")
+        case _:
+            half = n / 2
+            Ok(half)
+```
+
+- `=` と `return` の後でだけ、`match` は値になります。
+- `case` の値は、同じ行に書くか、ブロックの最後の行に書きます。すべての `case` が
+  同じ型でなければなりません。
+- `case` は `return`、`break`、`continue`、または `panic(...)` のように戻らない
+  呼び出しで抜けることもできます。
+- すべての値を網羅する必要があります。漏れは警告ではなくエラーです。
+
+詳細: [spec 110](../specs/110-match-values.md)
+
 ### 4.11 assert
 
 ```rw
@@ -1519,6 +1542,7 @@ if ext not in ["png", "jpg"] and "/" in path:
 評価します。評価されるのは選ばれた側だけです。両方の枝は同じ型でなければ
 ならず、それが式全体の型になります。右結合なので
 `a if p else b if q else c` は `a if p else (b if q else c)` です。
+場合が 3 つ以上あるなら、`match` を値として使えます（[4.10](#410-match)）。
 
 詳細: [spec 14](../specs/14-ternary-expr.md)
 
@@ -2340,7 +2364,7 @@ def test_add() -> void:
 | ファイバーとスケジューラ | [05](../specs/05-fibers.md), [06](../specs/06-scheduler-mn.md), [19](../specs/19-fiber-lifecycle.md), [23](../specs/23-preemption.md), [24](../specs/24-park-after-save.md) |
 | 文字列と Bytes | [07](../specs/07-string-builtins.md), [08](../specs/08-bytes-type.md), [18](../specs/18-string-search.md), [28](../specs/28-string-builtins.md), [55](../specs/55-string-extras.md), [94](../specs/94-bytes-operations.md) |
 | コレクション | [09](../specs/09-list-type.md), [22](../specs/22-generic-list.md), [29](../specs/29-list-syntax.md), [31](../specs/31-dict.md), [36](../specs/36-dict-literals.md), [37](../specs/37-tuples.md), [90](../specs/90-dict-keys.md), [102](../specs/102-list-comprehensions.md) |
-| Option / Result / match | [10](../specs/10-option-type.md), [11](../specs/11-result-type.md), [30](../specs/30-generic-option-result.md), [38](../specs/38-value-match.md), [74](../specs/74-tuple-patterns.md), [75](../specs/75-match-exhaustiveness.md), [77](../specs/77-enums.md), [79](../specs/79-error-handling.md), [87](../specs/87-enum-payloads.md), [96](../specs/96-if-case-unwrap.md) |
+| Option / Result / match | [10](../specs/10-option-type.md), [11](../specs/11-result-type.md), [30](../specs/30-generic-option-result.md), [38](../specs/38-value-match.md), [74](../specs/74-tuple-patterns.md), [75](../specs/75-match-exhaustiveness.md), [77](../specs/77-enums.md), [79](../specs/79-error-handling.md), [87](../specs/87-enum-payloads.md), [96](../specs/96-if-case-unwrap.md), [110](../specs/110-match-values.md) |
 | 構文 | [13](../specs/13-for-range-loop.md), [14](../specs/14-ternary-expr.md), [27](../specs/27-compound-assignment.md), [32](../specs/32-local-inference.md), [34](../specs/34-fstrings.md), [35](../specs/35-constants.md), [41](../specs/41-default-keyword-args.md), [47](../specs/47-with-defer.md), [85](../specs/85-multi-line-brackets.md), [89](../specs/89-in-operator.md), [91](../specs/91-for-unpacking.md), [92](../specs/92-format-specs.md), [93](../specs/93-string-literals.md), [95](../specs/95-panic-never.md), [97](../specs/97-constant-expressions.md), [99](../specs/99-iterators.md), [101](../specs/101-small-syntax.md) |
 | レコード・関数値・クロージャ・ジェネリクス | [20](../specs/20-records.md), [21](../specs/21-function-values.md), [33](../specs/33-methods.md), [71](../specs/71-closures.md), [98](../specs/98-record-extras.md), [108](../specs/108-generic-functions.md), [109](../specs/109-traits.md) |
 | 変換と演算 | [26](../specs/26-conversions.md), [42](../specs/42-checked-division.md), [80](../specs/80-sized-integers.md), [83](../specs/83-overflow-arithmetic.md), [88](../specs/88-structural-equality.md) |

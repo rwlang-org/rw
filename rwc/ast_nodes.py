@@ -373,7 +373,7 @@ class ConstValue:
 
 Expr = Union[
     IntLit, FloatLit, BoolLit, StringLit, BytesLit, Name,
-    UnaryOp, BinOp, IfExpr, Call, SpawnExpr, AwaitExpr, TryExpr,
+    UnaryOp, BinOp, IfExpr, "MatchExpr", Call, SpawnExpr, AwaitExpr, TryExpr,
     SomeExpr, NoneExpr,
     OkExpr, ErrExpr,
     FieldAccess, CallValue, ListLit, Index, Slice, DictLit, TupleLit, KeywordArg, Lambda, FormatExpr,
@@ -553,6 +553,26 @@ class ValueMatch:
     line: int
     col: int
     header: str = "match"
+    # The match of a MatchExpr: a missing case is then an error (spec 110).
+    gives_value: bool = False
+
+
+@dataclass
+class MatchExpr:
+    """`match e:` where a value is expected (spec 110). Every arm ends with a
+    Yield, or leaves the match in another way."""
+    match: Union[ValueMatch, MatchStmt]
+    line: int
+    col: int
+
+
+@dataclass
+class Yield:
+    """The last line of an arm of a MatchExpr: its value. Not a statement of
+    the language."""
+    value: "Expr"
+    line: int
+    col: int
 
 
 @dataclass
@@ -640,7 +660,7 @@ class LocalFunc:
 
 Stmt = Union[
     VarDecl, Assign, ExprStmt, Return, If, While, For, MatchStmt, Break, Continue, Assert,
-    FieldAssign, ForEach, IndexAssign, TupleAssign, ValueMatch, SelectStmt, Defer, With, LocalFunc,
+    FieldAssign, ForEach, IndexAssign, TupleAssign, ValueMatch, SelectStmt, Defer, With, LocalFunc, Yield,
     CompAppend,
 ]
 

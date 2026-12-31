@@ -719,6 +719,8 @@ class Parser:
         if self.cur.kind == TokenKind.NEWLINE:
             self.eat(TokenKind.NEWLINE)
             return A.Return(None, kw.line, kw.col)
+        if self.cur.kind == TokenKind.KW_MATCH:
+            return A.Return(self._parse_value(), kw.line, kw.col)
         expr = self._parse_expr_or_tuple()
         self.eat(TokenKind.NEWLINE)
         return A.Return(expr, kw.line, kw.col)
@@ -870,7 +872,34 @@ class Parser:
             step = A.IntLit(1, kw.line, kw.col)
         return start, stop, step
 
-    def parse_match(self) -> A.Stmt:
+    def _parse_value(self) -> A.Expr:
+        """What stands after `=` or `return`, to the end of the line, or a
+        `match` with a value for each case (spec 110)."""
+        if self.cur.kind != TokenKind.KW_MATCH:
+            value = self.parse_expr()
+            self.eat(TokenKind.NEWLINE)
+            return value
+        t = self.cur
+        m = self.parse_match(gives_value=True)
+        return A.MatchExpr(m, t.line, t.col)
+
+    def _parse_arm_value(self) -> List[A.Stmt]:
+        """The body of an arm of a MatchExpr, on the same line or as a block."""
+        if self.cur.kind in (TokenKind.KW_RETURN, TokenKind.KW_BREAK, TokenKind.KW_CONTINUE):
+            return [self.parse_stmt()]
+        if self.cur.kind != TokenKind.NEWLINE:
+            t = self.cur
+            value = self._parse_expr_or_tuple()
+            self.eat(TokenKind.NEWLINE)
+            return [A.Yield(value, t.line, t.col)]
+        self.eat(TokenKind.NEWLINE)
+        body = self.parse_block()
+        if body and isinstance(body[-1], A.ExprStmt):
+            last = body[-1]
+            body[-1] = A.Yield(last.expr, last.line, last.col)
+        return body
+
+    def parse_match(self, gives_value: bool = False) -> Union[A.ValueMatch, A.MatchStmt]:
         kw = self.eat(TokenKind.KW_MATCH)
         target = self.parse_expr()
         self.eat(TokenKind.COLON, "':' after match target")
@@ -879,7 +908,7 @@ class Parser:
         # block. We can't use parse_block here because parse_block calls
         # parse_stmt on each line and `case` is not a statement.
         self.eat(TokenKind.INDENT, "indented match body")
-        m = self._parse_value_match(kw, target)
+        m = self._parse_value_match(kw, target, gives_value)
         return self._as_match_stmt(m) or m
 
     @staticmethod
@@ -989,7 +1018,7 @@ class Parser:
         TokenKind.RSHIFT_ASSIGN: ">>",
     }
 
-    def _parse_value_match(self, kw: Token, target: A.Expr) -> A.ValueMatch:
+    def _parse_value_match(self, kw: Token, target: A.Expr, gives_value: bool) -> A.ValueMatch:
         """Arms with literal / `_` / binding patterns (spec 38); the match
         body's INDENT is already consumed."""
         arms: List[A.MatchArm] = []
@@ -999,11 +1028,14 @@ class Parser:
                 continue
             arm = self._parse_case_pattern()
             self.eat(TokenKind.COLON, "':' after case pattern")
-            self.eat(TokenKind.NEWLINE)
-            arm.body = self.parse_block()
+            if gives_value:
+                arm.body = self._parse_arm_value()
+            else:
+                self.eat(TokenKind.NEWLINE)
+                arm.body = self.parse_block()
             arms.append(arm)
         self.eat(TokenKind.DEDENT)
-        return A.ValueMatch(target, arms, kw.line, kw.col)
+        return A.ValueMatch(target, arms, kw.line, kw.col, gives_value=gives_value)
 
     def _parse_case_pattern(self) -> A.MatchArm:
         """`case` and its pattern, as an arm without a body."""
@@ -1113,15 +1145,13 @@ class Parser:
         self.eat(TokenKind.COLON)
         ty = self.parse_type()
         self.eat(TokenKind.ASSIGN, "'=' in variable declaration")
-        value = self.parse_expr()
-        self.eat(TokenKind.NEWLINE)
+        value = self._parse_value()
         return A.VarDecl(name_tok.value, ty, value, name_tok.line, name_tok.col)
 
     def parse_assign(self) -> A.Assign:
         name_tok = self.eat(TokenKind.IDENT)
         self.eat(TokenKind.ASSIGN)
-        value = self.parse_expr()
-        self.eat(TokenKind.NEWLINE)
+        value = self._parse_value()
         return A.Assign(name_tok.value, value, name_tok.line, name_tok.col)
 
     @classmethod
@@ -1180,8 +1210,7 @@ class Parser:
             if isinstance(expr, A.Index):
                 # `obj[k] = v`: sema accepts it for dicts only (spec 31).
                 self.i += 1  # consume '='
-                value = self.parse_expr()
-                self.eat(TokenKind.NEWLINE)
+                value = self._parse_value()
                 return A.IndexAssign(expr.obj, expr.index, value, expr.line, expr.col)
             if isinstance(expr, A.Slice):
                 raise ParserError(
@@ -1193,8 +1222,7 @@ class Parser:
                     "invalid assignment target", t.line, t.col, max(1, len(t.value)),
                 )
             self.i += 1  # consume '='
-            value = self.parse_expr()
-            self.eat(TokenKind.NEWLINE)
+            value = self._parse_value()
             return A.FieldAssign(expr.obj, expr.field, value, expr.line, expr.col)
         self.eat(TokenKind.NEWLINE)
         return A.ExprStmt(expr, t.line, t.col)
