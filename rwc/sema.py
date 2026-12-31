@@ -441,8 +441,9 @@ class _PhaseFailed(Exception):
 
 
 class Sema:
-    def __init__(self, program: LoadedProgram, filename: str) -> None:
+    def __init__(self, program: LoadedProgram, filename: str, require_main: bool = True) -> None:
         self.program = program
+        self._require_main = require_main
         self.filename = filename
         # The entry file; `filename` tracks the module currently being checked
         # so diagnostics from an imported module name that module's file.
@@ -879,18 +880,20 @@ class Sema:
         self._enter_module(None)
         with self._recovering():
             if (None, "main") not in self.result.functions:
-                line = self.program.root.functions[0].line if self.program.root.functions else 1
-                raise CompileError(Diagnostic(
-                    self.filename, line, 1, 1,
-                    "every rw program must define `def main() -> int`",
-                ))
-            main_sig = self.result.functions[(None, "main")]
-            if main_sig.params:
+                if self._require_main:
+                    raise CompileError(Diagnostic(
+                        self.filename, 1, 1, 1,
+                        "every rw program must define `def main() -> int`",
+                    ))
+                main_sig = None
+            else:
+                main_sig = self.result.functions[(None, "main")]
+            if main_sig is not None and main_sig.params:
                 raise CompileError(Diagnostic(
                     self.filename, main_sig.node.line, main_sig.node.col, 4,
                     "main must take no parameters",
                 ))
-            if main_sig.return_type is not T.INT:
+            if main_sig is not None and main_sig.return_type is not T.INT:
                 raise CompileError(Diagnostic(
                     self.filename, main_sig.node.line, main_sig.node.col, 4,
                     "main must return int",
@@ -3642,5 +3645,5 @@ def analyze(module: A.Module, filename: str = "<input>") -> SemaResult:
     return Sema(program, filename).analyze()
 
 
-def analyze_program(program: LoadedProgram, filename: str = "<input>") -> SemaResult:
-    return Sema(program, filename).analyze()
+def analyze_program(program: LoadedProgram, filename: str = "<input>", require_main: bool = True) -> SemaResult:
+    return Sema(program, filename, require_main).analyze()

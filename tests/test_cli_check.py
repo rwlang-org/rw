@@ -58,3 +58,36 @@ def test_multiple_files_keep_going(tmp_path):
 def test_examples_check():
     r = _check("-q", "examples/web_app.rw")
     assert r.returncode == 0, r.stderr
+
+
+def test_library_without_main(tmp_path):
+    rw = tmp_path / "lib.rw"
+    rw.write_text("# a library\n\ndef twice(n: int) -> int:\n    return n * 2\n")
+    r = _check(str(rw))
+    assert (r.returncode, r.stdout) == (0, f"{rw}: ok\n"), r.stderr
+    build = subprocess.run([sys.executable, "-m", "rwc.cli", "build", str(rw)], capture_output=True, text=True, cwd=REPO)
+    assert build.returncode == 1
+    assert "every rw program must define" in build.stderr and "lib.rw:1:1" in build.stderr
+
+
+def test_library_body_and_a_wrong_main_are_checked(tmp_path):
+    rw = tmp_path / "lib.rw"
+    rw.write_text("def f() -> int:\n    return nope\n")
+    assert "undefined variable: nope" in _check(str(rw)).stderr
+    rw.write_text("def main(n: int) -> int:\n    return n\n")
+    assert "main must take no parameters" in _check(str(rw)).stderr
+
+
+def test_directory(tmp_path):
+    (tmp_path / "sub").mkdir()
+    for name in ("a.rw", "sub/b.rw"):
+        (tmp_path / name).write_text("def f() -> int:\n    return 1\n")
+    (tmp_path / "c.txt").write_text("not rw")
+    r = _check(str(tmp_path), str(tmp_path / "a.rw"))
+    assert r.returncode == 0
+    assert r.stdout == f"{tmp_path}/a.rw: ok\n{tmp_path}/sub/b.rw: ok\n"
+
+
+def test_whole_stdlib():
+    r = _check("-q", "stdlib")
+    assert r.returncode == 0, r.stderr

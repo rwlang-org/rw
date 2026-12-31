@@ -6,7 +6,7 @@ import argparse
 import difflib
 import sys
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from . import __version__
 from .diagnostics import WARNING_RULES, CompileError, Diagnostic, WarningPolicy
@@ -22,6 +22,15 @@ def _read_source(path: Path) -> str:
     except FileNotFoundError:
         print(f"error: no such file: {path}", file=sys.stderr)
         sys.exit(1)
+
+
+def _rw_files(paths: list[str]) -> list[Path]:
+    """The files in `paths`, and every `.rw` file under the directories in it."""
+    files: list[Path] = []
+    for name in paths:
+        path = Path(name)
+        files.extend(sorted(p for p in path.rglob("*.rw") if p.is_file()) if path.is_dir() else [path])
+    return list(dict.fromkeys(files))
 
 
 def _report(err: CompileError, source: str, src_path: Path) -> None:
@@ -124,8 +133,7 @@ def cmd_emit_ir(args: argparse.Namespace) -> int:
 def cmd_check(args: argparse.Namespace) -> int:
     """Type-check each file without generating code (spec 48)."""
     status = 0
-    for name in args.inputs:
-        src_path = Path(name)
+    for src_path in _rw_files(args.inputs):
         source = _read_source(src_path)
         try:
             check_source(source, filename=str(src_path), warnings=_warning_policy(args))
@@ -143,12 +151,9 @@ def cmd_fmt(args: argparse.Namespace) -> int:
     if args.paths == ["-"]:
         files = [Path("<stdin>")]
     else:
-        files = []
-        for name in args.paths:
-            path = Path(name)
-            files.extend(sorted(p for p in path.rglob("*.rw") if p.is_file()) if path.is_dir() else [path])
+        files = _rw_files(args.paths)
     status = 0
-    for path in dict.fromkeys(files):
+    for path in files:
         stdin = args.paths == ["-"]
         source = sys.stdin.read() if stdin else _read_source(path)
         try:
@@ -180,6 +185,46 @@ def cmd_test(args: argparse.Namespace) -> int:
 
     return run(args.paths, pattern=args.k, timeout=args.timeout, verbose=args.verbose, report_error=_report,
                link_libs=args.libs, link_dirs=args.lib_dirs)
+
+
+def _packages(action: Callable[[], None]) -> int:
+    from .manifest import FetchError
+    from .packages import PackageError
+
+    try:
+        action()
+    except CompileError as e:
+        _report(e, "", Path())
+        return 1
+    except FetchError as e:
+        print(f"error: the package {e}", file=sys.stderr)
+        return 1
+    except (PackageError, OSError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def cmd_add(args: argparse.Namespace) -> int:
+    """Add a git dependency (spec 107)."""
+    from . import packages
+
+    def action() -> None:
+        name, source = packages.add(Path("."), args.url, args.tag, args.rev, args.name)
+        print(f"added {name}: {source}")
+    return _packages(action)
+
+
+def cmd_remove(args: argparse.Namespace) -> int:
+    from . import packages
+
+    return _packages(lambda: packages.remove(Path("."), args.name))
+
+
+def cmd_fetch(args: argparse.Namespace) -> int:
+    from . import packages
+
+    return _packages(lambda: packages.fetch(Path("."), args.locked))
 
 
 def cmd_watch(args: argparse.Namespace) -> int:
@@ -272,7 +317,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_ir.set_defaults(func=cmd_emit_ir)
 
     p_check = sub.add_parser("check", help="type-check without generating code")
-    p_check.add_argument("inputs", nargs="+")
+    p_check.add_argument("inputs", nargs="+", metavar="PATH", help="files, or directories to search for .rw files")
     p_check.add_argument("-q", "--quiet", action="store_true", help="print nothing for files that pass")
     _add_warning_args(p_check)
     p_check.set_defaults(func=cmd_check)
@@ -303,6 +348,22 @@ def main(argv: Optional[list[str]] = None) -> int:
     _add_warning_args(p_watch)
     _add_link_args(p_watch)
     p_watch.set_defaults(func=cmd_watch)
+
+    p_add = sub.add_parser("add", help="add a dependency from a git repository to rw.toml")
+    p_add.add_argument("url", help="https://, ssh://, or file:// URL")
+    version = p_add.add_mutually_exclusive_group()
+    version.add_argument("--tag", default="", help="default: the newest X.Y.Z tag, else the current commit")
+    version.add_argument("--rev", default="", help="a full commit id")
+    p_add.add_argument("--name", default="", help="the name to import it by (default: its package name)")
+    p_add.set_defaults(func=cmd_add)
+
+    p_remove = sub.add_parser("remove", help="remove a dependency from rw.toml")
+    p_remove.add_argument("name")
+    p_remove.set_defaults(func=cmd_remove)
+
+    p_fetch = sub.add_parser("fetch", help="download the dependencies and update rw.lock")
+    p_fetch.add_argument("--locked", action="store_true", help="fail if rw.lock does not match rw.toml")
+    p_fetch.set_defaults(func=cmd_fetch)
 
     p_ast = sub.add_parser("emit-ast", help="print parsed AST")
     p_ast.add_argument("input")
