@@ -1,34 +1,7 @@
 """Recursive-descent parser for rw.
 
-Grammar (informal):
-
-    module    = { func_def }
-    func_def  = 'def' IDENT '(' [params] ')' '->' type ':' NEWLINE INDENT stmt+ DEDENT
-    params    = param { ',' param }
-    param     = IDENT ':' type
-    type      = 'int' | 'float' | 'bool' | 'string' | 'void' | 'Future' '[' type ']'
-
-    stmt      = var_decl | assign | return_stmt | if_stmt | while_stmt | expr_stmt
-    var_decl  = IDENT ':' type '=' expr NEWLINE
-    assign    = IDENT '=' expr NEWLINE
-    return    = 'return' [expr] NEWLINE
-    if_stmt   = 'if' expr ':' block ( 'elif' expr ':' block )* [ 'else' ':' block ]
-    while     = 'while' expr ':' block
-    expr_stmt = expr NEWLINE
-    block     = NEWLINE INDENT stmt+ DEDENT
-
-    expr      = ternary
-    ternary   = or_expr [ 'if' or_expr 'else' ternary ]   # right-assoc
-    or_expr   = and_expr ( 'or' and_expr )*
-    and_expr  = not_expr ( 'and' not_expr )*
-    not_expr  = 'not' not_expr | cmp_expr
-    cmp_expr  = add_expr ( CMPOP add_expr )?
-    add_expr  = mul_expr ( ('+'|'-') mul_expr )*
-    mul_expr  = unary  ( ('*'|'/'|'%') unary )*
-    unary     = '-' unary | 'await' unary | spawn_or_atom
-    spawn_or_atom = 'spawn' call | atom_postfix
-    atom_postfix  = atom { '(' arglist ')' }    # only IDENT may be followed by '(' (call)
-    atom      = INT | FLOAT | STRING | 'true' | 'false' | IDENT | '(' expr ')'
+The grammar is in docs/specs/02-syntax-and-types.md; tests/test_grammar.py checks
+that the two agree.
 """
 
 from __future__ import annotations

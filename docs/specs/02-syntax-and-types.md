@@ -1,125 +1,267 @@
-# rw Syntax and Type System
+# rw Syntax
 
-## Literals and primitive types
+The complete syntax of rw: how text becomes tokens, the grammar over those
+tokens, operator precedence, and the rules the grammar does not express.
+What programs *mean* is in the [language reference](../language.md).
 
-| Type | Literal examples | LLVM representation |
+`tests/test_grammar.py` reads the grammar below and compares it with the
+parser on the examples, the standard library, and damaged programs, so this
+document cannot drift from the implementation. A change of the syntax starts
+here.
+
+## Notation
+
+EBNF, over tokens:
+
+| Form | Meaning |
+|---|---|
+| `"def"` | the token written that way: a keyword, an operator, or an identifier with that name |
+| `IDENT` | a class of tokens (upper case), see [Lexical structure](#lexical-structure) |
+| `a b`, `a \| b` | a sequence, alternatives |
+| `[ a ]`, `{ a }`, `( a )` | optional, zero or more, grouping |
+
+## Lexical structure
+
+The source is UTF-8. The lexer always takes the longest token. Blanks and tabs
+between tokens mean nothing, except at the start of a line. In this section,
+quoted text and the character classes stand for characters, not tokens:
+
+```
+IDENT    = ( letter | "_" ) { letter | digit | "_" }        # and not a keyword
+INT      = decimal | "0x" hex | "0o" oct | "0b" bin         # the prefix in either case
+decimal  = digits                                           # no leading zeros, except in 0, 00, ...
+FLOAT    = digits "." digits [ exponent ] | digits exponent
+exponent = ( "e" | "E" ) [ "+" | "-" ] digits
+digits   = digit { [ "_" ] digit }                          # hex, oct, bin likewise
+STRING   = [ "r" ] text
+BYTES    = "b" text
+FSTRING  = "f" text
+text     = '"' chars on one line '"' | '"""' chars '"""'
+```
+
+- `letter` is any Unicode letter; `digit` is `0` to `9`.
+- Escapes in `STRING` and `FSTRING`: `\n \t \r \\ \" \0`, `\xNN` up to `7f`, and
+  `\u{N...}` with 1 to 6 hexadecimal digits. `BYTES` takes ASCII characters,
+  `\xNN` up to `ff`, and no `\u`. `r"..."` has no escapes. Any other `\` is an error.
+- A triple-quoted text that starts on the line after the opening quotes loses
+  that line break and the common indentation (spec 93).
+- `FSTRING` contains `{ expr }` or `{ expr : format }`; `{{` and `}}` stand for
+  braces. A placeholder stays on one line (specs 34 and 92).
+- A comment is `#` to the end of the line.
+
+### Keywords
+
+```
+def return if elif else while for in break continue match case
+assert with defer lambda and or not true false
+spawn await class enum type import from as extern
+void int float bool string Bytes List Option Result Future
+Some None Ok Err
+```
+
+`select`, `pass`, `self`, `tuple`, `Tuple`, `Dict`, `Channel`,
+`Callable`, `ptr`, `chan_recv`, `chan_send`, `timeout`, and `_` are identifiers
+that the grammar treats specially in one place each. So is `range`, by one of the
+[rules outside the grammar](#rules-outside-the-grammar).
+
+### Operators and punctuation
+
+```
++  -  *  /  %  &  |  ^  ~  <<  >>
+== !=  <  <=  >  >=
+=  +=  -=  *=  /=  %=  &=  |=  ^=  <<=  >>=
+(  )  [  ]  {  }  ,  :  .  ->  ?
+```
+
+### Lines and indentation
+
+- The end of a line gives `NEWLINE`. Blank lines and lines with only a comment
+  give no tokens at all.
+- Inside `()`, `[]`, and `{}`, line breaks and indentation are ignored
+  (spec 85). There is no `\` line continuation.
+- A line that starts deeper than the one before gives `INDENT` first. A line
+  that starts less deep gives a `DEDENT` for every level it leaves, and must
+  then line up with an enclosing level. The end of the file closes all levels.
+- The depth is the number of blanks or tabs. Using both in the indentation of
+  one line is an error.
+
+## Grammar
+
+### Modules and definitions
+
+```ebnf
+module        = { import } { definition } EOF ;
+import        = "import" module_name [ "as" IDENT ] NEWLINE
+              | "from" module_name "import" import_name { "," import_name } NEWLINE ;
+module_name   = IDENT [ "." IDENT ] ;
+import_name   = IDENT [ "as" IDENT ] ;
+
+definition    = function | extern | type_alias | constant | class | enum ;
+function      = "def" IDENT "(" [ params ] ")" "->" type ":" block ;
+params        = param { "," param } [ "," ] ;
+param         = IDENT ":" type [ "=" expr ] ;
+extern        = "extern" STRING "def" IDENT "(" [ params ] ")" "->" type [ "as" STRING ] NEWLINE ;
+type_alias    = "type" IDENT "=" type NEWLINE ;
+constant      = IDENT ":" type "=" expr NEWLINE ;
+
+class         = "class" IDENT ":" NEWLINE INDENT class_item { class_item } DEDENT ;
+class_item    = field | method | pass ;
+field         = IDENT ":" type [ "=" expr ] NEWLINE ;
+method        = "def" IDENT "(" [ method_params ] ")" "->" type ":" block ;
+method_params = "self" { "," param } [ "," ] | params ;
+
+enum          = "enum" IDENT ":" NEWLINE INDENT variant { variant } DEDENT ;
+variant       = IDENT [ "(" type { "," type } [ "," ] ")" ] NEWLINE ;
+```
+
+### Types
+
+```ebnf
+type          = "int" | "float" | "bool" | "string" | "Bytes" | "void"
+              | ( "List" | "Option" | "Future" | "Channel" | "ptr" ) "[" type "]"
+              | ( "Result" | "Dict" ) "[" type "," type [ "," ] "]"
+              | ( "tuple" | "Tuple" ) "[" type "," type { "," type } [ "," ] "]"
+              | "Callable" "[" "[" [ type { "," type } [ "," ] ] "]" "," type [ "," ] "]"
+              | IDENT [ "." IDENT ] ;
+```
+
+### Statements
+
+```ebnf
+block         = NEWLINE INDENT statement { statement } DEDENT ;
+statement     = function | if | while | for | match | select | with
+              | return | assert | defer | break | continue | pass
+              | variable | assignment | unpacking | call ;
+
+if            = "if" condition ":" block { "elif" condition ":" block } [ "else" ":" block ] ;
+while         = "while" condition ":" block ;
+condition     = expr | "case" pattern "=" expr ;
+for           = "for" names "in" expr ":" block ;
+names         = IDENT { "," IDENT } ;
+with          = "with" expr [ "as" IDENT ] ":" block ;
+
+match         = "match" expr ":" NEWLINE INDENT match_arm { match_arm } DEDENT ;
+match_arm     = "case" pattern ":" block ;
+select        = "select" ":" NEWLINE INDENT select_arm { select_arm } DEDENT ;
+select_arm    = "case" select_case ":" block ;
+select_case   = "chan_recv" "(" expr ")" [ "as" IDENT ]
+              | "chan_send" "(" expr "," expr ")"
+              | "timeout" "(" expr ")"
+              | "_" ;
+
+return        = "return" [ exprs ] NEWLINE ;
+assert        = "assert" expr [ "," expr ] NEWLINE ;
+defer         = "defer" expr NEWLINE ;
+break         = "break" NEWLINE ;
+continue      = "continue" NEWLINE ;
+pass          = "pass" NEWLINE ;
+
+variable      = IDENT ":" type "=" expr NEWLINE ;
+assignment    = postfix assign_op expr NEWLINE ;
+assign_op     = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" ;
+unpacking     = IDENT "," names "=" exprs NEWLINE ;
+call          = expr NEWLINE ;
+exprs         = expr { "," expr } ;
+```
+
+### Patterns
+
+```ebnf
+pattern       = IDENT
+              | tuple_pattern { "|" tuple_pattern }
+              | value_pattern { "|" value_pattern } ;
+subpattern    = IDENT | tuple_pattern | value_pattern ;
+tuple_pattern = "(" subpattern "," subpattern { "," subpattern } [ "," ] ")" ;
+value_pattern = [ "-" ] INT | STRING | "true" | "false"
+              | IDENT "." IDENT { "." IDENT } [ "(" subpattern { "," subpattern } [ "," ] ")" ]
+              | "None"
+              | ( "Some" | "Ok" | "Err" ) "(" subpattern [ "," ] ")" ;
+```
+
+A pattern that is just a name binds it; `_` matches anything.
+
+### Expressions
+
+```ebnf
+expr          = lambda | ternary ;
+lambda        = "lambda" [ names ] ":" expr ;
+ternary       = or [ "if" or "else" ternary ] ;
+or            = and { "or" and } ;
+and           = not { "and" not } ;
+not           = "not" not | comparison ;
+comparison    = bit_or [ compare_op bit_or ] ;
+compare_op    = "==" | "!=" | "<" | "<=" | ">" | ">=" | "in" | "not" "in" ;
+bit_or        = bit_xor { "|" bit_xor } ;
+bit_xor       = bit_and { "^" bit_and } ;
+bit_and       = shift { "&" shift } ;
+shift         = sum { ( "<<" | ">>" ) sum } ;
+sum           = product { ( "+" | "-" ) product } ;
+product       = unary { ( "*" | "/" | "%" ) unary } ;
+unary         = ( "-" | "~" | "await" ) unary
+              | "spawn" postfix
+              | ( "Some" | "Ok" | "Err" ) "(" expr ")"
+              | "None"
+              | postfix ;
+postfix       = atom { "(" [ args ] ")" | "[" expr "]" | "[" [ expr ] ":" [ expr ] "]" | "." IDENT | "?" } ;
+args          = arg { "," arg } [ "," ] ;
+arg           = [ IDENT "=" ] expr ;
+
+atom          = IDENT | INT | FLOAT | STRING | BYTES | FSTRING | "true" | "false"
+              | ( "int" | "float" ) "(" [ args ] ")"
+              | "(" expr ")"
+              | "(" expr "," expr { "," expr } [ "," ] ")"
+              | "[" [ expr { "," expr } [ "," ] ] "]"
+              | "[" expr "for" names "in" or [ "if" or ] "]"
+              | "{" [ entry { "," entry } [ "," ] ] "}" ;
+entry         = expr ":" expr ;
+```
+
+## Operator precedence
+
+From loosest to tightest. The grammar above says the same.
+
+| Level | Operators | Associativity |
 |---|---|---|
-| `int` | `42`, `-7`, `0` | `i64` |
-| `float` | `3.14`, `-0.5` | `double` |
-| `bool` | `true`, `false` | `i1` (`i8` in the function ABI) |
-| `string` | `"hello"` | `{i64 len, i8* ptr}` (immutable, not concatenable) |
-| `Future[T]` | no literal | `i8*` (opaque) |
+| 1 | `lambda ...: ...` | — |
+| 2 | `a if cond else b` | right |
+| 3 | `or` | left |
+| 4 | `and` | left |
+| 5 | `not` | prefix |
+| 6 | `==` `!=` `<` `<=` `>` `>=` `in` `not in` | none: `a < b < c` is an error |
+| 7 | `\|` | left |
+| 8 | `^` | left |
+| 9 | `&` | left |
+| 10 | `<<` `>>` | left |
+| 11 | `+` `-` | left |
+| 12 | `*` `/` `%` | left |
+| 13 | unary `-` `~`, `await`, `spawn` | prefix |
+| 14 | `f(...)`, `x[i]`, `x[a:b]`, `x.f`, `x?` | left |
 
-## Operators
+These are Python's levels, except that `await` is as tight as unary `-`.
 
-- Arithmetic: `+ - * / %` (only between operands of the same type)
-- Comparison: `== != < <= > >=`
-- Logical: `and`, `or`, `not`
-- Conditional expression (ternary): `then if cond else els` (lowest precedence, right-associative)
-- Assignment: `=` (reassignment is allowed, but the type is fixed)
+## Rules outside the grammar
 
-### Conditional expression (ternary operator)
+The parser also rejects these. They depend on more than the shape of the text,
+or have a clearer error message this way.
 
-The Python-compatible `then if cond else els`. `cond` is a `bool`; `then` and `els` must
-have the same type, which becomes the type of the whole expression (there is no implicit
-type promotion). Only the selected branch is evaluated.
-
-```python
-larger: int = a if a > b else b
-label: string = "even" if a % 2 == 0 else "odd"
-# right-associative: a if p else (b if q else c)
-sign: int = 1 if n > 0 else 0 if n == 0 else -1
-```
-
-See [`14-ternary-expr.md`](14-ternary-expr.md) for details.
-
-## Function definitions
-
-```python
-def add(a: int, b: int) -> int:
-    return a + b
-
-def greet(name: string) -> void:
-    print(name)
-```
-
-- Type annotations on arguments and return values are **mandatory**
-- No return value is written as `-> void`
-- Local variables also require type annotations:
-  ```python
-  x: int = 1 + 2
-  ```
-
-## Control flow
-
-```python
-if x > 0:
-    print("positive")
-elif x == 0:
-    print("zero")
-else:
-    print("negative")
-
-while i < 10:
-    i = i + 1
-```
-
-When choosing a value based on a condition, you can use a conditional expression (ternary
-operator) instead of a statement-level `if`/`else`:
-
-```python
-larger: int = a if a > b else b
-```
-
-A `for ... in range(...)` counting loop is also available (see
-[`13-for-range-loop.md`](13-for-range-loop.md)). The `for <var> in <list>` iterator form
-is not yet supported.
-
-## Async syntax
-
-```python
-def fetch(n: int) -> int:
-    return n * 2
-
-f: Future[int] = spawn fetch(21)
-result: int = await f
-print(result)
-```
-
-- `spawn expr` **runs a function call on a separate thread** and returns a `Future[T]`
-- `await expr` waits for the `Future[T]` to complete and extracts the `T`
-- The target of `spawn` must be **a function call only** (not an arbitrary expression)
-
-## The main function
-
-```python
-def main() -> int:
-    print("hello")
-    return 0
-```
-
-`main` is required. Its return value is the process exit code (`i64` truncated to `i32`).
-
-## Comments
-
-```python
-# Line comment. Use consecutive # for multiple lines.
-```
-
-## Reserved words
-
-```
-def return if elif else while and or not true false void
-spawn await Future
-int float bool string
-import from as  # module imports, see 17-namespaced-imports.md
-class           # records, see 20-records.md
-# Reserved for future use (syntax error in the MVP):
-extern for in None
-```
-
-## Notes on lexical structure
-
-- 4 spaces of indentation is recommended, but 2 spaces or tabs are fine as long as they are consistent within the file
-- Mixing tabs and spaces **within the same block is forbidden** (the Lexer errors out)
-- Blank lines and comment-only lines are excluded from indentation computation
+- A parameter or field without a default cannot follow one with a default. A
+  nested `def` and an `extern` function take no defaults.
+- The only ABI is `extern "c"`.
+- `Some`, `None`, `Ok`, and `Err` as an expression take no postfix: write
+  `(Some(1))?`.
+- The left side of an assignment is a name, a field `x.f`, or an index `x[i]`,
+  without parentheses around it. With a compound operator such as `+=`, it is
+  a path of names, fields, and indexes whose indexes are literals or such
+  paths, because it is evaluated twice.
+- `spawn` and `defer` take a call.
+- In a call, a keyword argument cannot come before a positional one.
+- After `in` of a `for` or a comprehension, `range(` starts a range: `range`
+  with 1 to 3 plain arguments and nothing after the `)`, and with one variable.
+- An enum cannot have the same variant twice.
+- A `match` in which every arm is a plain `Some(x)`, `None`, `Ok(x)`, or `Err(x)`
+  has exactly the two arms of an `Option` or of a `Result`.
+- A `select` has at least one `chan_recv` or `chan_send`, at most one
+  `timeout`, and `_` only as the last arm and not together with `timeout`.
+- `self` as the first word of a method's parameters is always the receiver, so
+  it takes no type.
+- Nesting is limited to a few hundred levels.
