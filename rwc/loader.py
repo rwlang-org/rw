@@ -22,7 +22,7 @@ from typing import Dict, List, Optional
 
 from . import ast_nodes as A
 from .desugar import desugar_module
-from .diagnostics import CompileError, Diagnostic, did_you_mean
+from .diagnostics import CompileError, Diagnostic, deep_recursion, did_you_mean, too_deep
 from .lexer import LexerError, tokenize
 from .manifest import Package, load_package
 from .parser import ParserError, parse
@@ -49,7 +49,8 @@ class LoadedProgram:
 def _parse_module(source: str, filename: str) -> A.Module:
     """Tokenize, parse, and desugar a single source string into a Module."""
     try:
-        return desugar_module(parse(tokenize(source, filename=filename)))
+        with deep_recursion(lambda: too_deep(filename)):
+            return desugar_module(parse(tokenize(source, filename=filename)))
     except LexerError as e:
         raise CompileError(Diagnostic(filename, e.line, e.col, e.length, e.message)) from e
     except ParserError as e:

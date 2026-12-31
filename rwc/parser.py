@@ -37,6 +37,7 @@ import re
 from typing import List, Optional, Union
 
 from . import ast_nodes as A
+from .diagnostics import TOO_DEEP, deep_recursion
 from .lexer import LexerError, Token, TokenKind, tokenize
 
 
@@ -1527,4 +1528,6 @@ class Parser:
 
 
 def parse(tokens: List[Token]) -> A.Module:
-    return Parser(tokens).parse_module()
+    p = Parser(tokens)
+    with deep_recursion(lambda: ParserError(TOO_DEEP, p.cur.line, p.cur.col)):
+        return p.parse_module()

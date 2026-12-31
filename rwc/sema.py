@@ -18,7 +18,15 @@ from typing import Callable, Dict, Iterator, List, Optional, Tuple, Union, get_a
 from . import ast_nodes as A
 from . import types as T
 from .consteval import ConstError, evaluate
-from .diagnostics import MAX_ERRORS, CompileError, Diagnostic, conversion_hint, did_you_mean
+from .diagnostics import (
+    MAX_ERRORS,
+    CompileError,
+    Diagnostic,
+    conversion_hint,
+    deep_recursion,
+    did_you_mean,
+    too_deep,
+)
 from .loader import LoadedProgram, stdlib_dir
 
 
@@ -3646,4 +3654,5 @@ def analyze(module: A.Module, filename: str = "<input>") -> SemaResult:
 
 
 def analyze_program(program: LoadedProgram, filename: str = "<input>", require_main: bool = True) -> SemaResult:
-    return Sema(program, filename, require_main).analyze()
+    with deep_recursion(lambda: too_deep(filename)):
+        return Sema(program, filename, require_main).analyze()
