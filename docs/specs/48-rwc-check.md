@@ -11,11 +11,15 @@ checker.
 ## Interface
 
 ```
-rwc check [-q] FILE...
+rwc check [-q] PATH...
 ```
 
 - Runs lex → parse → import loading → desugar → sema for each file. No IR is
   generated, nothing is written to disk, and clang is not invoked.
+- A directory stands for every `.rw` file under it.
+- `main` is not required, so a library can be checked
+  ([#307](https://github.com/rwlang-org/rw/issues/307)). When there is one, its
+  signature is checked. `build` and `run` still require it.
 - Each file that passes prints `FILE: ok` on stdout (suppressed by `-q`).
 - Errors are rendered on stderr with the same diagnostic format as
   `rwc build`.

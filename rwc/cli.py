@@ -24,6 +24,15 @@ def _read_source(path: Path) -> str:
         sys.exit(1)
 
 
+def _rw_files(paths: list[str]) -> list[Path]:
+    """The files in `paths`, and every `.rw` file under the directories in it."""
+    files: list[Path] = []
+    for name in paths:
+        path = Path(name)
+        files.extend(sorted(p for p in path.rglob("*.rw") if p.is_file()) if path.is_dir() else [path])
+    return list(dict.fromkeys(files))
+
+
 def _report(err: CompileError, source: str, src_path: Path) -> None:
     for diag in err.diagnostics:
         # A diagnostic from an imported module names that module's file; render
@@ -124,8 +133,7 @@ def cmd_emit_ir(args: argparse.Namespace) -> int:
 def cmd_check(args: argparse.Namespace) -> int:
     """Type-check each file without generating code (spec 48)."""
     status = 0
-    for name in args.inputs:
-        src_path = Path(name)
+    for src_path in _rw_files(args.inputs):
         source = _read_source(src_path)
         try:
             check_source(source, filename=str(src_path), warnings=_warning_policy(args))
@@ -143,12 +151,9 @@ def cmd_fmt(args: argparse.Namespace) -> int:
     if args.paths == ["-"]:
         files = [Path("<stdin>")]
     else:
-        files = []
-        for name in args.paths:
-            path = Path(name)
-            files.extend(sorted(p for p in path.rglob("*.rw") if p.is_file()) if path.is_dir() else [path])
+        files = _rw_files(args.paths)
     status = 0
-    for path in dict.fromkeys(files):
+    for path in files:
         stdin = args.paths == ["-"]
         source = sys.stdin.read() if stdin else _read_source(path)
         try:
@@ -272,7 +277,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_ir.set_defaults(func=cmd_emit_ir)
 
     p_check = sub.add_parser("check", help="type-check without generating code")
-    p_check.add_argument("inputs", nargs="+")
+    p_check.add_argument("inputs", nargs="+", metavar="PATH", help="files, or directories to search for .rw files")
     p_check.add_argument("-q", "--quiet", action="store_true", help="print nothing for files that pass")
     _add_warning_args(p_check)
     p_check.set_defaults(func=cmd_check)
