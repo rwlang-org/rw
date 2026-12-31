@@ -1,0 +1,34 @@
+# An order that moves from state to state. Impossible moves are errors.
+enum State:
+    New
+    Paid(int)
+    Shipped(string)
+    Cancelled
+
+enum Event:
+    Pay(int)
+    Ship(string)
+    Cancel
+
+def next(state: State, event: Event) -> Result[State, string]:
+    match (state, event):
+        case (State.New, Event.Pay(amount)):
+            return Ok(State.Paid(amount))
+        case (State.Paid(_), Event.Ship(tracking)):
+            return Ok(State.Shipped(tracking))
+        case (State.New, Event.Cancel) | (State.Paid(_), Event.Cancel):
+            return Ok(State.Cancelled)
+        case _:
+            return Err(f"cannot do {event} when {state}")
+
+def run(events: List[Event]) -> Result[State, string]:
+    state: State = State.New
+    for e in events:
+        state = next(state, e)?
+        print(f"-> {state}")
+    return Ok(state)
+
+def main() -> int:
+    print(run([Event.Pay(500), Event.Ship("JP-1")]))
+    print(run([Event.Pay(500), Event.Ship("JP-2"), Event.Cancel]))
+    return 0
