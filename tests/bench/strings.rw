@@ -1,0 +1,10 @@
+# String building and searching; allocates a lot.
+def main() -> int:
+    total = 0
+    for i in range(1000000):
+        s = f"item {i}: " + str(i * 3)
+        total += len(s)
+        if "99" in s:
+            total += 1
+    print(total)
+    return 0

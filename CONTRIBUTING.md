@@ -48,6 +48,20 @@ To run just a single test file:
 uv run pytest tests/test_irgen.py -v
 ```
 
+### Benchmarks
+
+`tests/bench/` has small programs that measure run time; the runner also
+measures how long `rwc` takes to compile. Compare your tree with another one:
+
+```sh
+git worktree add ../rw-base origin/main && make -C ../rw-base/runtime
+uv run python tests/bench/run.py --base ../rw-base
+```
+
+The `bench` workflow does this on pull requests that touch the compiler, the
+runtime, or the standard library, and fails if something is more than 10%
+slower. If that is a price worth paying, say so in the pull request.
+
 ### Coverage
 
 ```sh
