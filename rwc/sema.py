@@ -2934,6 +2934,9 @@ class Sema:
             return self._func_value_type(key)
         if isinstance(expr, A.ListComp):
             return self._check_list_comp(fn, expr, locals_)
+        if isinstance(expr, A.StarArg):
+            raise CompileError(Diagnostic(
+                self.filename, expr.line, expr.col, 1, "`*` can only give the arguments for a `*` parameter"))
         if isinstance(expr, A.ListLit):
             lhint = self._type_hints.get(id(expr))
             hint = lhint if isinstance(lhint, T.ListType) else None
@@ -2947,8 +2950,16 @@ class Sema:
             if first is T.VOID:
                 raise CompileError(Diagnostic(self.filename, expr.line, expr.col, 1,
                                               "list elements cannot be void"))
-            for i, e in enumerate(expr.elems[1:], start=2):
-                et = self._check_expr_expect(fn, e, locals_, first)
+            for i, e in enumerate(expr.elems, start=1):
+                et = self._check_expr_expect(fn, e, locals_, first) if i > 1 else first
+                want = elem_hint or first
+                if expr.rest is not None and et != want:
+                    raise CompileError(Diagnostic(
+                        self.filename, e.line, e.col, 1,
+                        f"an argument for `*{expr.rest}` must be `{want}`, found `{et}`",
+                        help=conversion_hint(want, et) or (
+                            f"pass a list as `*xs`, with xs: List[{want}]" if et == T.list_of(want) else None),
+                    ))
                 if et != first:
                     raise CompileError(Diagnostic(
                         self.filename, expr.line, expr.col, 1,
@@ -3175,6 +3186,8 @@ class Sema:
         """Resolve keyword arguments and defaults into one positional list in
         parameter order (spec 41). Too many positional arguments are left for
         the caller's arity check."""
+        if params and params[-1].variadic:
+            return self._bind_variadic(args, params, what, line, col)
         positional = [a for a in args if not isinstance(a, A.KeywordArg)]
         keywords = [a for a in args if isinstance(a, A.KeywordArg)]
         if not keywords and all(p.default is None for p in params[len(positional):]):
@@ -3201,6 +3214,35 @@ class Sema:
                 a = p.default
             out.append(a)
         return out
+
+    def _bind_variadic(self, args: List[A.Expr], params: List[A.Param], what: str,
+                       line: int, col: int) -> List[A.Expr]:
+        """The same when the last parameter is `*rest` (spec 116): the
+        remaining positional arguments become a list."""
+        fixed, rest = params[:-1], params[-1]
+        positional: List[A.Expr] = [a for a in args if not isinstance(a, A.KeywordArg)]
+        extra = positional[len(fixed):]
+        for a in args:
+            if isinstance(a, A.StarArg) and [id(a)] != [id(e) for e in extra]:
+                raise CompileError(Diagnostic(
+                    self.filename, a.line, a.col, 1,
+                    f"`*` must give all the arguments for `*{rest.name}` of `{what}`",
+                    help="put the other values in the list too",
+                ))
+            if isinstance(a, A.KeywordArg) and a.name == rest.name:
+                raise CompileError(Diagnostic(
+                    self.filename, a.line, a.col, len(a.name),
+                    f"`*{rest.name}` of `{what}` cannot be passed by name", help="use `*` and a list as the last argument",
+                ))
+        named = [a for a in args if isinstance(a, A.KeywordArg)]
+        bound = self._bind_args(positional[:len(fixed)] + named, fixed, what, line, col)
+        if len(bound) < len(fixed):
+            raise CompileError(Diagnostic(self.filename, line, col, len(what),
+                                          f"`{what}` missing argument `{fixed[len(bound)].name}`"))
+        if extra and isinstance(extra[0], A.StarArg):
+            return [*bound, extra[0].value]
+        at = extra[0] if extra else None
+        return [*bound, A.ListLit(extra, at.line if at else line, at.col if at else col, rest.name)]
 
     def _reject_keywords(self, args: List[A.Expr], what: str) -> None:
         for a in args:

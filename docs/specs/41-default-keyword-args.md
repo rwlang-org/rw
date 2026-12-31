@@ -28,7 +28,7 @@ user = User(age=31, name="ann")
 
 - Non-literal defaults (Python evaluates them once at definition time, which
   is a well-known trap; literals avoid the question)
-- `*args` / `**kwargs`, keyword-only parameters
+- `*args` ([spec 116](116-variadic-parameters.md)) / `**kwargs`, keyword-only parameters
 - Defaults for record fields
 
 ## Design

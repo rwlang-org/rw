@@ -1,0 +1,40 @@
+# Functions that take any number of arguments (spec 116).
+
+def total(*xs: int) -> int:
+    sum = 0
+    for x in xs:
+        sum += x
+    return sum
+
+def join(sep: string, *parts: string) -> string:
+    return str_join(parts, sep)
+
+def largest[T: Ord](first: T, *rest: T) -> T:
+    best = first
+    for x in rest:
+        if best < x:
+            best = x
+    return best
+
+class Log:
+    lines: List[string]
+
+    def add(self, level: string = "info", *words: string) -> void:
+        self.lines = list_push(self.lines, level + ": " + join(" ", *words))
+
+def main() -> int:
+    print(total())
+    print(total(1, 2, 3))
+    xs = [10, 20]
+    print(total(*xs))
+    print(join("-", "a", "b", "c"))
+    print(largest(3, 9, 4))
+    print(largest("b"))
+
+    log = Log([])
+    log.add("warn", "disk", "full")
+    log.add()
+    print(log.lines)
+    f = spawn total(4, 5)
+    print(await f)
+    return 0

@@ -21,7 +21,7 @@ TEXT_KINDS = {TokenKind.STRING, TokenKind.BYTES, TokenKind.FSTRING, TokenKind.NE
 
 # Messages of the rules under "Rules outside the grammar".
 EXTRA_RULES = re.compile("|".join([
-    "without a default follows", "cannot have default", "unsupported ABI",
+    "without a default follows", r"cannot have a `\*` parameter", "cannot have a default;", "cannot have default", "unsupported ABI",
     "invalid assignment target", "invalid compound assignment target", "cannot assign to a slice",
     "'spawn' must be followed", "defer must be followed", "positional argument after keyword",
     r"range\(\)", "duplicate variant", "duplicate `case", "mixed match arms", "match on ",
@@ -189,6 +189,10 @@ def test_statements(body):
     "def f(a: int, b: int = 1) -> int:\n  return 1\n",
     "def f() -> int: return 1\n", "def f():\n  pass\n", "def f() -> int:\n  # nothing\n", "class A:\n",
     "class A[T, U: x.Show + Eq,]:\n  a: B[T, c.D[int]]\n  def f(self) -> A[T, U]:\n    return self\n", "class A[]:\n  a: B[]\n",
+    "def f(*a: int) -> int:\n  return g(*a)\n", "def f(b: int = 1, *a: List[int],) -> int:\n  return g(1, *a, b=2)\n",
+    "def f(*a: int, b: int) -> int:\n  return 1\n", "def f(*a: int = 1) -> int:\n  return 1\n",
+    'extern "c" def f(*a: int) -> int\n', "trait A:\n  def f(self, *a: int) -> int\n",
+    "def f() -> int:\n  def g(*a: int) -> int:\n    return 1\n  return 1\n", "x: int = f(**a)\n", "x: int = (*a)\n",
     "enum A[T]:\n  B(A[T,])\n", "type A = Dict[int]\n", "type A = Channel[a, b]\n", "type A = Callable[a, b]\n",
 ])
 def test_definitions(source):

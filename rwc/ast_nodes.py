@@ -247,10 +247,12 @@ class ErrExpr:
 
 @dataclass
 class ListLit:
-    """`[e1, ..., en]` (spec 29)."""
+    """`[e1, ..., en]` (spec 29). `rest` names the variadic parameter if these
+    are the arguments for one (spec 116)."""
     elems: List["Expr"]
     line: int
     col: int
+    rest: Optional[str] = None
 
 
 @dataclass
@@ -279,6 +281,15 @@ class KeywordArg:
     """`name=value` in a call's argument list (spec 41). Sema replaces the
     call's arguments with the bound positional list before type checking."""
     name: str
+    value: "Expr"
+    line: int
+    col: int
+
+
+@dataclass
+class StarArg:
+    """`*xs` in a call's argument list (spec 116): the list for a variadic
+    parameter. Sema replaces it with `xs`, like a KeywordArg."""
     value: "Expr"
     line: int
     col: int
@@ -378,7 +389,7 @@ Expr = Union[
     UnaryOp, BinOp, IfExpr, "MatchExpr", Call, SpawnExpr, AwaitExpr, TryExpr,
     SomeExpr, NoneExpr,
     OkExpr, ErrExpr,
-    FieldAccess, CallValue, ListLit, Index, Slice, DictLit, TupleLit, KeywordArg, Lambda, FormatExpr,
+    FieldAccess, CallValue, ListLit, Index, Slice, DictLit, TupleLit, KeywordArg, StarArg, Lambda, FormatExpr,
     ConstValue, RangeExpr, ListComp,
 ]
 
@@ -677,6 +688,8 @@ class Param:
     col: int
     # A literal default value (spec 41); None when the parameter is required.
     default: Optional["Expr"] = None
+    # `*name: T` (spec 116): takes the remaining arguments. `type_expr` is List[T].
+    variadic: bool = False
 
 
 @dataclass

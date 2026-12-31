@@ -814,6 +814,10 @@ def greet(name: string, greeting: string = "hello", times: int = 1) -> string:
   未知のキーワード、同じ引数への二重指定、必須引数の欠落はエラーです。
   キーワード引数はユーザー定義の関数、メソッド、コンストラクタ、`spawn` で
   使えます。組み込み関数と関数値には使えません。
+- 最後の引数を `*name: T` と書くと、残りの引数をいくつでも受け取れます。関数の中では
+  `List[T]` です。呼び出しでは値を並べるか、`*xs` でリストを丸ごと渡します
+  （`total(1, 2)`、`total(*xs)`）。トップレベルの関数とメソッドで使えます。関数値に
+  すると、普通の `List[T]` の引数になります。
 - `void` 以外を返す関数は、すべての経路で `return` しなければなりません。
   コンパイラは `if`/`else` の両方の枝、`match` のすべての腕を見て判断します。
   次の 2 つは、後に何も実行されないので `return` と同じに扱います。
@@ -840,7 +844,8 @@ def port(s: string) -> int:
             fail("not a number: " + s)
 ```
 
-詳細: [spec 41](../specs/41-default-keyword-args.md)、[spec 95](../specs/95-panic-never.md)
+詳細: [spec 41](../specs/41-default-keyword-args.md)、[spec 95](../specs/95-panic-never.md)、
+[spec 116](../specs/116-variadic-parameters.md)
 
 ### 4.2 変数
 
@@ -2417,7 +2422,7 @@ def test_add() -> void:
 | 文字列と Bytes | [07](../specs/07-string-builtins.md), [08](../specs/08-bytes-type.md), [18](../specs/18-string-search.md), [28](../specs/28-string-builtins.md), [55](../specs/55-string-extras.md), [94](../specs/94-bytes-operations.md) |
 | コレクション | [09](../specs/09-list-type.md), [22](../specs/22-generic-list.md), [29](../specs/29-list-syntax.md), [31](../specs/31-dict.md), [36](../specs/36-dict-literals.md), [37](../specs/37-tuples.md), [90](../specs/90-dict-keys.md), [102](../specs/102-list-comprehensions.md) |
 | Option / Result / match | [10](../specs/10-option-type.md), [11](../specs/11-result-type.md), [30](../specs/30-generic-option-result.md), [38](../specs/38-value-match.md), [74](../specs/74-tuple-patterns.md), [75](../specs/75-match-exhaustiveness.md), [77](../specs/77-enums.md), [79](../specs/79-error-handling.md), [87](../specs/87-enum-payloads.md), [96](../specs/96-if-case-unwrap.md), [110](../specs/110-match-values.md) |
-| 構文 | [13](../specs/13-for-range-loop.md), [14](../specs/14-ternary-expr.md), [27](../specs/27-compound-assignment.md), [32](../specs/32-local-inference.md), [34](../specs/34-fstrings.md), [35](../specs/35-constants.md), [41](../specs/41-default-keyword-args.md), [47](../specs/47-with-defer.md), [85](../specs/85-multi-line-brackets.md), [89](../specs/89-in-operator.md), [91](../specs/91-for-unpacking.md), [92](../specs/92-format-specs.md), [93](../specs/93-string-literals.md), [95](../specs/95-panic-never.md), [97](../specs/97-constant-expressions.md), [99](../specs/99-iterators.md), [101](../specs/101-small-syntax.md) |
+| 構文 | [13](../specs/13-for-range-loop.md), [14](../specs/14-ternary-expr.md), [27](../specs/27-compound-assignment.md), [32](../specs/32-local-inference.md), [34](../specs/34-fstrings.md), [35](../specs/35-constants.md), [41](../specs/41-default-keyword-args.md), [47](../specs/47-with-defer.md), [85](../specs/85-multi-line-brackets.md), [89](../specs/89-in-operator.md), [91](../specs/91-for-unpacking.md), [92](../specs/92-format-specs.md), [93](../specs/93-string-literals.md), [95](../specs/95-panic-never.md), [97](../specs/97-constant-expressions.md), [99](../specs/99-iterators.md), [101](../specs/101-small-syntax.md), [116](../specs/116-variadic-parameters.md) |
 | レコード・関数値・クロージャ・ジェネリクス | [20](../specs/20-records.md), [21](../specs/21-function-values.md), [33](../specs/33-methods.md), [71](../specs/71-closures.md), [98](../specs/98-record-extras.md), [108](../specs/108-generic-functions.md), [109](../specs/109-traits.md), [115](../specs/115-generic-types.md) |
 | 変換と演算 | [26](../specs/26-conversions.md), [42](../specs/42-checked-division.md), [80](../specs/80-sized-integers.md), [83](../specs/83-overflow-arithmetic.md), [88](../specs/88-structural-equality.md) |
 | C との連携 | [81](../specs/81-extern-c.md) |
