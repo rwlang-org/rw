@@ -1,0 +1,7 @@
+import temperature
+from temperature import to_celsius
+
+def main() -> int:
+    print(temperature.to_fahrenheit(100.0))
+    print(to_celsius(32.0))
+    return 0
