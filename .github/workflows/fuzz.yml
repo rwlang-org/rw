@@ -1,0 +1,33 @@
+name: fuzz
+
+# A longer, random run of the property tests. CI runs a small fixed set.
+on:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        property: [any_text, any_pieces, damaged_programs, precedence]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - name: Install Python deps via uv
+        run: uv sync --extra dev
+      - name: Search
+        env:
+          RW_FUZZ_EXAMPLES: "200000"
+        run: uv run pytest -q tests/test_property.py -k ${{ matrix.property }}

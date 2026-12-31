@@ -333,3 +333,10 @@ def test_bracket_errors(src, msg, line, col):
 def test_brackets_in_strings_and_comments_do_not_count():
     toks = tokenize('x = "("  # [\ny = f"({x})"\n')
     assert [t.kind for t in toks].count(TokenKind.NEWLINE) == 2
+
+
+@pytest.mark.parametrize("src", ["³", "x = ٣", "1.³"])
+def test_only_ascii_digits_make_numbers(src):
+    # "³".isdigit() is true; the lexer used to loop forever on it.
+    with pytest.raises(LexerError):
+        tokenize(src)
