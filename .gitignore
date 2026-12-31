@@ -8,6 +8,7 @@ __pycache__/
 coverage.json
 build/
 dist/
+site/
 .venv/
 venv/
 
