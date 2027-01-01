@@ -42,8 +42,8 @@ plus a length.
 ## Pointers
 
 `ptr[T]` is opaque: it can be stored, passed, compared with `==` / `!=`, and
-converted with these builtins. `T` only documents what it points to; there is
-no dereference or arithmetic (#230).
+converted with these builtins. `T` only documents what it points to. ([Spec 129](129-pointer-memory.md)
+added access to the memory, and arithmetic.)
 
 | Builtin | Meaning |
 |---|---|

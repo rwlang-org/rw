@@ -53,6 +53,18 @@ def _spawn_slot(t: T.Type) -> T.Type:
     return T.STRING
 
 
+class _VolatileLoad(ir.instructions.LoadInstr):   # llvmlite has none (spec 129)
+    def descr(self, buf: List[str]) -> None:
+        super().descr(buf)
+        buf[-1] = buf[-1].replace("load ", "load volatile ", 1)
+
+
+class _VolatileStore(ir.instructions.StoreInstr):
+    def descr(self, buf: List[str]) -> None:
+        super().descr(buf)
+        buf[-1] = buf[-1].replace("store ", "store volatile ", 1)
+
+
 def _spawn_boxed(t: T.Type) -> bool:
     """Whether a `t` result travels in a GC box (spec 86)."""
     return _spawn_slot(t) is T.STRING and t is not T.STRING and t is not T.BYTES
@@ -2416,6 +2428,36 @@ class IRGen:
               "bytes_from_ptr": self._rw_bytes_from_ptr}[call.callee]
         return b.call(fn, args)
 
+    def _emit_ptr_memory(self, call: A.Call, ctx: "FunctionCtx") -> ir.Value:
+        """Reading, writing, and making C pointers (spec 129)."""
+        b = ctx.builder
+        name = call.callee
+        args = [self._emit_expr(a, ctx) for a in call.args]
+        if name == "ptr_cast":
+            return args[0]
+        if name == "ptr_addr":
+            return b.ptrtoint(args[0], I64)
+        if name == "ptr_from_addr":
+            return b.inttoptr(args[0], I8P)
+        if name == "ptr_new":
+            # From the allocator that is scanned: it may hold a pointer.
+            cell = b.call(self._malloc, [ir.Constant(I64, 8)])
+            b.store(args[0], b.bitcast(cell, args[0].type.as_pointer()))
+            return cell
+        ptr_type = self.sema.expr_types[id(call.args[0])]
+        assert isinstance(ptr_type, T.PtrType)
+        at = b.bitcast(args[0], llvm_type_of(ptr_type.elem).as_pointer())
+        if name == "ptr_add":
+            return b.bitcast(b.gep(at, [args[1]]), I8P)
+        if name == "ptr_load":
+            return b.load(at)
+        if name == "ptr_store":
+            return b.store(args[1], at)
+        access = _VolatileLoad(b.block, at) if name == "ptr_load_volatile" else _VolatileStore(b.block, args[1], at)
+        access.align = None   # that of the type
+        b._insert(access)
+        return access
+
     @staticmethod
     def _int_cast(b: ir.IRBuilder, v: ir.Value, src: T.IntType, dst: T.IntType) -> ir.Value:
         """Convert between integer types: truncate, or extend by the
@@ -2504,6 +2546,8 @@ class IRGen:
             return ctx.builder.call(self._rw_str_len, [v])
         if call.callee in ("ptr_null", "ptr_is_null", "cstr", "str_from_cstr", "bytes_ptr", "bytes_from_ptr"):
             return self._emit_ptr_builtin(call, ctx)
+        if call.callee.startswith("ptr_"):
+            return self._emit_ptr_memory(call, ctx)
         if call.callee in ("bytes_from_str", "str_from_bytes"):
             # Both are noops at the IR level: the value carries the
             # same {len, ptr} layout, only the sema type changes.
