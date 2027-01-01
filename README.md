@@ -59,6 +59,7 @@ rename, completion, and formatting.
 
 | Editor | Setup |
 |---|---|
+| VS Code | [`editors/vscode`](editors/vscode/README.md) |
 | Neovim | [`vim/lsp.lua`](vim/lsp.lua) and [`vim/treesitter.lua`](vim/treesitter.lua), see [INSTALL.md](INSTALL.md#neovim) |
 | Vim | `set runtimepath+=/path/to/rw/vim` for highlighting |
 | Helix, Zed | [`editors/tree-sitter-rw`](editors/tree-sitter-rw/README.md) |

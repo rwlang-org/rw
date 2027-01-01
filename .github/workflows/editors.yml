@@ -7,7 +7,9 @@ on:
       - examples/**
       - stdlib/**
       - docs/specs/02-syntax-and-types.md
+      - rwc/index.py
       - rwc/lexer.py
+      - rwc/lsp.py
       - rwc/parser.py
       - .github/workflows/editors.yml
   push:
@@ -46,3 +48,30 @@ jobs:
           git ls-files -- '../../*.rw' > "$RUNNER_TEMP/files"
           test -s "$RUNNER_TEMP/files"
           npx tree-sitter parse --quiet --paths "$RUNNER_TEMP/files"
+
+  vscode:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - name: Install Boehm GC and a display server
+        run: sudo apt-get update && sudo apt-get install -y libgc-dev xvfb
+      - name: Build rwc
+        run: make -C runtime && uv sync --frozen
+      - name: Install dependencies
+        working-directory: editors/vscode
+        run: npm ci --no-audit --no-fund
+      - name: The grammar for highlighting
+        working-directory: editors/vscode
+        run: npm test
+      - name: The extension in VS Code
+        working-directory: editors/vscode
+        run: RWC="$GITHUB_WORKSPACE/.venv/bin/rwc" xvfb-run -a npm run test:editor
+      - name: Package
+        working-directory: editors/vscode
+        run: npx vsce package

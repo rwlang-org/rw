@@ -125,6 +125,18 @@ ln -s "$PWD/.venv/bin/rwc" /usr/local/bin/rwc
 The language server, `rwc lsp`, comes with the compiler. It gives an editor errors while
 typing, hover, go to definition, references, rename, completion, and formatting.
 
+### VS Code
+
+The extension is in [`editors/vscode`](editors/vscode/README.md). It is not in the
+Marketplace yet, so build it (this needs Node.js) and install the file:
+
+```bash
+cd editors/vscode
+npm ci
+npx vsce package
+code --install-extension rw-0.1.0.vsix
+```
+
 ### Neovim
 
 For the language server (Neovim 0.11 or newer), copy [`vim/lsp.lua`](vim/lsp.lua) into your
