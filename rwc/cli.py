@@ -13,7 +13,7 @@ from .diagnostics import WARNING_RULES, CompileError, Diagnostic, DiagnosticRend
 from .driver import check_directory, check_source, compile_source, emit_ast, emit_ir, run_executable
 from .formatter import format_source
 from .lexer import LexerError
-from .loader import directory_module_of
+from .loader import directory_module_of, module_files
 from .parser import ParserError
 
 
@@ -53,19 +53,24 @@ def _render_warning(diag: Diagnostic) -> None:
     _show([diag])
 
 
-def _warning_policy(args: argparse.Namespace) -> WarningPolicy:
-    """The -W / --warn-as-error options as a policy (spec 73)."""
+def _disabled_rules(args: argparse.Namespace, known: Sequence[str]) -> frozenset[str]:
+    """The rules that -W turns off (spec 73)."""
     disabled = set()
     for opt in args.W or []:
         name = opt[3:] if opt.startswith("no-") else opt
-        if name not in WARNING_RULES:
-            print(f"error: unknown warning `{name}` (known: {', '.join(WARNING_RULES)})", file=sys.stderr)
+        if name not in known:
+            print(f"error: unknown warning `{name}` (known: {', '.join(known)})", file=sys.stderr)
             sys.exit(2)
         if opt.startswith("no-"):
             disabled.add(name)
         else:
             disabled.discard(name)
-    return WarningPolicy(_render_warning, frozenset(disabled), args.warn_as_error)
+    return frozenset(disabled)
+
+
+def _warning_policy(args: argparse.Namespace) -> WarningPolicy:
+    """The -W / --warn-as-error options as a policy (spec 73)."""
+    return WarningPolicy(_render_warning, _disabled_rules(args, WARNING_RULES), args.warn_as_error)
 
 
 def _add_warning_args(p: argparse.ArgumentParser) -> None:
@@ -148,6 +153,50 @@ def cmd_check(args: argparse.Namespace) -> int:
         if not args.quiet:
             print(f"{src_path}: ok")
     return status
+
+
+def cmd_lint(args: argparse.Namespace) -> int:
+    """Report the warnings of the compiler and what the lint rules find (spec 119)."""
+    from .lint import RULES, lint
+
+    if args.rules:
+        for name in WARNING_RULES:
+            print(f"{name:<22}also a warning of `rwc build` and `rwc check`")
+        for name, check in RULES.items():
+            print(f"{name:<22}{check.__doc__}")
+        return 0
+    if not args.inputs:
+        print("error: no files given", file=sys.stderr)
+        return 2
+    disabled = _disabled_rules(args, [*WARNING_RULES, *RULES])
+    count = 0
+    failed = False
+    done: set[Path] = set()
+    for src_path in _rw_files(args.inputs):
+        source = _read_source(src_path)
+        path = directory_module_of(src_path) or src_path
+        if path in done:
+            continue
+        done.add(path)
+        found: list[Diagnostic] = []
+        policy = WarningPolicy(found.append, disabled)
+        try:
+            if path == src_path:
+                check_source(source, filename=str(src_path), warnings=policy)
+            else:
+                check_directory(path, policy)
+            # An import can bring in warnings; they belong to the other module.
+            own = {str(src_path)} if path == src_path else {str(f) for f in module_files(path)}
+            found = [d for d in found if d.file in own] + [d for d in lint(path) if d.code not in disabled]
+        except CompileError as e:
+            _report(e, source, src_path)
+            failed = True
+            continue
+        _show(found)
+        count += len(found)
+    if count:
+        print(f"{count} warning{'s' if count > 1 else ''}", file=sys.stderr)
+    return 1 if failed or count else 0
 
 
 def cmd_fmt(args: argparse.Namespace) -> int:
@@ -325,6 +374,12 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_check.add_argument("-q", "--quiet", action="store_true", help="print nothing for files that pass")
     _add_warning_args(p_check)
     p_check.set_defaults(func=cmd_check)
+
+    p_lint = sub.add_parser("lint", help="type-check, and look for likely mistakes")
+    p_lint.add_argument("inputs", nargs="*", metavar="PATH", help="files, or directories to search for .rw files")
+    p_lint.add_argument("-W", action="append", metavar="[no-]RULE", help="turn a rule off (no-RULE) or back on")
+    p_lint.add_argument("--rules", action="store_true", help="list the rules")
+    p_lint.set_defaults(func=cmd_lint)
 
     p_fmt = sub.add_parser("fmt", help="format .rw files in place")
     p_fmt.add_argument("paths", nargs="+", metavar="PATH",
