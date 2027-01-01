@@ -1,0 +1,159 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "rw",
+  "scopeName": "source.rw",
+  "patterns": [{ "include": "#all" }],
+  "repository": {
+    "all": {
+      "patterns": [
+        { "include": "#comment" },
+        { "include": "#strings" },
+        { "include": "#imports" },
+        { "include": "#definitions" },
+        { "include": "#numbers" },
+        { "include": "#words" },
+        { "include": "#types" },
+        { "include": "#names" },
+        { "include": "#signs" }
+      ]
+    },
+    "comment": { "name": "comment.line.number-sign.rw", "match": "#.*$" },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.triple.raw.rw",
+          "begin": "\\br\"\"\"", "end": "\"\"\""
+        },
+        { "name": "string.quoted.double.raw.rw", "begin": "\\br\"", "end": "\"|$" },
+        {
+          "name": "string.interpolated.triple.rw",
+          "begin": "\\bf\"\"\"", "end": "\"\"\"",
+          "patterns": [{ "include": "#escape" }, { "include": "#placeholder" }]
+        },
+        {
+          "name": "string.interpolated.rw",
+          "begin": "\\bf\"", "end": "\"|$",
+          "patterns": [{ "include": "#escape" }, { "include": "#placeholder" }]
+        },
+        {
+          "name": "string.quoted.triple.rw",
+          "begin": "(\\bb)?\"\"\"", "end": "\"\"\"",
+          "patterns": [{ "include": "#escape" }]
+        },
+        {
+          "name": "string.quoted.double.rw",
+          "begin": "(\\bb)?\"", "end": "\"|$",
+          "patterns": [{ "include": "#escape" }]
+        }
+      ]
+    },
+    "escape": {
+      "patterns": [
+        { "name": "constant.character.escape.rw", "match": "\\\\(?:x[0-9a-fA-F]{2}|u\\{[0-9a-fA-F]{1,6}\\}|[ntr\\\\\"0])" },
+        { "name": "invalid.illegal.escape.rw", "match": "\\\\." }
+      ]
+    },
+    "placeholder": {
+      "patterns": [
+        { "name": "constant.character.escape.rw", "match": "\\{\\{|\\}\\}" },
+        {
+          "name": "meta.embedded.expression.rw",
+          "begin": "\\{", "end": "(:[^}\"]*)?(\\})",
+          "beginCaptures": { "0": { "name": "punctuation.section.embedded.begin.rw" } },
+          "endCaptures": {
+            "1": { "name": "constant.other.format-spec.rw" },
+            "2": { "name": "punctuation.section.embedded.end.rw" }
+          },
+          "patterns": [{ "include": "#brackets" }, { "include": "#all" }]
+        }
+      ]
+    },
+    "brackets": {
+      "patterns": [
+        { "begin": "\\{", "end": "\\}", "patterns": [{ "include": "#brackets" }, { "include": "#all" }] },
+        { "begin": "\\(", "end": "\\)", "patterns": [{ "include": "#brackets" }, { "include": "#all" }] },
+        { "begin": "\\[", "end": "\\]", "patterns": [{ "include": "#brackets" }, { "include": "#all" }] }
+      ]
+    },
+    "imports": {
+      "match": "^\\s*(import|from)\\s+([\\w.]+)",
+      "captures": { "1": { "name": "keyword.control.import.rw" }, "2": { "name": "entity.name.namespace.rw" } }
+    },
+    "definitions": {
+      "patterns": [
+        {
+          "match": "\\b(def)\\s+(\\w+)",
+          "captures": { "1": { "name": "storage.type.function.rw" }, "2": { "name": "entity.name.function.rw" } }
+        },
+        {
+          "match": "\\b(class|enum|trait|type)\\s+(\\w+)",
+          "captures": { "1": { "name": "storage.type.rw" }, "2": { "name": "entity.name.type.rw" } }
+        },
+        { "match": "^\\s*(impl)\\b(?=\\s+\\w)", "captures": { "1": { "name": "storage.type.rw" } } },
+        {
+          "match": "^\\s*(pub)\\b(?=\\s+\\w)",
+          "captures": { "1": { "name": "storage.modifier.rw" } }
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        { "name": "constant.numeric.hex.rw", "match": "\\b0[xX][0-9a-fA-F_]+\\b" },
+        { "name": "constant.numeric.octal.rw", "match": "\\b0[oO][0-7_]+\\b" },
+        { "name": "constant.numeric.binary.rw", "match": "\\b0[bB][01_]+\\b" },
+        {
+          "name": "constant.numeric.float.rw",
+          "match": "\\b[0-9][0-9_]*(?:\\.[0-9][0-9_]*(?:[eE][+-]?[0-9][0-9_]*)?|[eE][+-]?[0-9][0-9_]*)\\b"
+        },
+        { "name": "constant.numeric.integer.rw", "match": "\\b[0-9][0-9_]*\\b" }
+      ]
+    },
+    "words": {
+      "patterns": [
+        {
+          "name": "keyword.control.rw",
+          "match": "(?<!\\.)\\b(?:return|if|elif|else|while|for|break|continue|match|case|assert|with|defer|spawn|await|import|as)\\b"
+        },
+        { "match": "^\\s*(select)\\s*(?=:)", "captures": { "1": { "name": "keyword.control.rw" } } },
+        { "match": "^\\s*(pass)\\s*(?=$|#)", "captures": { "1": { "name": "keyword.control.rw" } } },
+        { "name": "keyword.operator.word.rw", "match": "(?<!\\.)\\b(?:and|or|not|in)\\b" },
+        { "name": "storage.type.function.lambda.rw", "match": "(?<!\\.)\\blambda\\b" },
+        { "name": "storage.modifier.rw", "match": "(?<!\\.)\\bextern\\b" },
+        { "name": "constant.language.rw", "match": "(?<!\\.)\\b(?:true|false|None)\\b" },
+        { "name": "variable.language.self.rw", "match": "(?<!\\.)\\bself\\b" }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "support.type.rw",
+          "match": "(?<!\\.)\\b(?:int|float|bool|string|void|Bytes|[iu](?:8|16|32|64|size)|Never|Mutex|RWLock|CondVar|Self)\\b"
+        },
+        {
+          "name": "support.type.rw",
+          "match": "(?<!\\.)\\b(?:List|Option|Result|Future|Dict|Channel|Callable|tuple|Tuple|ptr)\\b(?=\\s*\\[)"
+        },
+        { "name": "support.function.constructor.rw", "match": "(?<!\\.)\\b(?:Some|Ok|Err)\\b(?=\\s*\\()" },
+        { "name": "constant.other.caps.rw", "match": "\\b[A-Z][A-Z0-9_]+\\b" },
+        { "name": "entity.name.type.rw", "match": "\\b[A-Z]\\w*\\b" }
+      ]
+    },
+    "names": {
+      "patterns": [
+        {
+          "name": "support.function.builtin.rw",
+          "match": "(?<!\\.)\\b(?:print|len|str|range|enumerate|zip|assert_eq|panic|unwrap|expect|unwrap_or|map_err|sleep|(?:str|dict|list|bytes|chan|mutex|rwlock|cond|os|fs|proc|rand)_\\w+)\\b(?=\\s*\\()"
+        },
+        { "name": "entity.name.function.call.rw", "match": "\\b\\w+\\b(?=\\s*\\()" },
+        { "name": "variable.other.rw", "match": "\\b[^\\W\\d]\\w*\\b" }
+      ]
+    },
+    "signs": {
+      "patterns": [
+        { "name": "keyword.operator.arrow.rw", "match": "->" },
+        { "name": "keyword.operator.rw", "match": "<<=|>>=|[-+*/%&|^=!<>]=|<<|>>|[-+*/%&|^~<>=?]" },
+        { "name": "punctuation.separator.rw", "match": "[,:.]" }
+      ]
+    }
+  }
+}

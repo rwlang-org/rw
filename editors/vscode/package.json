@@ -1,0 +1,96 @@
+{
+  "name": "rw",
+  "displayName": "rw",
+  "description": "The rw language: highlighting, errors while typing, completion, and commands to build and run",
+  "version": "0.1.0",
+  "publisher": "rwlang",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/rwlang-org/rw", "directory": "editors/vscode" },
+  "bugs": "https://github.com/rwlang-org/rw/issues",
+  "homepage": "https://rwlang-org.github.io/rw/",
+  "categories": ["Programming Languages", "Formatters"],
+  "engines": { "vscode": "^1.91.0" },
+  "main": "./src/extension.js",
+  "activationEvents": ["onLanguage:rw"],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Programs are not built or run, and `rw.path` of the workspace is not used.",
+      "restrictedConfigurations": ["rw.path"]
+    },
+    "virtualWorkspaces": { "supported": "limited", "description": "Only highlighting works." }
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "rw",
+        "aliases": ["rw"],
+        "extensions": [".rw"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [{ "language": "rw", "scopeName": "source.rw", "path": "./syntaxes/rw.tmLanguage.json" }],
+    "commands": [
+      { "command": "rw.run", "title": "Run File", "category": "rw", "icon": "$(play)" },
+      { "command": "rw.build", "title": "Build File", "category": "rw" },
+      { "command": "rw.restartServer", "title": "Restart Language Server", "category": "rw" }
+    ],
+    "menus": {
+      "editor/title/run": [{ "command": "rw.run", "when": "resourceLangId == rw", "group": "navigation" }],
+      "commandPalette": [
+        { "command": "rw.run", "when": "editorLangId == rw && isWorkspaceTrusted" },
+        { "command": "rw.build", "when": "editorLangId == rw && isWorkspaceTrusted" }
+      ]
+    },
+    "configuration": {
+      "title": "rw",
+      "properties": {
+        "rw.path": {
+          "type": "string",
+          "default": "rwc",
+          "scope": "machine-overridable",
+          "markdownDescription": "The compiler: a name to look up in `PATH`, or a path."
+        },
+        "rw.server.enabled": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Start the language server, `rwc lsp`."
+        }
+      }
+    },
+    "configurationDefaults": {
+      "[rw]": { "editor.insertSpaces": true, "editor.tabSize": 4, "editor.detectIndentation": false }
+    },
+    "taskDefinitions": [
+      {
+        "type": "rw",
+        "required": ["verb"],
+        "properties": { "verb": { "type": "string", "enum": ["build", "run"], "description": "What `rwc` does" } }
+      }
+    ],
+    "problemMatchers": [
+      {
+        "name": "rwc",
+        "owner": "rwc",
+        "source": "rwc",
+        "fileLocation": "autoDetect",
+        "pattern": [
+          { "regexp": "^(error|warning)(?:\\[([\\w-]+)\\])?: (.*)$", "severity": 1, "code": 2, "message": 3 },
+          { "regexp": "^\\s*--> (.+):(\\d+):(\\d+)$", "file": 1, "line": 2, "column": 3 }
+        ]
+      }
+    ]
+  },
+  "scripts": {
+    "test": "node --test test/grammar.test.js",
+    "test:editor": "node test/editor.js",
+    "package": "vsce package"
+  },
+  "dependencies": { "vscode-languageclient": "^9.0.1" },
+  "devDependencies": {
+    "@vscode/test-electron": "^2.4.1",
+    "@vscode/vsce": "^3.2.0",
+    "vscode-oniguruma": "^2.0.1",
+    "vscode-textmate": "^9.1.0"
+  }
+}
