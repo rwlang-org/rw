@@ -52,6 +52,17 @@ uv run rwc watch examples/hello.rw  # rebuild and rerun on every change
 
 For installation prerequisites and detailed setup, see [INSTALL.md](INSTALL.md).
 
+## Editors
+
+`rwc lsp` is a language server: errors while typing, hover, go to definition, references,
+rename, completion, and formatting.
+
+| Editor | Setup |
+|---|---|
+| Neovim | [`vim/lsp.lua`](vim/lsp.lua) and [`vim/treesitter.lua`](vim/treesitter.lua), see [INSTALL.md](INSTALL.md#neovim) |
+| Vim | `set runtimepath+=/path/to/rw/vim` for highlighting |
+| Helix, Zed | [`editors/tree-sitter-rw`](editors/tree-sitter-rw/README.md) |
+
 ## A web server in rw
 
 `examples/web.rw` is a small web framework written in rw, with routing, path
