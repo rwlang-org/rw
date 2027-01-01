@@ -17,6 +17,7 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple, Union
 
 from llvmlite import ir
 
+from . import assembly
 from . import ast_nodes as A
 from . import types as T
 from .debuginfo import DebugInfo
@@ -133,7 +134,9 @@ def record_struct_type(cls: T.ClassType) -> ir.LiteralStructType:
 class IRGen:
     def __init__(self, program: "LoadedProgram", sema: SemaResult, checked: bool = True,
                  debug: Optional[str] = None, cell: Optional[Cell] = None,
-                 main_file: Optional[str] = None, freestanding: bool = False) -> None:
+                 main_file: Optional[str] = None, freestanding: bool = False,
+                 triple: Optional[str] = None) -> None:
+        self._arch = assembly.arch_of(triple) if triple else assembly.host_arch()   # for spec 132
         self.program = program
         self._freestanding = freestanding   # spec 131
         self._cell = cell
@@ -594,7 +597,9 @@ class IRGen:
     def _emit_bodies(self, functions: List[FuncKey]) -> None:
         for key in functions:
             node = self.sema.functions[key].node
-            if not node.declared_only:
+            if node.asm is not None:
+                assembly.emit(self.funcs[key], self.sema.functions[key], self._arch)
+            elif not node.declared_only:
                 self._emit_function(key, node)
         # Closure bodies (spec 71), including closures created inside them.
         while self._pending_closures:
@@ -3212,17 +3217,17 @@ class FunctionCtx:
 
 
 def generate(program: LoadedProgram, sema: SemaResult, checked: bool = True, debug: Optional[str] = None,
-             cell: Optional[Cell] = None, freestanding: bool = False) -> ir.Module:
+             cell: Optional[Cell] = None, freestanding: bool = False, triple: Optional[str] = None) -> ir.Module:
     """`debug` adds debug information (spec 120): "plain" or "optimized", by
     what will be done with the module."""
     with deep_recursion(lambda: too_deep(program.paths.get(program.root_name, "<input>"))):
-        return IRGen(program, sema, checked, debug, cell, freestanding=freestanding).generate()
+        return IRGen(program, sema, checked, debug, cell, freestanding=freestanding, triple=triple).generate()
 
 
 def generate_module(program: LoadedProgram, sema: SemaResult, name: Optional[str], checked: bool = True,
-                    debug: Optional[str] = None) -> ir.Module:
+                    debug: Optional[str] = None, triple: Optional[str] = None) -> ir.Module:
     """The module `name` alone (spec 126); None is the entry module."""
     path = program.paths[program.root_name if name is None else name]
     main_file = program.files.get(path, [path])[0]
     with deep_recursion(lambda: too_deep(path)):
-        return IRGen(program, sema, checked, debug, main_file=main_file).generate_module(name)
+        return IRGen(program, sema, checked, debug, main_file=main_file, triple=triple).generate_module(name)

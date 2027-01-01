@@ -1,12 +1,31 @@
 # A kernel for the `virt` machine of QEMU (aarch64), without any runtime: see
 # README.md. It prints to the serial port and counts interrupts of the timer.
 
-# In boot-aarch64.S.
-extern "c" def wait_for_interrupt() -> void
-extern "c" def enable_interrupts() -> void
-extern "c" def timer_frequency() -> usize
-extern "c" def timer_start(ticks: usize) -> void
-extern "c" def power_off() -> Never
+# ---------- the processor ----------
+
+extern "asm" def wait_for_interrupt() -> void:
+    "wfi"
+
+extern "asm" def enable_interrupts() -> void:
+    "msr daifclr, #2"
+
+extern "asm" def timer_frequency() -> usize:
+    "mrs {result}, cntfrq_el0"
+
+# The timer interrupts once, after `ticks`.
+extern "asm" def timer_start(ticks: usize) -> void:
+    "msr cntv_tval_el0, {ticks}"
+    "mov {:x9}, #1"
+    "msr cntv_ctl_el0, {:x9}"
+
+# A call of the firmware (PSCI), which may change these registers.
+extern "asm" def firmware(function: u64) -> u64:
+    "hvc #0    // {function:x0} {result:x0} {:x1} {:x2} {:x3}"
+
+def power_off() -> Never:
+    firmware(0x84000008)    # ends QEMU
+    while true:
+        wait_for_interrupt()
 
 # ---------- the serial port (PL011) ----------
 

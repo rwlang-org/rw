@@ -716,6 +716,8 @@ class FuncDef:
     type_params: List[TypeParam] = field(default_factory=list)
     # An extern function with a body, for C to call (spec 130).
     exported: bool = False
+    # `extern "asm" def ...` (spec 132): the instructions; the body is empty.
+    asm: Optional[List[StringLit]] = None
 
     @property
     def declared_only(self) -> bool:

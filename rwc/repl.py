@@ -22,6 +22,7 @@ from typing import Any
 from llvmlite import binding as llvm
 
 from . import __version__
+from . import assembly
 from . import ast_nodes as A
 from . import types as T
 from .desugar import desugar_module
@@ -210,6 +211,7 @@ def _call(command: list[str]) -> None:
 def _machine() -> llvm.TargetMachine:
     llvm.initialize_native_target()
     llvm.initialize_native_asmprinter()
+    llvm.initialize_native_asmparser()   # for spec 132
     target = llvm.Target.from_default_triple()
     return target.create_target_machine(opt=0, reloc="pic", codemodel="default")
 
@@ -336,6 +338,7 @@ class Repl:
             self._lose(how)
         try:
             program, sema, cell, keys, removed, notes = self._check(text)
+            assembly.verify(program, sema, _find_clang(), llvm.get_default_triple(), [])
             cell.load = {n: self.variables[n].slot for n in cell.before}
             after = {n: ty for n, ty in cell.after.items() if not n.startswith("__")}
             slots = self._slots

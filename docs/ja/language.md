@@ -1432,6 +1432,33 @@ def main() -> int:
 検査は行いません。NULL、解放済み、範囲外のポインタや、型の境界に揃っていない
 ポインタを使うと、C と同じようにプログラムが異常終了するか、メモリが壊れます。
 
+プロセッサの命令は `extern "asm"` の関数として書きます。本体は命令を書いた
+1 つ以上の文字列です。`{name}` は引数のレジスタ、`{result}` は戻り値の
+レジスタを表します。
+
+```rw
+extern "asm" def read_counter() -> u64:
+    "mrs {result}, cntvct_el0"            # aarch64
+
+def main() -> int:
+    start = read_counter()
+    print(read_counter() >= start)
+    return 0
+```
+
+| 文字列の中の書き方 | 意味 |
+|---|---|
+| `{name}`、`{result}` | コンパイラが選ぶレジスタ |
+| `{name:x0}` | 指定したレジスタ |
+| `{:x9}` | 命令が書き換えるレジスタ `x9` |
+| `{{`、`}}` | 波括弧そのもの |
+
+書き換えるレジスタはすべて書いてください。メモリとフラグは書き換えても
+かまいませんが、スタックポインタは変更できません。引数と戻り値に使えるのは
+整数、`bool`、`ptr[T]` です。x86_64 では、clang のファイルと同じ AT&T 構文で
+書きます。このような関数を含むプログラムは、そのプロセッサ用にしか
+コンパイルできません。
+
 `rwc build --freestanding` を使うと、カーネルのように OS なしで動くプログラムを
 作れます。入口になるのは `extern "c"` で定義した関数です。整数、文字列リテラル、
 制御構文、ジェネリクス、ポインタが使えます。レコード、データを持つ enum、
@@ -1440,7 +1467,8 @@ def main() -> int:
 [例](https://github.com/rwlang-org/rw/tree/main/examples/kernel)があります。
 
 詳細: [spec 81](../specs/81-extern-c.md)、[spec 129](../specs/129-pointer-memory.md)、
-[spec 130](../specs/130-export-c.md)、[spec 131](../specs/131-freestanding.md)
+[spec 130](../specs/130-export-c.md)、[spec 131](../specs/131-freestanding.md)、
+[spec 132](../specs/132-assembly.md)
 
 ### 4.17 ジェネリックな関数
 
@@ -2534,7 +2562,7 @@ def test_add() -> void:
 | 構文 | [13](../specs/13-for-range-loop.md), [14](../specs/14-ternary-expr.md), [27](../specs/27-compound-assignment.md), [32](../specs/32-local-inference.md), [34](../specs/34-fstrings.md), [35](../specs/35-constants.md), [41](../specs/41-default-keyword-args.md), [47](../specs/47-with-defer.md), [85](../specs/85-multi-line-brackets.md), [89](../specs/89-in-operator.md), [91](../specs/91-for-unpacking.md), [92](../specs/92-format-specs.md), [93](../specs/93-string-literals.md), [95](../specs/95-panic-never.md), [97](../specs/97-constant-expressions.md), [99](../specs/99-iterators.md), [101](../specs/101-small-syntax.md), [116](../specs/116-variadic-parameters.md) |
 | レコード・関数値・クロージャ・ジェネリクス | [20](../specs/20-records.md), [21](../specs/21-function-values.md), [33](../specs/33-methods.md), [71](../specs/71-closures.md), [98](../specs/98-record-extras.md), [108](../specs/108-generic-functions.md), [109](../specs/109-traits.md), [115](../specs/115-generic-types.md) |
 | 変換と演算 | [26](../specs/26-conversions.md), [42](../specs/42-checked-division.md), [80](../specs/80-sized-integers.md), [83](../specs/83-overflow-arithmetic.md), [88](../specs/88-structural-equality.md) |
-| C との連携 | [81](../specs/81-extern-c.md), [129](../specs/129-pointer-memory.md), [130](../specs/130-export-c.md), [131](../specs/131-freestanding.md) |
+| C との連携 | [81](../specs/81-extern-c.md), [129](../specs/129-pointer-memory.md), [130](../specs/130-export-c.md), [131](../specs/131-freestanding.md), [132](../specs/132-assembly.md) |
 | モジュール | [17](../specs/17-namespaced-imports.md), [54](../specs/54-stdlib-bufio.md), [100](../specs/100-alias-imports.md), [105](../specs/105-project-manifest.md), [106](../specs/106-package-namespaces.md), [107](../specs/107-git-dependencies.md), [117](../specs/117-directory-modules.md) |
 | 並行処理 | [39](../specs/39-sleep-and-clocks.md), [44](../specs/44-channels.md), [45](../specs/45-await-all-any.md), [46](../specs/46-mutex.md), [76](../specs/76-rwlock-condvar.md), [78](../specs/78-select.md), [82](../specs/82-cancel-timeout.md), [86](../specs/86-spawn-any-call.md), [103](../specs/103-select-send-timeout.md), [112](../specs/112-colorless-functions.md) |
 | I/O とネットワーク | [12](../specs/12-netpoller-tcp.md), [15](../specs/15-file-io.md), [16](../specs/16-async-file-io.md), [25](../specs/25-blocking-fd-offload.md), [50](../specs/50-dial-listen-open.md), [51](../specs/51-io-errors.md), [52](../specs/52-write-all.md), [53](../specs/53-io-timeouts.md), [56](../specs/56-socket-options.md), [69](../specs/69-udp.md), [127](../specs/127-tls.md) |

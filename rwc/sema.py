@@ -17,6 +17,7 @@ from dataclasses import dataclass, field, fields, is_dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Set, Tuple, Union, get_args
 
+from . import assembly
 from . import ast_nodes as A
 from . import types as T
 from .consteval import ConstError, evaluate
@@ -1109,6 +1110,8 @@ class Sema:
                     rt = T.VOID if never else self._resolve_type(fn.return_type)
                     if fn.extern_symbol is not None:
                         self._check_extern_types(fn, params, rt)
+                    if fn.asm is not None:
+                        assembly.check(fn, params, rt, self.filename)
                     self.result.functions[key] = FuncSig(fn.name, params, rt, fn, mod_name, never)
                     if fn.type_params:
                         if "." not in fn.name:   # a method has those of its class
@@ -2335,7 +2338,7 @@ class Sema:
         return True
 
     def _check_func(self, fn: A.FuncDef) -> None:
-        if fn.declared_only:
+        if fn.declared_only or fn.asm is not None:
             return
         self._closure_counter = 0   # so that their names do not depend on other functions
         self._reject_nested_defer(fn.body, True)
