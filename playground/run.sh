@@ -9,7 +9,9 @@ cat > main.rw
 limit() { head -c 65536; cat > /dev/null; }
 
 limited() {   # limited SECONDS COMMAND...
-  { { { timeout -s KILL "$@" < /dev/null 2>&3; echo $? > status; } 2> /dev/null | limit; } 3>&1 1>&4 | limit >&2; } 4>&1
+  # What bash and timeout themselves say about the end of the program is dropped.
+  { { { timeout -s KILL "$1" bash -c 'exec "$@" 2>&3 3>&- 4>&-' - "${@:2}" < /dev/null; echo $? > status
+      } 2> /dev/null | limit; } 3>&1 1>&4 | limit >&2; } 4>&1
   return "$(cat status)"
 }
 
