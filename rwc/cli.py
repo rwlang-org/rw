@@ -10,7 +10,7 @@ from typing import Callable, Optional, Sequence
 
 from . import __version__
 from .diagnostics import WARNING_RULES, CompileError, Diagnostic, DiagnosticRenderer, WarningPolicy, use_color
-from .driver import check_directory, check_source, compile_source, emit_ast, emit_ir, run_executable
+from .driver import check_directory, check_source, compile_freestanding, compile_source, emit_ast, emit_ir, run_executable
 from .formatter import format_source
 from .lexer import LexerError
 from .loader import directory_module_of, module_files
@@ -82,8 +82,18 @@ def _add_warning_args(p: argparse.ArgumentParser) -> None:
 def cmd_build(args: argparse.Namespace) -> int:
     src_path = Path(args.input)
     source = _read_source(src_path)
-    out_path = Path(args.output) if args.output else src_path.with_suffix("")
+    out_path = Path(args.output) if args.output else src_path.with_suffix(".o" if args.freestanding else "")
+    if args.freestanding and (args.incremental or args.libs or args.lib_dirs):
+        print("rwc: --freestanding makes an object file, without --incremental, -l, and -L", file=sys.stderr)
+        return 2
+    if args.target and not args.freestanding:
+        print("rwc: --target needs --freestanding", file=sys.stderr)
+        return 2
     try:
+        if args.freestanding:
+            compile_freestanding(source, str(src_path), out_path, target=args.target, checked=not args.unchecked,
+                                 debug=args.debug, opt_level=args.opt, warnings=_warning_policy(args))
+            return 0
         compile_source(source, filename=str(src_path), output=out_path, debug=args.debug,
                        checked=not args.unchecked, opt_level=args.opt, warnings=_warning_policy(args),
                        link_libs=args.libs, link_dirs=args.lib_dirs, incremental=args.incremental or None)
@@ -393,6 +403,11 @@ def main(argv: Optional[list[str]] = None) -> int:
                          help="add debug information for lldb and gdb; the default level is then -O0 (spec 120)")
     incremental_help = "compile only the modules that changed, and keep the rest for the next time (spec 126)"
     p_build.add_argument("--incremental", action="store_true", help=incremental_help)
+    p_build.add_argument("--freestanding", action="store_true",
+                         help="make an object file that needs no operating system (spec 131)")
+    p_build.add_argument("--target", metavar="TRIPLE",
+                         help="with --freestanding: what to compile for, such as x86_64-unknown-none "
+                              "(default: this machine's processor)")
     _add_warning_args(p_build)
     _add_link_args(p_build)
     p_build.set_defaults(func=cmd_build)

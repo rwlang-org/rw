@@ -291,6 +291,12 @@ BUILTIN_FUNCS: frozenset[str] = frozenset({
     "unwrap", "expect", "unwrap_or", "map_err",
 })
 
+# What a freestanding program may define for the compiler (spec 131).
+FREESTANDING_HOOKS: Dict[str, Tuple[List[T.Type], T.Type]] = {
+    "rw_alloc": ([T.U64], T.PtrType(T.U8)),
+    "rw_on_panic": ([T.PtrType(T.U8), T.U64], T.VOID),
+}
+
 # Builtins that give way to a function of the program with the same name, so
 # that adding them did not change programs that already had one (spec 91).
 _PAIRING = ("enumerate", "zip", "dict_items")
@@ -1068,7 +1074,8 @@ class Sema:
                             f"duplicate function: {fn.name}", labels=self._first_defined(mod, fn),
                         ))
                     if fn.extern_symbol is not None and (fn.extern_symbol == "main"
-                                                         or fn.extern_symbol.startswith("rw_")):
+                                                         or fn.extern_symbol.startswith("rw_")
+                                                         and fn.extern_symbol not in FREESTANDING_HOOKS):
                         raise CompileError(Diagnostic(
                             self.filename, fn.line, fn.col, len(fn.name),
                             f"C symbol `{fn.extern_symbol}` is reserved by the rw runtime",
@@ -2295,6 +2302,12 @@ class Sema:
                 raise bad(pt, f"parameter `{pname}`", prm.line, prm.col, len(pname))
         if rt is not T.VOID and not _ffi_type(rt):
             raise bad(rt, "the return type", fn.line, fn.col, len(fn.name))
+        hook = FREESTANDING_HOOKS.get(fn.extern_symbol or "")
+        if hook is not None and ([t for _, t in params], rt) != hook:
+            raise CompileError(Diagnostic(
+                self.filename, fn.line, fn.col, len(fn.name),
+                f"`{fn.extern_symbol}` must have the type `({', '.join(map(str, hook[0]))}) -> {hook[1]}`",
+            ))
         others = [(k, s) for k, s in self.result.functions.items()
                   if s.node.extern_symbol == fn.extern_symbol]
         for _, other in others:

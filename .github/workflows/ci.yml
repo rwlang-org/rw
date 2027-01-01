@@ -59,6 +59,28 @@ jobs:
           alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2
           sh /src/scripts/test-alpine.sh
 
+  kernel:
+    # Programs without an operating system (spec 131), started in QEMU.
+    runs-on: ubuntu-latest
+    name: kernel (QEMU)
+    env:
+      UV_PYTHON: "3.12"
+      RW_TEST_QEMU: "1" # a missing tool is a failure
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - name: Install QEMU and lld
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lld qemu-system-arm
+      - name: Install Python deps via uv
+        run: uv sync --extra dev
+      - name: Run tests
+        run: uv run pytest -v tests/test_freestanding.py
+
   coverage:
     runs-on: ubuntu-latest
     name: coverage

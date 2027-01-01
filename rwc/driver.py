@@ -19,6 +19,7 @@ from llvmlite import binding as llvm_binding
 
 from .ast_nodes import Module as ASTModule
 from .diagnostics import CompileError, Diagnostic, WarningPolicy
+from .freestanding import compile_object, default_target
 from .irgen import generate as irgen_generate
 from .lexer import LexerError
 from .loader import load_program
@@ -198,6 +199,24 @@ def compile_source(
             subprocess.run(["dsymutil", str(output)], capture_output=True, check=False)
 
     return CompileResult(output=Path(output))
+
+
+def compile_freestanding(source: str, filename: str, output: Path, *, target: Optional[str] = None,
+                         checked: bool = True, debug: bool = False, opt_level: Optional[int] = None,
+                         warnings: Optional[WarningPolicy] = None) -> None:
+    """Compile to an object file for a program without an operating system
+    (spec 131). The entry point and the rest of linking are up to the user."""
+    level = 0 if debug and opt_level is None else resolve_opt_level(opt_level)
+    try:
+        program = load_program(source, filename)
+        sema = analyze_program(program, filename=filename, require_main=False)
+        if warnings is not None:
+            warnings.apply(sema.warnings)
+        mod = irgen_generate(program, sema, checked, ("optimized" if level else "plain") if debug else None,
+                             freestanding=True)
+    except (LexerError, ParserError) as e:
+        raise CompileError(Diagnostic(filename, e.line, e.col, e.length, e.message)) from e
+    compile_object(mod, _find_clang(), target or default_target(), level, debug, output, filename)
 
 
 def emit_ir(source: str, filename: str, checked: bool = True) -> str:
