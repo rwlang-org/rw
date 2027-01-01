@@ -176,6 +176,22 @@ class _Frame:
 
 
 @dataclass
+class Cell:
+    """What `rwc repl` runs next (spec 124): a function whose variables go on
+    living. `enter` gives those of the earlier cells."""
+    name: str
+    enter: Callable[["Sema"], Dict[str, T.Type]]
+    # Filled in by Sema: the variables at the start and at the end, and which
+    # of the earlier ones were declared again.
+    before: Dict[str, T.Type] = field(default_factory=dict)
+    after: Dict[str, T.Type] = field(default_factory=dict)
+    redeclared: set = field(default_factory=set)
+    # Where to load and to store them: the number of a slot, by name.
+    load: Dict[str, int] = field(default_factory=dict)
+    store: Dict[str, int] = field(default_factory=dict)
+
+
+@dataclass
 class SemaResult:
     filename: str
     functions: Dict[FuncKey, FuncSig]
@@ -490,8 +506,10 @@ class _PhaseFailed(Exception):
 
 
 class Sema:
-    def __init__(self, program: LoadedProgram, filename: str, require_main: bool = True) -> None:
+    def __init__(self, program: LoadedProgram, filename: str, require_main: bool = True,
+                 cell: Optional[Cell] = None) -> None:
         self.program = program
+        self._cell = cell
         self._require_main = require_main
         self.filename = filename
         # The entry file; `filename` tracks the module currently being checked
@@ -2275,6 +2293,18 @@ class Sema:
                     f"C symbol `{fn.extern_symbol}` is already declared with a different signature",
                 ))
 
+    def _is_cell(self, fn: A.FuncDef) -> bool:
+        return self._cell is not None and self.current_module is None and fn.name == self._cell.name
+
+    def _declares_again(self, stmt: A.VarDecl, locals_: Dict[str, T.Type]) -> bool:
+        """Whether `stmt` declares a variable that an earlier cell declared,
+        which is allowed once in a cell."""
+        cell = self._cell
+        if cell is None or locals_ is not cell.after or stmt.name in cell.redeclared or stmt.name not in cell.before:
+            return False
+        cell.redeclared.add(stmt.name)
+        return True
+
     def _check_func(self, fn: A.FuncDef) -> None:
         if fn.extern_symbol is not None:
             return
@@ -2287,6 +2317,11 @@ class Sema:
         for pname, pty in sig.params:
             locals_[pname] = pty
             self.result.local_types[(self.current_module, fn.name, pname)] = pty
+        if self._is_cell(fn):
+            assert self._cell is not None
+            self._cell.before = self._cell.enter(self)
+            locals_ = self._cell.after
+            locals_.update(self._cell.before)
         self._frames.append(_Frame())
         ended = self._check_block(fn, fn.body, locals_, T.NEVER if sig.never else sig.return_type)
         self._pop_frame()
@@ -2406,7 +2441,8 @@ class Sema:
             self.result.local_types[(self.current_module, fn.name, inner.name)] = info.type
             return False
         if isinstance(stmt, A.VarDecl):
-            if stmt.name in locals_ and not (stmt.implicit and locals_[stmt.name] is T.INT):
+            if stmt.name in locals_ and not (stmt.implicit and locals_[stmt.name] is T.INT) and (
+                    not self._declares_again(stmt, locals_)):
                 if stmt.implicit:
                     raise CompileError(Diagnostic(
                         self.filename, stmt.line, stmt.col, len(stmt.name),
@@ -2555,6 +2591,9 @@ class Sema:
             return False
 
         if isinstance(stmt, A.Return):
+            if self._is_cell(fn):
+                raise CompileError(Diagnostic(
+                    self.filename, stmt.line, stmt.col, 6, "`return` is only possible in a function"))
             if ret_ty is T.NEVER:
                 raise CompileError(Diagnostic(
                     self.filename, stmt.line, stmt.col, 6,
@@ -4560,8 +4599,9 @@ def analyze(module: A.Module, filename: str = "<input>") -> SemaResult:
     return Sema(program, filename).analyze()
 
 
-def analyze_program(program: LoadedProgram, filename: str = "<input>", require_main: bool = True) -> SemaResult:
+def analyze_program(program: LoadedProgram, filename: str = "<input>", require_main: bool = True,
+                    cell: Optional[Cell] = None) -> SemaResult:
     with deep_recursion(lambda: too_deep(filename)), program.locating_errors():
-        result = Sema(program, filename, require_main).analyze()
+        result = Sema(program, filename, require_main, cell).analyze()
     result.warnings = [program.relocate(w) for w in result.warnings]
     return result

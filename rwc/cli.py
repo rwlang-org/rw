@@ -199,6 +199,13 @@ def cmd_lint(args: argparse.Namespace) -> int:
     return 1 if failed or count else 0
 
 
+def cmd_repl(args: argparse.Namespace) -> int:
+    """Run what is typed, line by line (spec 124)."""
+    from .repl import main as run
+
+    return run(lambda e, sources: _show(e.diagnostics, sources), args.libs, args.lib_dirs)
+
+
 def cmd_lsp(args: argparse.Namespace) -> int:
     """Run the language server for editors (spec 121)."""
     from .lsp import main as serve
@@ -389,6 +396,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_lint.add_argument("-W", action="append", metavar="[no-]RULE", help="turn a rule off (no-RULE) or back on")
     p_lint.add_argument("--rules", action="store_true", help="list the rules")
     p_lint.set_defaults(func=cmd_lint)
+
+    p_repl = sub.add_parser("repl", help="run rw line by line")
+    _add_link_args(p_repl)
+    p_repl.set_defaults(func=cmd_repl)
 
     p_lsp = sub.add_parser("lsp", help="run the language server, for editors")
     p_lsp.add_argument("--stdio", action="store_true", help="accepted because some editors pass it; it is the only way")

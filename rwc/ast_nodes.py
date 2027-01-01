@@ -421,6 +421,7 @@ class ExprStmt:
     expr: Expr
     line: int
     col: int
+    show: bool = False   # print the value; only in `rwc repl` (spec 124)
 
 
 @dataclass

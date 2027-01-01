@@ -22,7 +22,7 @@ from . import types as T
 from .debuginfo import DebugInfo
 from .diagnostics import deep_recursion, too_deep
 from .loader import LoadedProgram
-from .sema import FuncKey, SemaResult
+from .sema import Cell, FuncKey, SemaResult
 
 
 # ---------- LLVM type helpers ----------
@@ -119,8 +119,9 @@ def record_struct_type(cls: T.ClassType) -> ir.LiteralStructType:
 
 class IRGen:
     def __init__(self, program: "LoadedProgram", sema: SemaResult, checked: bool = True,
-                 debug: Optional[str] = None) -> None:
+                 debug: Optional[str] = None, cell: Optional[Cell] = None) -> None:
         self.program = program
+        self._cell = cell
         self.sema = sema
         # Run-time checks for integer division (spec 42); `--unchecked` turns
         # them off.
@@ -545,9 +546,36 @@ class IRGen:
         while self._pending_closures:
             self._emit_closure(self._pending_closures.pop(0))
 
+        if self._cell is not None:
+            # A library with one entry point, next to those of other cells.
+            for fn in self.mod.functions:
+                if not fn.is_declaration and fn is not self.funcs[(None, self._cell.name)]:
+                    fn.linkage = "internal"
+            return self.mod
         # Synthesize the real C @main.
         self._emit_c_main()
         return self.mod
+
+    def _cell_slot(self, slot: int, ty: T.Type, b: ir.IRBuilder) -> ir.Value:
+        """Where a variable lives between cells (spec 124)."""
+        fn = self.mod.globals.get("rw_repl_slot") or ir.Function(
+            self.mod, ir.FunctionType(I8P, [I64, I64]), "rw_repl_slot")
+        llty = llvm_type_of(ty)
+        return b.bitcast(b.call(fn, [ir.Constant(I64, slot), self._sizeof(llty, b)]), llty.as_pointer())
+
+    def _enter_cell(self, ctx: "FunctionCtx") -> None:
+        assert self._cell is not None
+        for name, slot in self._cell.load.items():
+            place = self._cell_slot(slot, self._cell.before[name], ctx.builder)
+            local = ctx.locals[name] = ctx.alloca(place.type.pointee, name=name)
+            ctx.builder.store(ctx.builder.load(place), local)
+
+    def _leave_cell(self, ctx: "FunctionCtx") -> None:
+        """Keep the variables: only here, so a cell that panics changes none."""
+        assert self._cell is not None
+        for name, slot in self._cell.store.items():
+            place = self._cell_slot(slot, self._cell.after[name], ctx.builder)
+            ctx.builder.store(ctx.builder.load(ctx.locals[name]), place)
 
     def _declare_extern(self, symbol: str, fty: ir.FunctionType, sig) -> ir.Function:
         """`declare` a C function (spec 81). Sema has checked that every
@@ -605,15 +633,32 @@ class IRGen:
             for i, (pname, pty) in enumerate(sig.params, 1):
                 self._debug.declare(ctx, pname, pty, locals_[pname], i)
         self._emit_safepoint(ctx)
+        is_cell = self._cell is not None and key == (None, self._cell.name)
+        if is_cell:
+            self._enter_cell(ctx)
         self._emit_block(ast_fn.body, ctx)
 
         # If the block didn't terminate, add a synthetic terminator (for void) or unreachable.
         if not ctx.builder.block.is_terminated:
             self._emit_cleanups(ctx, 0)
+            if is_cell:
+                self._leave_cell(ctx)
             if sig.return_type is T.VOID:
                 ctx.builder.ret_void()
             else:
                 ctx.builder.unreachable()
+
+    def _emit_show(self, ty: T.Type, v: ir.Value, b: ir.IRBuilder) -> None:
+        """Print the value of an expression in `rwc repl`, like an element of a list."""
+        if ty is T.VOID:
+            return
+        if T.not_printable(ty) is not None:
+            text = self._emit_string_literal(f"<{ty}>", b)
+        else:
+            sb = b.call(self._rw_sb_new, [])
+            self._emit_fmt(b, ty, v, sb, ir.Constant(I8P, None))
+            text = b.call(self._rw_sb_str, [sb])
+        b.call(self._rw_print_str, [text])
 
     # ---------- statements ----------
     def _emit_block(self, stmts: List[A.Stmt], ctx: "FunctionCtx") -> None:
@@ -709,6 +754,8 @@ class IRGen:
                 # The Future is discarded, so nobody will await it: detach
                 # the fiber so it is freed when it finishes (spec 19).
                 b.call(self._rw_detach, [val])
+            elif stmt.show and not ctx.builder.block.is_terminated:
+                self._emit_show(self.sema.expr_types[id(stmt.expr)], val, ctx.builder)
             return
         if isinstance(stmt, A.Return):
             if stmt.value is None:
@@ -2765,8 +2812,10 @@ class IRGen:
     def _where(self, line: int, ctx: "FunctionCtx") -> str:
         """The place that a failed run-time check reports. A module of several
         files needs the file too (spec 117)."""
-        path = self.program.paths.get(ctx.func_key[0] or "", "")
+        path = self.program.paths.get(ctx.func_key[0] or self.program.root_name, "")
         file, at = self.program.locate(path, line)
+        if self._cell is not None and ctx.func_key == (None, self._cell.name):
+            return f"at line {at} of {file}"
         return f"in {ctx.func_key[1]} (line {at}" + (f" of {Path(file).name})" if file != path else ")")
 
     def _checked_int_div(self, op: str, l: ir.Value, r: ir.Value, ty: T.IntType, expr: A.BinOp,
@@ -3056,8 +3105,9 @@ class FunctionCtx:
         return ab.alloca(ty, name=name)
 
 
-def generate(program: LoadedProgram, sema: SemaResult, checked: bool = True, debug: Optional[str] = None) -> ir.Module:
+def generate(program: LoadedProgram, sema: SemaResult, checked: bool = True, debug: Optional[str] = None,
+             cell: Optional[Cell] = None) -> ir.Module:
     """`debug` adds debug information (spec 120): "plain" or "optimized", by
     what will be done with the module."""
     with deep_recursion(lambda: too_deep(program.paths.get(program.root_name, "<input>"))):
-        return IRGen(program, sema, checked, debug).generate()
+        return IRGen(program, sema, checked, debug, cell).generate()

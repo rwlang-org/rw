@@ -309,6 +309,9 @@ void    rw_await_void(rw_future_t *f);
 
 /* process lifecycle (rwc inserts calls in @main) */
 void rw_init(void);
+
+/* abort() after a mistake of the program, such as an index out of range. */
+_Noreturn void rw_abort(void);
 void rw_shutdown(void);
 
 #ifdef __cplusplus

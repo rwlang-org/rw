@@ -387,6 +387,43 @@ def substitute(t: Type, binding: Dict[str, Type]) -> Type:
     return _with_parts(t, [substitute(p, binding) for p in parts])
 
 
+def moved(t: Type, find: Callable[[Optional[str], str], Optional[Type]]) -> Optional[Type]:
+    """`t` with the classes and enums that `find` gives for a module and a name,
+    which are those of another analysis of the program (spec 124). None if one
+    is missing."""
+    parts = []
+    for p in _parts(t) or []:
+        q = moved(p, find)
+        if q is None:
+            return None
+        parts.append(q)
+    if isinstance(t, (ClassType, EnumType)):
+        new = find(t.module, t.short_name)
+        if not isinstance(new, type(t)) or len(new.params) != len(parts):
+            return None
+        return new.apply(parts) if parts else new
+    return _with_parts(t, parts) if parts else t
+
+
+def layout(t: Type) -> str:
+    """What the values of `t` are made of, with every class and enum in it. Two
+    types with the same layout, from two analyses, have the same values."""
+    found: Dict[Type, str] = {}
+
+    def visit(x: Type) -> None:
+        if x in found:
+            return
+        found[x] = str(x)
+        if isinstance(x, ClassType):
+            found[x] += str([(n, str(f)) for n, f in x.fields])
+        elif isinstance(x, EnumType):
+            found[x] += str(list(zip(x.variants, map(str, x.payloads), strict=True)))
+        for part in [*components(x), *(_parts(x) or [])]:
+            visit(part)
+    visit(t)
+    return "; ".join(found.values())
+
+
 def type_vars(t: Type) -> Set[str]:
     """The names of the type parameters in `t`."""
     if isinstance(t, TypeVar):
