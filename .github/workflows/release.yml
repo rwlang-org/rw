@@ -68,7 +68,8 @@ jobs:
           uv pip install . pyinstaller
           uv run --no-sync pyinstaller --noconfirm --onedir --name rwc \
             --copy-metadata rw --collect-all llvmlite \
-            --add-data runtime/librw.a:runtime \
+            --add-data runtime/librw.a:runtime --add-data runtime/repl.c:runtime \
+            --add-data runtime/runtime.h:runtime --add-data runtime/rwgc.h:runtime \
             --add-data stdlib:stdlib \
             --add-data scripts:scripts \
             packaging/rwc_entry.py
@@ -91,6 +92,7 @@ jobs:
           ./"${{ steps.pkg.outputs.name }}"/rwc --version
           ./"${{ steps.pkg.outputs.name }}"/rwc run hello.rw
           ./"${{ steps.pkg.outputs.name }}"/rwc run json_basic.rw | diff - json_basic.rw.expected
+          echo '1 + 2' | ./"${{ steps.pkg.outputs.name }}"/rwc repl | grep -x 3
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.pkg.outputs.name }}
@@ -118,6 +120,7 @@ jobs:
           cd "$tmp"
           venv/bin/rwc run hello.rw
           venv/bin/rwc run json_basic.rw | diff - json_basic.rw.expected
+          echo '1 + 2' | venv/bin/rwc repl | grep -x 3
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: python-dist

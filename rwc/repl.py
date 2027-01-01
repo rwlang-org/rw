@@ -195,10 +195,9 @@ def _build_host(exe: Path) -> None:
     runtime = _find_runtime_dir()
     lib = _ensure_runtime_built(runtime)
     gc = gc_link_flags()
-    include = [f"-I{f[2:].removesuffix('/lib')}/include" for f in gc if f.startswith("-L")]
     whole = ([f"-Wl,-force_load,{lib}"] if sys.platform == "darwin" else
              ["-Wl,--whole-archive", str(lib), "-Wl,--no-whole-archive", "-rdynamic", "-ldl"])
-    _call([_find_clang(), "-O1", "-std=c11", "-D_GNU_SOURCE", *include, str(runtime / "repl.c"), *whole, *gc,
+    _call([_find_clang(), "-O1", "-std=c11", "-D_GNU_SOURCE", str(runtime / "repl.c"), *whole, *gc,
            "-lpthread", "-lm", "-o", str(exe)])
 
 
