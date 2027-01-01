@@ -258,7 +258,8 @@ BUILTIN_FUNCS: frozenset[str] = frozenset({
     "int", "float", "str",
     "i8", "i16", "i32", "i64", "isize", "u8", "u16", "u32", "u64", "usize",
     "checked_add", "checked_sub", "checked_mul", "saturating_add", "saturating_sub", "saturating_mul",
-    "ptr_null", "ptr_is_null", "cstr", "str_from_cstr", "bytes_ptr", "bytes_from_ptr",
+    "ptr_null", "ptr_is_null", "ptr_new", "ptr_load", "ptr_store", "ptr_load_volatile", "ptr_store_volatile",
+    "ptr_add", "ptr_cast", "ptr_addr", "ptr_from_addr", "cstr", "str_from_cstr", "bytes_ptr", "bytes_from_ptr",
     "str_split", "str_join", "str_strip", "str_replace", "str_lower", "str_upper",
     "str_contains", "str_ends_with",
     "str_lstrip", "str_rstrip", "str_rfind",
@@ -294,7 +295,10 @@ BUILTIN_FUNCS: frozenset[str] = frozenset({
 # that adding them did not change programs that already had one (spec 91).
 _PAIRING = ("enumerate", "zip", "dict_items")
 _PAYLOAD = ("unwrap", "expect", "unwrap_or", "map_err")
-_SHADOWABLE = frozenset({*_PAIRING, *_PAYLOAD, "bytes_from_list", "list_from_bytes", "panic"})
+# Memory through C pointers (spec 129): name -> number of arguments.
+_PTR_MEMORY = {"ptr_new": 1, "ptr_load": 1, "ptr_store": 2, "ptr_load_volatile": 1, "ptr_store_volatile": 2,
+               "ptr_add": 2, "ptr_cast": 1, "ptr_addr": 1, "ptr_from_addr": 1}
+_SHADOWABLE = frozenset({*_PAIRING, *_PAYLOAD, *_PTR_MEMORY, "bytes_from_list", "list_from_bytes", "panic"})
 
 # Limits that stop a generic function that calls itself with other types each
 # time (spec 108).
@@ -2789,7 +2793,8 @@ class Sema:
             self._is_builtin_call(expr, "dict_new", locals_) or isinstance(expr, A.DictLit)
         ):
             self._type_hints[id(expr)] = expected
-        elif isinstance(expected, T.PtrType) and self._is_builtin_call(expr, "ptr_null", locals_):
+        elif isinstance(expected, T.PtrType) and any(
+                self._is_builtin_call(expr, name, locals_) for name in ("ptr_null", "ptr_new", "ptr_cast", "ptr_from_addr")):
             self._type_hints[id(expr)] = expected
         elif isinstance(expected, T.ChannelType) and self._is_builtin_call(expr, "chan_new", locals_):
             self._type_hints[id(expr)] = expected
@@ -3573,6 +3578,8 @@ class Sema:
                     f"ptr_is_null argument must be a ptr, found `{at}`",
                 ))
             return T.BOOL
+        if call.callee in _PTR_MEMORY:
+            return self._check_ptr_memory(fn, call, locals_)
         # Builtin: list_new() -> List[T]. With no expected type (see
         # _check_expr_expect) it is List[int], as before spec 22.
         if call.callee == "list_new":
@@ -4354,6 +4361,51 @@ class Sema:
         return name in BUILTIN_FUNCS and not (
             name in _SHADOWABLE
             and ((self.current_module, name) in self.result.functions or name in self._from_env))
+
+    def _check_ptr_memory(self, fn: A.FuncDef, call: A.Call, locals_: Dict[str, T.Type]) -> T.Type:
+        """The builtins that read, write, and make C pointers (spec 129)."""
+        name = call.callee
+        self._reject_keywords(call.args, name)
+
+        def fail(message: str, help: Optional[str] = None) -> CompileError:
+            return CompileError(Diagnostic(self.filename, call.line, call.col, len(name), message, help=help))
+
+        want = _PTR_MEMORY[name]
+        if len(call.args) != want:
+            raise fail(f"{name} takes {want} argument{'s' if want != 1 else ''}, got {len(call.args)}")
+        hint = self._type_hints.get(id(call))
+        if name == "ptr_from_addr":
+            at = self._check_expr_expect(fn, call.args[0], locals_, T.U64)
+            if at != T.U64:
+                raise fail(f"ptr_from_addr argument must be `u64` (usize), found `{at}`")
+            return hint if isinstance(hint, T.PtrType) else T.PtrType(T.VOID)
+        if name == "ptr_new":
+            elem = (self._check_expr_expect(fn, call.args[0], locals_, hint.elem) if isinstance(hint, T.PtrType)
+                    else self._check_expr(fn, call.args[0], locals_))
+            if not _ffi_type(elem):
+                raise fail(f"ptr_new cannot hold a `{elem}`: only integers, float, bool, and ptr[T] can be in C memory")
+            return T.PtrType(elem)
+        ptr = self._check_expr(fn, call.args[0], locals_)
+        if not isinstance(ptr, T.PtrType):
+            raise fail(f"{name} {'first ' if want == 2 else ''}argument must be a ptr, found `{ptr}`")
+        if name == "ptr_addr":
+            return T.U64
+        if name == "ptr_cast":
+            if not isinstance(hint, T.PtrType):
+                raise fail("ptr_cast needs to know the type to convert to",
+                           "give the variable a type: `p: ptr[u32] = ptr_cast(q)`")
+            return hint
+        # The others use the size of what it points to.
+        if not _ffi_type(ptr.elem):
+            raise fail(f"{name} cannot be used on a `{ptr}`: only integers, float, bool, and ptr[T] can be in C memory",
+                       "convert it first: `p: ptr[u8] = ptr_cast(q)`")
+        if name.startswith("ptr_load"):
+            return ptr.elem
+        second = T.INT if name == "ptr_add" else ptr.elem
+        at = self._check_expr_expect(fn, call.args[1], locals_, second)
+        if at != second:
+            raise fail(f"{name} second argument must be `{second}`, found `{at}`")
+        return ptr if name == "ptr_add" else T.VOID
 
     def _check_pairing(self, fn: A.FuncDef, call: A.Call, locals_: Dict[str, T.Type]) -> T.Type:
         """enumerate(xs), zip(xs, ys, ...) and dict_items(d): lists of tuples

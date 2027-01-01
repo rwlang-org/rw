@@ -1433,15 +1433,42 @@ def main() -> int:
 - Parameters and the result may be integers ([3.2](#32-int-float-bool)),
   `float` (`double`), `bool`, and `ptr[T]`. Strings and bytes go through
   `cstr(s)` (a NUL-terminated copy) and `bytes_ptr(b)`.
-- `ptr[T]` is opaque. Use `ptr_null()`, `ptr_is_null(p)`, `==`,
-  `str_from_cstr(p)` (copy a C string; `""` for NULL), and
-  `bytes_from_ptr(p, n)` (copy n bytes). There is no dereference.
+- For `ptr[T]` there are `ptr_null()`, `ptr_is_null(p)`, `==`,
+  `str_from_cstr(p)` (copy a C string; `""` for NULL),
+  `bytes_from_ptr(p, n)` (copy n bytes), and the functions below.
 - libc is always linked. Name other libraries with `-l` / `-L`:
   `rwc run app.rw -l z`.
 - A C call blocks its worker thread and runs on the fiber's 64 KiB stack.
   Variadic functions (`printf`) cannot be declared.
 
-Details: [spec 81](specs/81-extern-c.md)
+C memory is read and written through pointers to integers, `float`, `bool`, and
+`ptr[T]`:
+
+| Function | Description |
+|---|---|
+| `ptr_new(v: T) -> ptr[T]` | new memory that holds `v`, freed by the GC |
+| `ptr_load(p: ptr[T]) -> T` | the value at `p` |
+| `ptr_store(p: ptr[T], v: T) -> void` | write `v` to `p` |
+| `ptr_load_volatile(p)`, `ptr_store_volatile(p, v)` | the same, but never left out, repeated, or moved past each other by the optimizer: for registers of devices |
+| `ptr_add(p: ptr[T], n: int) -> ptr[T]` | `n` elements (not bytes) after `p`, or before it if `n` is negative |
+| `ptr_cast(p: ptr[T]) -> ptr[U]` | the same address as another type, which the context has to give |
+| `ptr_addr(p: ptr[T]) -> usize` | the address as a number |
+| `ptr_from_addr(a: usize) -> ptr[T]` | the pointer with this address; `ptr[void]` if the context gives no type |
+
+```rw
+extern "c" def frexp(x: float, exponent: ptr[i32]) -> float
+
+def main() -> int:
+    exponent: ptr[i32] = ptr_new(0)
+    mantissa = frexp(48.0, exponent)
+    print(f"{mantissa} * 2^{ptr_load(exponent)}")    # 0.75 * 2^6
+    return 0
+```
+
+Nothing is checked: a pointer that is NULL, freed, past the end, or not aligned
+for its type crashes the program or damages its memory, as in C.
+
+Details: [spec 81](specs/81-extern-c.md), [spec 129](specs/129-pointer-memory.md)
 
 ### 4.17 Generic functions
 
@@ -2542,7 +2569,7 @@ inference, no `for`, and so on).
 | Syntax | [13](specs/13-for-range-loop.md), [14](specs/14-ternary-expr.md), [27](specs/27-compound-assignment.md), [32](specs/32-local-inference.md), [34](specs/34-fstrings.md), [35](specs/35-constants.md), [41](specs/41-default-keyword-args.md), [47](specs/47-with-defer.md), [85](specs/85-multi-line-brackets.md), [89](specs/89-in-operator.md), [91](specs/91-for-unpacking.md), [92](specs/92-format-specs.md), [93](specs/93-string-literals.md), [95](specs/95-panic-never.md), [97](specs/97-constant-expressions.md), [99](specs/99-iterators.md), [101](specs/101-small-syntax.md), [116](specs/116-variadic-parameters.md) |
 | Records, function values, closures, generics | [20](specs/20-records.md), [21](specs/21-function-values.md), [33](specs/33-methods.md), [71](specs/71-closures.md), [98](specs/98-record-extras.md), [108](specs/108-generic-functions.md), [109](specs/109-traits.md), [115](specs/115-generic-types.md) |
 | Conversions and arithmetic | [26](specs/26-conversions.md), [42](specs/42-checked-division.md), [80](specs/80-sized-integers.md), [83](specs/83-overflow-arithmetic.md), [88](specs/88-structural-equality.md) |
-| C interop | [81](specs/81-extern-c.md) |
+| C interop | [81](specs/81-extern-c.md), [129](specs/129-pointer-memory.md) |
 | Modules | [17](specs/17-namespaced-imports.md), [54](specs/54-stdlib-bufio.md), [100](specs/100-alias-imports.md), [105](specs/105-project-manifest.md), [106](specs/106-package-namespaces.md), [107](specs/107-git-dependencies.md), [117](specs/117-directory-modules.md) |
 | Concurrency | [39](specs/39-sleep-and-clocks.md), [44](specs/44-channels.md), [45](specs/45-await-all-any.md), [46](specs/46-mutex.md), [76](specs/76-rwlock-condvar.md), [78](specs/78-select.md), [82](specs/82-cancel-timeout.md), [86](specs/86-spawn-any-call.md), [103](specs/103-select-send-timeout.md), [112](specs/112-colorless-functions.md) |
 | I/O and networking | [12](specs/12-netpoller-tcp.md), [15](specs/15-file-io.md), [16](specs/16-async-file-io.md), [25](specs/25-blocking-fd-offload.md), [50](specs/50-dial-listen-open.md), [51](specs/51-io-errors.md), [52](specs/52-write-all.md), [53](specs/53-io-timeouts.md), [56](specs/56-socket-options.md), [69](specs/69-udp.md), [127](specs/127-tls.md) |

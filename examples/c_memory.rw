@@ -1,0 +1,37 @@
+# Reading and writing memory through C pointers (spec 129).
+
+extern "c" def calloc(n: usize, size: usize) -> ptr[void]
+extern "c" def free(p: ptr[void]) -> void
+extern "c" def strtol(s: ptr[u8], end: ptr[ptr[u8]], base: i32) -> int
+extern "c" def frexp(x: float, exponent: ptr[i32]) -> float
+
+def main() -> int:
+    # A place for a result that C writes.
+    exponent: ptr[i32] = ptr_new(0)
+    mantissa = frexp(48.0, exponent)
+    print(f"{mantissa} * 2^{ptr_load(exponent)}")
+
+    # The same with a pointer: the end of the number.
+    end: ptr[ptr[u8]] = ptr_new(ptr_null())
+    print(strtol(cstr("42 apples"), end, 10))
+    print(str_from_cstr(ptr_load(end)))
+
+    # An array of C. ptr_add counts elements, not bytes.
+    squares: ptr[u32] = ptr_cast(calloc(5, 4))
+    for i in range(5):
+        ptr_store(ptr_add(squares, i), u32(i * i))
+    print([ptr_load(ptr_add(squares, i)) for i in range(5)])
+    print(ptr_addr(ptr_add(squares, 3)) - ptr_addr(squares))
+
+    # The same memory as bytes: 16 is the first one of the last element on a
+    # little-endian computer.
+    bytes: ptr[u8] = ptr_cast(squares)
+    print(ptr_load(ptr_add(bytes, 16)))
+
+    # Each of these happens exactly as written, as registers of devices need.
+    status: ptr[u32] = ptr_from_addr(ptr_addr(squares))
+    ptr_store_volatile(status, 1)
+    ptr_store_volatile(status, 0)
+    print(ptr_load_volatile(status))
+    free(ptr_cast(squares))
+    return 0

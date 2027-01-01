@@ -1395,15 +1395,42 @@ def main() -> int:
 - 引数と戻り値に使えるのは整数型（[3.2](#32-intfloatbool)）、`float`
   （`double`）、`bool`、`ptr[T]` です。文字列やバイト列は `cstr(s)`
   （NUL 終端のコピー）や `bytes_ptr(b)` で渡します。
-- `ptr[T]` は不透明な型です。使えるのは `ptr_null()`、`ptr_is_null(p)`、
-  `==`、`str_from_cstr(p)`（C 文字列のコピー。NULL なら `""`）、
-  `bytes_from_ptr(p, n)`（n バイトのコピー）で、参照外しはできません。
+- `ptr[T]` には `ptr_null()`、`ptr_is_null(p)`、`==`、`str_from_cstr(p)`
+  （C 文字列のコピー。NULL なら `""`）、`bytes_from_ptr(p, n)`（n バイトの
+  コピー）と、下の関数が使えます。
 - libc は常にリンクされます。それ以外のライブラリは `-l` / `-L` で指定します:
   `rwc run app.rw -l z`。
 - C の呼び出しはワーカースレッドをブロックし、ファイバーの 64 KiB の
   スタック上で実行されます。可変長引数の関数（`printf`）は宣言できません。
 
-詳細: [spec 81](../specs/81-extern-c.md)
+C のメモリは、整数、`float`、`bool`、`ptr[T]` へのポインタを通して読み書き
+します。
+
+| 関数 | 説明 |
+|---|---|
+| `ptr_new(v: T) -> ptr[T]` | `v` を入れた新しいメモリ。GC が解放する |
+| `ptr_load(p: ptr[T]) -> T` | `p` にある値 |
+| `ptr_store(p: ptr[T], v: T) -> void` | `p` に `v` を書く |
+| `ptr_load_volatile(p)`、`ptr_store_volatile(p, v)` | 同じ動作だが、最適化で省略や重複、互いの順序の入れ替えが起きない。デバイスのレジスタ用 |
+| `ptr_add(p: ptr[T], n: int) -> ptr[T]` | `p` の `n` 要素（バイトではない）後ろ。`n` が負なら前 |
+| `ptr_cast(p: ptr[T]) -> ptr[U]` | 同じアドレスを別の型で表す。型は文脈から決まる必要がある |
+| `ptr_addr(p: ptr[T]) -> usize` | アドレスの数値 |
+| `ptr_from_addr(a: usize) -> ptr[T]` | そのアドレスのポインタ。文脈から型が決まらなければ `ptr[void]` |
+
+```rw
+extern "c" def frexp(x: float, exponent: ptr[i32]) -> float
+
+def main() -> int:
+    exponent: ptr[i32] = ptr_new(0)
+    mantissa = frexp(48.0, exponent)
+    print(f"{mantissa} * 2^{ptr_load(exponent)}")    # 0.75 * 2^6
+    return 0
+```
+
+検査は行いません。NULL、解放済み、範囲外のポインタや、型の境界に揃っていない
+ポインタを使うと、C と同じようにプログラムが異常終了するか、メモリが壊れます。
+
+詳細: [spec 81](../specs/81-extern-c.md)、[spec 129](../specs/129-pointer-memory.md)
 
 ### 4.17 ジェネリックな関数
 
@@ -2497,7 +2524,7 @@ def test_add() -> void:
 | 構文 | [13](../specs/13-for-range-loop.md), [14](../specs/14-ternary-expr.md), [27](../specs/27-compound-assignment.md), [32](../specs/32-local-inference.md), [34](../specs/34-fstrings.md), [35](../specs/35-constants.md), [41](../specs/41-default-keyword-args.md), [47](../specs/47-with-defer.md), [85](../specs/85-multi-line-brackets.md), [89](../specs/89-in-operator.md), [91](../specs/91-for-unpacking.md), [92](../specs/92-format-specs.md), [93](../specs/93-string-literals.md), [95](../specs/95-panic-never.md), [97](../specs/97-constant-expressions.md), [99](../specs/99-iterators.md), [101](../specs/101-small-syntax.md), [116](../specs/116-variadic-parameters.md) |
 | レコード・関数値・クロージャ・ジェネリクス | [20](../specs/20-records.md), [21](../specs/21-function-values.md), [33](../specs/33-methods.md), [71](../specs/71-closures.md), [98](../specs/98-record-extras.md), [108](../specs/108-generic-functions.md), [109](../specs/109-traits.md), [115](../specs/115-generic-types.md) |
 | 変換と演算 | [26](../specs/26-conversions.md), [42](../specs/42-checked-division.md), [80](../specs/80-sized-integers.md), [83](../specs/83-overflow-arithmetic.md), [88](../specs/88-structural-equality.md) |
-| C との連携 | [81](../specs/81-extern-c.md) |
+| C との連携 | [81](../specs/81-extern-c.md), [129](../specs/129-pointer-memory.md) |
 | モジュール | [17](../specs/17-namespaced-imports.md), [54](../specs/54-stdlib-bufio.md), [100](../specs/100-alias-imports.md), [105](../specs/105-project-manifest.md), [106](../specs/106-package-namespaces.md), [107](../specs/107-git-dependencies.md), [117](../specs/117-directory-modules.md) |
 | 並行処理 | [39](../specs/39-sleep-and-clocks.md), [44](../specs/44-channels.md), [45](../specs/45-await-all-any.md), [46](../specs/46-mutex.md), [76](../specs/76-rwlock-condvar.md), [78](../specs/78-select.md), [82](../specs/82-cancel-timeout.md), [86](../specs/86-spawn-any-call.md), [103](../specs/103-select-send-timeout.md), [112](../specs/112-colorless-functions.md) |
 | I/O とネットワーク | [12](../specs/12-netpoller-tcp.md), [15](../specs/15-file-io.md), [16](../specs/16-async-file-io.md), [25](../specs/25-blocking-fd-offload.md), [50](../specs/50-dial-listen-open.md), [51](../specs/51-io-errors.md), [52](../specs/52-write-all.md), [53](../specs/53-io-timeouts.md), [56](../specs/56-socket-options.md), [69](../specs/69-udp.md), [127](../specs/127-tls.md) |
