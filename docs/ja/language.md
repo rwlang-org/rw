@@ -68,6 +68,7 @@ def main() -> int:
 | コマンド | 説明 |
 |---|---|
 | `rwc build FILE [-o OUT] [-O N] [-g] [--incremental] [--unchecked] [-W no-RULE] [--warn-as-error] [-l LIB] [-L DIR]` | 実行ファイルを作る。`-o` を省略すると `FILE` から拡張子を除いたパス。`-l` / `-L` で C ライブラリをリンクする（[4.16](#416-c-の呼び出しextern-c)）。`-g` を付けると lldb と gdb 用のデバッグ情報を入れ、既定のレベルを `-O0` にする（[spec 120](../specs/120-debug-information.md)） |
+| `rwc build --freestanding FILE [--target TRIPLE] [-o OUT]` | カーネルなどのために、OS を必要としないオブジェクトファイルを作る（[4.16](#416-c-の呼び出しextern-c)）。`-o` を省略すると `FILE` の拡張子を `.o` にしたパス |
 | `rwc run FILE [-O N] [--incremental] [--unchecked] [-W no-RULE] [--warn-as-error] [-l LIB] [-L DIR]` | 一時ディレクトリでビルドして実行し、その終了ステータスを返す。プログラムへ引数は渡せない |
 | `rwc check [-q] [-W no-RULE] [--warn-as-error] PATH...` | 型検査だけを行う。IR 生成もリンクもしない。ディレクトリを渡すと、その下のすべての `.rw` ファイルが対象になる。`main` のないファイルはライブラリとして検査する。ディレクトリのモジュール（[7.3](#73-複数ファイルのモジュール)）のファイルはまとめて検査する。成功したファイルごとに `FILE: ok` を表示（`-q` で抑止）。1 つでも失敗すれば終了ステータス 1 |
 | `rwc lint [-W no-RULE] PATH...` | 型検査に加えて、間違いの可能性が高い箇所を報告する。下の警告のほか、使っていない import と関数、実行されないコード、別の名前を隠す変数を見つける。`--rules` でルールの一覧を表示する。1 つでも見つかれば終了ステータス 1（[spec 119](../specs/119-rwc-lint.md)） |
@@ -1431,8 +1432,15 @@ def main() -> int:
 検査は行いません。NULL、解放済み、範囲外のポインタや、型の境界に揃っていない
 ポインタを使うと、C と同じようにプログラムが異常終了するか、メモリが壊れます。
 
+`rwc build --freestanding` を使うと、カーネルのように OS なしで動くプログラムを
+作れます。入口になるのは `extern "c"` で定義した関数です。整数、文字列リテラル、
+制御構文、ジェネリクス、ポインタが使えます。レコード、データを持つ enum、
+クロージャには、プログラム側で `rw_alloc` 関数を用意する必要があります。リスト、
+辞書、f-string、I/O、ファイバーを使うとエラーになります。QEMU で起動する
+[例](https://github.com/rwlang-org/rw/tree/main/examples/kernel)があります。
+
 詳細: [spec 81](../specs/81-extern-c.md)、[spec 129](../specs/129-pointer-memory.md)、
-[spec 130](../specs/130-export-c.md)
+[spec 130](../specs/130-export-c.md)、[spec 131](../specs/131-freestanding.md)
 
 ### 4.17 ジェネリックな関数
 
@@ -2526,7 +2534,7 @@ def test_add() -> void:
 | 構文 | [13](../specs/13-for-range-loop.md), [14](../specs/14-ternary-expr.md), [27](../specs/27-compound-assignment.md), [32](../specs/32-local-inference.md), [34](../specs/34-fstrings.md), [35](../specs/35-constants.md), [41](../specs/41-default-keyword-args.md), [47](../specs/47-with-defer.md), [85](../specs/85-multi-line-brackets.md), [89](../specs/89-in-operator.md), [91](../specs/91-for-unpacking.md), [92](../specs/92-format-specs.md), [93](../specs/93-string-literals.md), [95](../specs/95-panic-never.md), [97](../specs/97-constant-expressions.md), [99](../specs/99-iterators.md), [101](../specs/101-small-syntax.md), [116](../specs/116-variadic-parameters.md) |
 | レコード・関数値・クロージャ・ジェネリクス | [20](../specs/20-records.md), [21](../specs/21-function-values.md), [33](../specs/33-methods.md), [71](../specs/71-closures.md), [98](../specs/98-record-extras.md), [108](../specs/108-generic-functions.md), [109](../specs/109-traits.md), [115](../specs/115-generic-types.md) |
 | 変換と演算 | [26](../specs/26-conversions.md), [42](../specs/42-checked-division.md), [80](../specs/80-sized-integers.md), [83](../specs/83-overflow-arithmetic.md), [88](../specs/88-structural-equality.md) |
-| C との連携 | [81](../specs/81-extern-c.md), [129](../specs/129-pointer-memory.md), [130](../specs/130-export-c.md) |
+| C との連携 | [81](../specs/81-extern-c.md), [129](../specs/129-pointer-memory.md), [130](../specs/130-export-c.md), [131](../specs/131-freestanding.md) |
 | モジュール | [17](../specs/17-namespaced-imports.md), [54](../specs/54-stdlib-bufio.md), [100](../specs/100-alias-imports.md), [105](../specs/105-project-manifest.md), [106](../specs/106-package-namespaces.md), [107](../specs/107-git-dependencies.md), [117](../specs/117-directory-modules.md) |
 | 並行処理 | [39](../specs/39-sleep-and-clocks.md), [44](../specs/44-channels.md), [45](../specs/45-await-all-any.md), [46](../specs/46-mutex.md), [76](../specs/76-rwlock-condvar.md), [78](../specs/78-select.md), [82](../specs/82-cancel-timeout.md), [86](../specs/86-spawn-any-call.md), [103](../specs/103-select-send-timeout.md), [112](../specs/112-colorless-functions.md) |
 | I/O とネットワーク | [12](../specs/12-netpoller-tcp.md), [15](../specs/15-file-io.md), [16](../specs/16-async-file-io.md), [25](../specs/25-blocking-fd-offload.md), [50](../specs/50-dial-listen-open.md), [51](../specs/51-io-errors.md), [52](../specs/52-write-all.md), [53](../specs/53-io-timeouts.md), [56](../specs/56-socket-options.md), [69](../specs/69-udp.md), [127](../specs/127-tls.md) |

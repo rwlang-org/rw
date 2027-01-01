@@ -21,6 +21,7 @@ from . import ast_nodes as A
 from . import types as T
 from .debuginfo import DebugInfo
 from .diagnostics import deep_recursion, too_deep
+from .freestanding import add_support, check_references
 from .loader import LoadedProgram
 from .sema import Cell, FuncKey, SemaResult
 
@@ -132,8 +133,9 @@ def record_struct_type(cls: T.ClassType) -> ir.LiteralStructType:
 class IRGen:
     def __init__(self, program: "LoadedProgram", sema: SemaResult, checked: bool = True,
                  debug: Optional[str] = None, cell: Optional[Cell] = None,
-                 main_file: Optional[str] = None) -> None:
+                 main_file: Optional[str] = None, freestanding: bool = False) -> None:
         self.program = program
+        self._freestanding = freestanding   # spec 131
         self._cell = cell
         self.sema = sema
         # Run-time checks for integer division (spec 42); `--unchecked` turns
@@ -548,9 +550,21 @@ class IRGen:
             # A library with one entry point, next to those of other cells.
             self._hide_all_but([(None, self._cell.name)])
             return self.mod
+        if self._freestanding:
+            self._finish_freestanding(functions)
+            return self.mod
         # Synthesize the real C @main.
         self._emit_c_main()
         return self.mod
+
+    def _finish_freestanding(self, functions: List[FuncKey]) -> None:
+        self._hide_all_but([key for key in functions if self.sema.functions[key].node.exported])
+        add_support(self.mod)
+        paths = self.program.paths
+        check_references(self.mod, {
+            self.funcs[key].name: (key[1], paths[self.program.root_name if key[0] is None else key[0]],
+                                   self.sema.functions[key].node.line, self.sema.functions[key].node.col)
+            for key in functions})
 
     def generate_module(self, name: Optional[str]) -> ir.Module:
         """Only the functions of one module, and its own copies of the generic
@@ -1189,6 +1203,13 @@ class IRGen:
         yields when the request is for this worker (spec 23). The fast path
         is one relaxed atomic load and a branch."""
         b = ctx.builder
+        if self._freestanding:
+            if b.block is ctx.function.entry_basic_block:
+                # Keep the entry block for the locals, as the check would.
+                start = ctx.function.append_basic_block("start")
+                b.branch(start)
+                b.position_at_end(start)
+            return
         pending = b.load_atomic(self._rw_preempt_flag, "monotonic", 4)
         slow = ctx.function.append_basic_block("preempt")
         cont = ctx.function.append_basic_block("preempt.cont")
@@ -3191,11 +3212,11 @@ class FunctionCtx:
 
 
 def generate(program: LoadedProgram, sema: SemaResult, checked: bool = True, debug: Optional[str] = None,
-             cell: Optional[Cell] = None) -> ir.Module:
+             cell: Optional[Cell] = None, freestanding: bool = False) -> ir.Module:
     """`debug` adds debug information (spec 120): "plain" or "optimized", by
     what will be done with the module."""
     with deep_recursion(lambda: too_deep(program.paths.get(program.root_name, "<input>"))):
-        return IRGen(program, sema, checked, debug, cell).generate()
+        return IRGen(program, sema, checked, debug, cell, freestanding=freestanding).generate()
 
 
 def generate_module(program: LoadedProgram, sema: SemaResult, name: Optional[str], checked: bool = True,
