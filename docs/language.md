@@ -76,6 +76,7 @@ are no mutable global variables.
 | `rwc lint [-W no-RULE] PATH...` | Type-check, and report likely mistakes: the warnings below, unused imports and functions, code that can never run, and names that hide others. `--rules` lists the rules. Exit status 1 if anything is found ([spec 119](specs/119-rwc-lint.md)) |
 | `rwc fmt [--check] PATH...` | Format files, and the `.rw` files in directories, in place. `--check` writes nothing, prints a diff, and exits with status 1 if a file is not formatted. `-` formats standard input to standard output ([spec 104](specs/104-rwc-fmt.md)) |
 | `rwc repl [-l LIB] [-L DIR]` | Run rw line by line: type an expression to see its value, a statement, or a definition. Variables and definitions stay until Ctrl-D, also after an error. `:help` lists the commands ([spec 124](specs/124-repl.md)) |
+| `rwc doc [PATH...] [-o DIR] [--format html\|markdown]` | Write reference pages for the modules in `PATH` (default: `.`) to `DIR` (default: `doc`), from their definitions and the comments above them ([2.1](#21-comments-and-lines), [spec 125](specs/125-rwc-doc.md)) |
 | `rwc lsp` | Run the language server, which gives editors diagnostics, hover, go to definition, references, rename, completion, and formatting. An editor starts it and talks to it on standard input and output ([spec 121](specs/121-language-server.md)) |
 | `rwc add URL [--tag TAG \| --rev COMMIT] [--name NAME]` | Add a dependency from a git repository to `rw.toml` and fetch it. Default: the newest `X.Y.Z` tag, else the current commit ([spec 107](specs/107-git-dependencies.md)) |
 | `rwc remove NAME` | Remove a dependency from `rw.toml` |
@@ -145,7 +146,8 @@ The complete grammar, in EBNF, is in
 
 - Source is UTF-8 text.
 - A comment runs from `#` to the end of the line. There are no block
-  comments.
+  comments. The comment lines right above a definition, and those at the start of a
+  file, are its documentation: Markdown for `rwc doc` and for editors.
 - One statement per line. Inside `()`, `[]`, and `{}`, newlines, comments, and
   indentation are ignored, so a long expression, list, or parameter list can
   span lines. There is no `\` line continuation; use parentheses.
@@ -2519,4 +2521,4 @@ inference, no `for`, and so on).
 | I/O and networking | [12](specs/12-netpoller-tcp.md), [15](specs/15-file-io.md), [16](specs/16-async-file-io.md), [25](specs/25-blocking-fd-offload.md), [50](specs/50-dial-listen-open.md), [51](specs/51-io-errors.md), [52](specs/52-write-all.md), [53](specs/53-io-timeouts.md), [56](specs/56-socket-options.md), [69](specs/69-udp.md) |
 | OS, processes, file system | [40](specs/40-os-api.md), [43](specs/43-random.md), [57](specs/57-signals-graceful-shutdown.md), [59](specs/59-fs-path.md), [61](specs/61-process.md) |
 | Standard library and web | [58](specs/58-json.md), [60](specs/60-log.md), [62](specs/62-url-web-requests.md), [63](specs/63-web-static-middleware.md), [64](specs/64-web-keepalive.md), [65](specs/65-web-chunked-requests.md), [66](specs/66-template.md), [111](specs/111-text-and-utf8.md) |
-| Tools and runtime | [48](specs/48-rwc-check.md), [49](specs/49-did-you-mean.md), [67](specs/67-garbage-collection.md), [113](specs/113-values-and-sharing.md), [114](specs/114-wasm-plan.md), [68](specs/68-rwc-test.md), [70](specs/70-optimization-levels.md), [84](specs/84-multiple-errors.md), [104](specs/104-rwc-fmt.md), [118](specs/118-diagnostic-labels.md), [119](specs/119-rwc-lint.md), [120](specs/120-debug-information.md), [121](specs/121-language-server.md), [122](specs/122-tree-sitter.md), [123](specs/123-vscode.md), [124](specs/124-repl.md) |
+| Tools and runtime | [48](specs/48-rwc-check.md), [49](specs/49-did-you-mean.md), [67](specs/67-garbage-collection.md), [113](specs/113-values-and-sharing.md), [114](specs/114-wasm-plan.md), [68](specs/68-rwc-test.md), [70](specs/70-optimization-levels.md), [84](specs/84-multiple-errors.md), [104](specs/104-rwc-fmt.md), [118](specs/118-diagnostic-labels.md), [119](specs/119-rwc-lint.md), [120](specs/120-debug-information.md), [121](specs/121-language-server.md), [122](specs/122-tree-sitter.md), [123](specs/123-vscode.md), [124](specs/124-repl.md), [125](specs/125-rwc-doc.md) |

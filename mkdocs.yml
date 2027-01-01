@@ -54,6 +54,7 @@ nav:
   - Reference:
       - Language: language.md
       - Standard library: stdlib.md
+      - Standard library API: api/
       - Web framework: web-framework.md
       - Runtime design: runtime.md
       - Roadmap: roadmap.md
