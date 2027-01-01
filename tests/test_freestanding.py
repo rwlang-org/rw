@@ -148,7 +148,7 @@ def test_command_line(tmp_path):
 
 # ---- in QEMU ----
 
-def _boot(tmp_path: Path, source: str) -> str:
+def _boot(tmp_path: Path, source: str, name: str = "kernel") -> str:
     target = "aarch64-unknown-none"
     tools = [shutil.which(t) for t in ("qemu-system-aarch64", "ld.lld", "clang")]
     if None in tools:
@@ -156,7 +156,7 @@ def _boot(tmp_path: Path, source: str) -> str:
             pytest.fail("QEMU, lld, or clang is missing")
         pytest.skip("needs qemu-system-aarch64, ld.lld, and clang")
     qemu, lld, clang = map(str, tools)
-    compile_freestanding(source, str(KERNEL / "kernel.rw"), tmp_path / "kernel.o", target=target)
+    compile_freestanding(source, str(KERNEL / f"{name}.rw"), tmp_path / "kernel.o", target=target)
     subprocess.run([clang, f"--target={target}", "-c", KERNEL / "boot-aarch64.S", "-o", "boot.o"], check=True,
                    cwd=tmp_path)
     subprocess.run([lld, "-T", KERNEL / "kernel.ld", "boot.o", "kernel.o", "-o", "kernel.elf"], check=True,
@@ -173,13 +173,21 @@ def test_the_example_boots(tmp_path):
     assert _boot(tmp_path, source) == "Hello from rw\none\n3 ticks of the timer\ndone\n"
 
 
+def test_threads_take_turns(tmp_path):
+    source = (KERNEL / "threads.rw").read_text()
+    for _ in range(5):
+        assert _boot(tmp_path, source, "threads") == (
+            "two busy threads took turns\nsum of what two threads sent: 10100\n")
+
+
 @pytest.mark.parametrize("line, end", [
-    ("put_number(1 / (timer_frequency() - timer_frequency()))", "panic: division by zero in kernel_main (line "),
+    ("machine.put_number(1 / (machine.timer_frequency() - machine.timer_frequency()))",
+     "panic: division by zero in kernel_main (line "),
     ('panic("no way")', "panic: no way\n"),
-    ("ptr_store(register(1 << 40, 0), 1)", "fault: reason 0x"),
+    ("ptr_store(machine.register(1 << 40, 0), 1)", "fault: reason 0x"),
 ])
 def test_errors_in_a_kernel(tmp_path, line, end):
     source = (KERNEL / "kernel.rw").read_text()
-    assert source.count('    put_text("done\\n")\n') == 1
-    out = _boot(tmp_path, source.replace('    put_text("done\\n")\n', f"    {line}\n"))
+    assert source.count('    machine.put_text("done\\n")\n') == 1
+    out = _boot(tmp_path, source.replace('    machine.put_text("done\\n")\n', f"    {line}\n"))
     assert out.startswith("Hello from rw\n") and end in out and "done" not in out

@@ -1,0 +1,110 @@
+# What the kernels here need from the `virt` machine of QEMU (aarch64).
+
+# ---------- the processor ----------
+
+extern "asm" def wait_for_interrupt() -> void:
+    "wfi"
+
+extern "asm" def enable_interrupts() -> void:
+    "msr daifclr, #2"
+
+extern "asm" def disable_interrupts() -> void:
+    "msr daifset, #2"
+
+extern "asm" def timer_frequency() -> usize:
+    "mrs {result}, cntfrq_el0"
+
+# The timer interrupts once, after `ticks`.
+extern "asm" def timer_start(ticks: usize) -> void:
+    "msr cntv_tval_el0, {ticks}"
+    "mov {:x9}, #1"
+    "msr cntv_ctl_el0, {:x9}"
+
+# A call of the firmware (PSCI), which may change these registers.
+extern "asm" def firmware(function: u64) -> u64:
+    "hvc #0    // {function:x0} {result:x0} {:x1} {:x2} {:x3}"
+
+def power_off() -> Never:
+    firmware(0x84000008)    # ends QEMU
+    while true:
+        wait_for_interrupt()
+
+# ---------- the serial port (PL011) ----------
+
+UART: usize = 0x09000000
+
+def register(base: usize, offset: usize) -> ptr[u32]:
+    return ptr_from_addr(base + offset)
+
+def put(c: u8) -> void:
+    while ptr_load_volatile(register(UART, 0x18)) & 0x20 != 0:    # the queue is full
+        pass
+    ptr_store_volatile(register(UART, 0), u32(c))
+
+def put_text(s: string) -> void:
+    for i in range(len(s)):
+        put(u8(byte_at(s, i)))
+
+def put_number(n: u64, base: u64 = 10) -> void:
+    if n >= base:
+        put_number(n / base, base)
+    put(u8(byte_at("0123456789abcdef", int(n % base))))
+
+# ---------- memory ----------
+
+# Memory for records and enums, which is never freed. The compiler calls this.
+HEAP: usize = 0x41000000
+
+def heap_next() -> ptr[usize]:
+    return ptr_from_addr(HEAP)    # the first word of the heap
+
+extern "c" def rw_alloc(size: usize) -> ptr[u8]:
+    at = ptr_load(heap_next())
+    if at == 0:
+        at = HEAP + 16
+    ptr_store(heap_next(), at + (size + 15) / 16 * 16)
+    return ptr_from_addr(at)
+
+# ---------- interrupts (GICv2) ----------
+
+GICD: usize = 0x08000000
+GICC: usize = 0x08010000
+TIMER: u32 = 27
+SWITCH: u32 = 0    # raised by software
+
+def start_interrupts() -> void:
+    ptr_store_volatile(register(GICD, 0x100), 1 << TIMER | 1 << SWITCH)    # enable them
+    ptr_store_volatile(register(GICD, 0), 1)
+    ptr_store_volatile(register(GICC, 4), 0xff)                            # all priorities
+    ptr_store_volatile(register(GICC, 0), 1)
+    enable_interrupts()
+
+# Interrupt this processor.
+def raise_switch() -> void:
+    ptr_store_volatile(register(GICD, 0xf00), 2 << 24 | SWITCH)
+
+def take_interrupt() -> u32:
+    return ptr_load_volatile(register(GICC, 0xc))
+
+def number_of(interrupt: u32) -> u32:
+    return interrupt & 0x3ff
+
+def finish_interrupt(interrupt: u32) -> void:
+    ptr_store_volatile(register(GICC, 0x10), interrupt)
+
+# ---------- errors ----------
+
+extern "c" def on_fault(reason: u64, at: u64) -> void:
+    put_text("fault: reason 0x")
+    put_number(reason, 16)
+    put_text(" at 0x")
+    put_number(at, 16)
+    put_text("\n")
+    power_off()
+
+extern "c" def rw_on_panic(text: ptr[u8], size: usize) -> void:
+    put_text("panic: ")
+    for i in range(int(size)):
+        put(ptr_load(ptr_add(text, i)))
+    put_text("\n")
+    power_off()
