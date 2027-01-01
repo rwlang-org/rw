@@ -199,6 +199,13 @@ def cmd_lint(args: argparse.Namespace) -> int:
     return 1 if failed or count else 0
 
 
+def cmd_lsp(args: argparse.Namespace) -> int:
+    """Run the language server for editors (spec 121)."""
+    from .lsp import main as serve
+
+    return serve()
+
+
 def cmd_fmt(args: argparse.Namespace) -> int:
     """Format files in place, or show what would change (spec 104)."""
     if args.paths == ["-"]:
@@ -382,6 +389,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_lint.add_argument("-W", action="append", metavar="[no-]RULE", help="turn a rule off (no-RULE) or back on")
     p_lint.add_argument("--rules", action="store_true", help="list the rules")
     p_lint.set_defaults(func=cmd_lint)
+
+    p_lsp = sub.add_parser("lsp", help="run the language server, for editors")
+    p_lsp.add_argument("--stdio", action="store_true", help="accepted because some editors pass it; it is the only way")
+    p_lsp.set_defaults(func=cmd_lsp)
 
     p_fmt = sub.add_parser("fmt", help="format .rw files in place")
     p_fmt.add_argument("paths", nargs="+", metavar="PATH",
