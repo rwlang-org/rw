@@ -50,7 +50,7 @@ Reusable code, and tools for everyday editing. Required:
 Wanted, but not blocking:
 
 - [x] `match` as an expression ([#13](https://github.com/rwlang-org/rw/issues/13))
-- [ ] Debug information for lldb / gdb ([#54](https://github.com/rwlang-org/rw/issues/54))
+- [x] Debug information for lldb / gdb ([#54](https://github.com/rwlang-org/rw/issues/54))
 - [x] A step-by-step tutorial ([#65](https://github.com/rwlang-org/rw/issues/65))
 
 ## Later, about a year

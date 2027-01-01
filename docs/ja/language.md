@@ -67,7 +67,7 @@ def main() -> int:
 
 | コマンド | 説明 |
 |---|---|
-| `rwc build FILE [-o OUT] [-O N] [--unchecked] [-W no-RULE] [--warn-as-error] [-l LIB] [-L DIR]` | 実行ファイルを作る。`-o` を省略すると `FILE` から拡張子を除いたパス。`-l` / `-L` で C ライブラリをリンクする（[4.16](#416-c-の呼び出しextern-c)） |
+| `rwc build FILE [-o OUT] [-O N] [-g] [--unchecked] [-W no-RULE] [--warn-as-error] [-l LIB] [-L DIR]` | 実行ファイルを作る。`-o` を省略すると `FILE` から拡張子を除いたパス。`-l` / `-L` で C ライブラリをリンクする（[4.16](#416-c-の呼び出しextern-c)）。`-g` を付けると lldb と gdb 用のデバッグ情報を入れ、既定のレベルを `-O0` にする（[spec 120](../specs/120-debug-information.md)） |
 | `rwc run FILE [-O N] [--unchecked] [-W no-RULE] [--warn-as-error] [-l LIB] [-L DIR]` | 一時ディレクトリでビルドして実行し、その終了ステータスを返す。プログラムへ引数は渡せない |
 | `rwc check [-q] [-W no-RULE] [--warn-as-error] PATH...` | 型検査だけを行う。IR 生成もリンクもしない。ディレクトリを渡すと、その下のすべての `.rw` ファイルが対象になる。`main` のないファイルはライブラリとして検査する。ディレクトリのモジュール（[7.3](#73-複数ファイルのモジュール)）のファイルはまとめて検査する。成功したファイルごとに `FILE: ok` を表示（`-q` で抑止）。1 つでも失敗すれば終了ステータス 1 |
 | `rwc lint [-W no-RULE] PATH...` | 型検査に加えて、間違いの可能性が高い箇所を報告する。下の警告のほか、使っていない import と関数、実行されないコード、別の名前を隠す変数を見つける。`--rules` でルールの一覧を表示する。1 つでも見つかれば終了ステータス 1（[spec 119](../specs/119-rwc-lint.md)） |
@@ -2472,4 +2472,4 @@ def test_add() -> void:
 | I/O とネットワーク | [12](../specs/12-netpoller-tcp.md), [15](../specs/15-file-io.md), [16](../specs/16-async-file-io.md), [25](../specs/25-blocking-fd-offload.md), [50](../specs/50-dial-listen-open.md), [51](../specs/51-io-errors.md), [52](../specs/52-write-all.md), [53](../specs/53-io-timeouts.md), [56](../specs/56-socket-options.md), [69](../specs/69-udp.md) |
 | OS・プロセス・ファイルシステム | [40](../specs/40-os-api.md), [43](../specs/43-random.md), [57](../specs/57-signals-graceful-shutdown.md), [59](../specs/59-fs-path.md), [61](../specs/61-process.md) |
 | 標準ライブラリ・Web | [58](../specs/58-json.md), [60](../specs/60-log.md), [62](../specs/62-url-web-requests.md), [63](../specs/63-web-static-middleware.md), [64](../specs/64-web-keepalive.md), [65](../specs/65-web-chunked-requests.md), [66](../specs/66-template.md), [111](../specs/111-text-and-utf8.md) |
-| ツールとランタイム | [48](../specs/48-rwc-check.md), [49](../specs/49-did-you-mean.md), [67](../specs/67-garbage-collection.md), [113](../specs/113-values-and-sharing.md), [114](../specs/114-wasm-plan.md), [68](../specs/68-rwc-test.md), [70](../specs/70-optimization-levels.md), [84](../specs/84-multiple-errors.md), [104](../specs/104-rwc-fmt.md), [118](../specs/118-diagnostic-labels.md), [119](../specs/119-rwc-lint.md) |
+| ツールとランタイム | [48](../specs/48-rwc-check.md), [49](../specs/49-did-you-mean.md), [67](../specs/67-garbage-collection.md), [113](../specs/113-values-and-sharing.md), [114](../specs/114-wasm-plan.md), [68](../specs/68-rwc-test.md), [70](../specs/70-optimization-levels.md), [84](../specs/84-multiple-errors.md), [104](../specs/104-rwc-fmt.md), [118](../specs/118-diagnostic-labels.md), [119](../specs/119-rwc-lint.md), [120](../specs/120-debug-information.md) |

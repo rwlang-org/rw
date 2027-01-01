@@ -84,7 +84,7 @@ def cmd_build(args: argparse.Namespace) -> int:
     source = _read_source(src_path)
     out_path = Path(args.output) if args.output else src_path.with_suffix("")
     try:
-        compile_source(source, filename=str(src_path), output=out_path,
+        compile_source(source, filename=str(src_path), output=out_path, debug=args.debug,
                        checked=not args.unchecked, opt_level=args.opt, warnings=_warning_policy(args),
                        link_libs=args.libs, link_dirs=args.lib_dirs)
     except CompileError as e:
@@ -351,6 +351,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_build.add_argument("--unchecked", action="store_true", help=unchecked_help)
     p_build.add_argument("-O", dest="opt", type=int, choices=range(4), default=None, metavar="LEVEL",
                          help=opt_help)
+    p_build.add_argument("-g", dest="debug", action="store_true",
+                         help="add debug information for lldb and gdb; the default level is then -O0 (spec 120)")
     _add_warning_args(p_build)
     _add_link_args(p_build)
     p_build.set_defaults(func=cmd_build)
