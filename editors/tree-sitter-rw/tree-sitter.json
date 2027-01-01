@@ -1,0 +1,19 @@
+{
+  "grammars": [
+    {
+      "name": "rw",
+      "camelcase": "Rw",
+      "scope": "source.rw",
+      "path": ".",
+      "file-types": ["rw"],
+      "highlights": "queries/highlights.scm"
+    }
+  ],
+  "metadata": {
+    "version": "0.1.0",
+    "license": "MIT",
+    "description": "rw grammar for tree-sitter",
+    "links": { "repository": "https://github.com/rwlang-org/rw" }
+  },
+  "bindings": { "c": false, "go": false, "node": false, "python": false, "rust": false, "swift": false }
+}

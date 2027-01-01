@@ -1,0 +1,15 @@
+{
+  "name": "tree-sitter-rw",
+  "version": "0.1.0",
+  "description": "rw grammar for tree-sitter",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "generate": "tree-sitter generate",
+    "test": "tree-sitter test"
+  },
+  "devDependencies": {
+    "tree-sitter-cli": "0.27.3"
+  }
+}

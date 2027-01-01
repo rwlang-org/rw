@@ -1,0 +1,236 @@
+==================
+imports
+==================
+
+import path
+import shapes.geo as g
+from json import parse, dump as d
+
+---
+
+(module
+  (import
+    (module_name
+      (identifier)))
+  (import
+    (module_name
+      (identifier)
+      (identifier))
+    (identifier))
+  (from_import
+    (module_name
+      (identifier))
+    (import_name
+      (identifier))
+    (import_name
+      (identifier)
+      (identifier))))
+
+==================
+functions
+==================
+
+pub def f[T: Ord + m.Show](a: int, *rest: List[T]) -> Option[T]:
+    # A comment at the start.
+    return None
+    # And at the end.
+
+# Of the next one.
+extern "c" def puts(s: ptr[u8]) -> i32 as "puts"
+
+---
+
+(module
+  (function
+    (visibility)
+    (identifier)
+    (type_parameters
+      (type_parameter
+        (identifier)
+        (type_identifier)
+        (qualified_type
+          (identifier)
+          (type_identifier))))
+    (parameters
+      (parameter
+        (identifier)
+        (primitive_type))
+      (parameter
+        (identifier)
+        (generic_type
+          (type_identifier)
+          (type_arguments
+            (type_identifier)))))
+    (generic_type
+      (type_identifier)
+      (type_arguments
+        (type_identifier)))
+    (block
+      (comment)
+      (return_statement
+        (none))
+      (comment)))
+  (comment)
+  (extern_function
+    (string)
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (generic_type
+          (type_identifier)
+          (type_arguments
+            (type_identifier)))))
+    (type_identifier)
+    (string)))
+
+==================
+types
+==================
+
+type Handler = Callable[[int, string], Result[int, m.Error]]
+
+LIMIT: int = 1 << 4
+
+---
+
+(module
+  (type_alias
+    (identifier)
+    (generic_type
+      (type_identifier)
+      (type_arguments
+        (parameter_types
+          (primitive_type)
+          (primitive_type))
+        (generic_type
+          (type_identifier)
+          (type_arguments
+            (primitive_type)
+            (qualified_type
+              (identifier)
+              (type_identifier)))))))
+  (constant
+    (identifier)
+    (primitive_type)
+    (binary
+      (integer)
+      (integer))))
+
+==================
+classes, enums, traits, and impls
+==================
+
+class Box[T]:
+    value: T
+    size: int = 1
+
+    def get(self) -> T:
+        return self.value
+
+enum Shape:
+    Dot
+    Rect(int, int)
+
+trait Show:
+    def show(self) -> string
+
+impl Show for Box[int]:
+    def show(self) -> string:
+        return str(self.value)
+
+---
+
+(module
+  (class
+    (identifier)
+    (type_parameters
+      (type_parameter
+        (identifier)))
+    (class_body
+      (field
+        (identifier)
+        (type_identifier))
+      (field
+        (identifier)
+        (primitive_type)
+        (integer))
+      (method
+        (identifier)
+        (parameters
+          (self_parameter))
+        (type_identifier)
+        (block
+          (return_statement
+            (field_access
+              (identifier)
+              (identifier)))))))
+  (enum
+    (identifier)
+    (enum_body
+      (variant
+        (identifier))
+      (variant
+        (identifier)
+        (primitive_type)
+        (primitive_type))))
+  (trait
+    (identifier)
+    (trait_body
+      (method_signature
+        (identifier)
+        (parameters
+          (self_parameter))
+        (primitive_type))))
+  (impl
+    (type_identifier)
+    (generic_type
+      (type_identifier)
+      (type_arguments
+        (primitive_type)))
+    (impl_body
+      (method
+        (identifier)
+        (parameters
+          (self_parameter))
+        (primitive_type)
+        (block
+          (return_statement
+            (call
+              (identifier)
+              (arguments
+                (field_access
+                  (identifier)
+                  (identifier))))))))))
+
+==================
+words that are names elsewhere
+==================
+
+def f(select: int) -> int:
+    pass = select + 1
+    trait: int = pass
+    return trait
+
+---
+
+(module
+  (function
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (primitive_type)))
+    (primitive_type)
+    (block
+      (assignment
+        (identifier)
+        (binary
+          (identifier)
+          (integer)))
+      (variable
+        (identifier)
+        (primitive_type)
+        (identifier))
+      (return_statement
+        (identifier)))))

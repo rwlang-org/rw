@@ -1,0 +1,162 @@
+==================
+operators
+==================
+
+X: bool = not a or b < 1 + 2 * -c and d not in e
+
+---
+
+(module
+  (constant
+    (identifier)
+    (primitive_type)
+    (binary
+      (unary
+        (identifier))
+      (binary
+        (binary
+          (identifier)
+          (binary
+            (integer)
+            (binary
+              (integer)
+              (unary
+                (identifier)))))
+        (binary
+          (identifier)
+          (identifier))))))
+
+==================
+conditional and lambda
+==================
+
+X: int = f(lambda a, b: a if b else 0)
+
+---
+
+(module
+  (constant
+    (identifier)
+    (primitive_type)
+    (call
+      (identifier)
+      (arguments
+        (lambda
+          (identifier)
+          (identifier)
+          (conditional
+            (identifier)
+            (identifier)
+            (integer)))))))
+
+==================
+postfix
+==================
+
+X: int = await spawn m.f(1, *xs, k=2)?[0][1:].g
+
+---
+
+(module
+  (constant
+    (identifier)
+    (primitive_type)
+    (await
+      (spawn
+        (field_access
+          (slice
+            (index
+              (try
+                (call
+                  (field_access
+                    (identifier)
+                    (identifier))
+                  (arguments
+                    (integer)
+                    (spread_argument
+                      (identifier))
+                    (keyword_argument
+                      (identifier)
+                      (integer)))))
+              (integer))
+            (integer))
+          (identifier))))))
+
+==================
+collections
+==================
+
+X: int = [(1, 2.5e3), {"a": 0xff, "b": 1_000}, [x for x in xs if x], []]
+
+---
+
+(module
+  (constant
+    (identifier)
+    (primitive_type)
+    (list
+      (tuple
+        (integer)
+        (float))
+      (dict
+        (entry
+          (string)
+          (integer))
+        (entry
+          (string)
+          (integer)))
+      (comprehension
+        (identifier)
+        (identifier)
+        (identifier)
+        (identifier))
+      (list))))
+
+==================
+strings
+==================
+
+X: string = "a # b\n" + r"\d" + """a "quoted"
+text""" + f"{x:>5} {{}} {f("y")}" + ""
+
+---
+
+(module
+  (constant
+    (identifier)
+    (primitive_type)
+    (binary
+      (binary
+        (binary
+          (binary
+            (string
+              (escape))
+            (string))
+          (string))
+        (format_string
+          (interpolation
+            (identifier)
+            (format_spec))
+          (escape)
+          (escape)
+          (interpolation
+            (call
+              (identifier)
+              (arguments
+                (string))))))
+      (string))))
+
+==================
+bytes
+==================
+
+X: Bytes = b"\xff"
+
+---
+
+(module
+  (constant
+    (identifier)
+    (primitive_type)
+    (bytes
+      (escape))))
