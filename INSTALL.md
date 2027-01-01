@@ -174,6 +174,7 @@ See [`editors/tree-sitter-rw`](editors/tree-sitter-rw/README.md).
 rwc build  foo.rw [-o foo]   # Build a native binary
 rwc run    foo.rw            # Build and execute immediately
 rwc repl                     # Type and run rw line by line
+rwc doc                      # Write reference pages for the modules here to doc/
 rwc emit-ir  foo.rw          # Dump the generated LLVM IR
 rwc emit-ast foo.rw          # Dump the parsed AST
 ```

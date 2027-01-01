@@ -206,6 +206,30 @@ def cmd_repl(args: argparse.Namespace) -> int:
     return run(lambda e, sources: _show(e.diagnostics, sources), args.libs, args.lib_dirs)
 
 
+def cmd_doc(args: argparse.Namespace) -> int:
+    """Write reference pages from the comments in the source (spec 125)."""
+    from . import doc
+
+    for name in args.paths:
+        if not Path(name).exists():
+            print(f"error: no such file: {name}", file=sys.stderr)
+            return 1
+    docs = []
+    status = 0
+    for found in doc.build(args.paths):
+        if isinstance(found, CompileError):
+            _show(found.diagnostics)
+            status = 1
+        else:
+            docs.append(found)
+    if not docs:
+        print("error: nothing to document", file=sys.stderr)
+        return 1
+    pages = doc.write(docs, Path(args.output), args.format == "markdown")
+    print(f"wrote {len(pages)} pages; start at {pages[-1]}")
+    return status
+
+
 def cmd_lsp(args: argparse.Namespace) -> int:
     """Run the language server for editors (spec 121)."""
     from .lsp import main as serve
@@ -400,6 +424,12 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_repl = sub.add_parser("repl", help="run rw line by line")
     _add_link_args(p_repl)
     p_repl.set_defaults(func=cmd_repl)
+
+    p_doc = sub.add_parser("doc", help="write reference pages from the comments in the source")
+    p_doc.add_argument("paths", nargs="*", default=["."], metavar="PATH", help="files or directories (default: .)")
+    p_doc.add_argument("-o", "--output", default="doc", metavar="DIR", help="where to write the pages (default: doc)")
+    p_doc.add_argument("--format", choices=("html", "markdown"), default="html")
+    p_doc.set_defaults(func=cmd_doc)
 
     p_lsp = sub.add_parser("lsp", help="run the language server, for editors")
     p_lsp.add_argument("--stdio", action="store_true", help="accepted because some editors pass it; it is the only way")

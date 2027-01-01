@@ -10,6 +10,8 @@ on:
       - "mkdocs.yml"
       - "scripts/mkdocs_hooks.py"
       - "pyproject.toml"
+      - "stdlib/**"
+      - "rwc/doc.py"
       - ".github/workflows/docs.yml"
 
 permissions:
