@@ -86,6 +86,21 @@ _BITOR_TOKENS: dict[TokenKind, str] = {
 }
 
 
+def placeholder_tokens(text: str, line: int, col: int) -> List[Token]:
+    """The tokens of `{text}` in an f-string, where `text` is at line:col."""
+    try:
+        toks = tokenize(text)
+    except LexerError as e:
+        raise ParserError(e.message, line, col + e.col - 1, e.length) from e
+    for tok in toks:
+        if tok.parts:
+            tok.parts = [(kind, t, ln + line - 1, c + col - 1 if ln == 1 else c) for kind, t, ln, c in tok.parts]
+        if tok.line == 1:
+            tok.col += col - 1
+        tok.line += line - 1
+    return toks
+
+
 class Parser:
     def __init__(self, tokens: List[Token]) -> None:
         self.toks = tokens
@@ -1525,16 +1540,8 @@ class Parser:
                 assert isinstance(shown, A.Call)
                 pieces.append(A.FormatExpr(shown.args[0], _parse_format_spec(text, line, col), line, col))
                 continue
-            stripped = text.lstrip()
-            col += len(text) - len(stripped)
-            try:
-                toks = tokenize(stripped.rstrip())
-            except LexerError as e:
-                raise ParserError(e.message, line, col + e.col - 1, e.length) from e
-            for tok in toks:  # report errors at the f-string's position
-                if tok.line == 1:
-                    tok.col += col - 1
-                tok.line += line - 1
+            col += len(text) - len(text.lstrip())
+            toks = placeholder_tokens(text.strip(), line, col)
             sub = Parser(toks)
             expr = sub.parse_expr()
             if sub.cur.kind not in (TokenKind.NEWLINE, TokenKind.EOF):

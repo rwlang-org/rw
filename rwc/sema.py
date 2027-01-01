@@ -233,7 +233,7 @@ class SemaResult:
 
 # Names of builtin functions. Spawning a builtin is an error, and a qualified
 # call (`mod.name`) can never refer to a builtin.
-_BUILTIN_FUNCS: frozenset[str] = frozenset({
+BUILTIN_FUNCS: frozenset[str] = frozenset({
     "print", "len", "bytes_from_str", "str_from_bytes",
     "list_new", "list_push", "list_at", "list_at_opt",
     "tcp_listen", "tcp_accept", "read", "write", "close", "file_open",
@@ -355,7 +355,7 @@ for _name, _ity in T.INT_TYPE_NAMES.items():
 # Fixed signatures (parameter types, return type) for builtins that need no
 # special-casing beyond argument count and type checks. See spec 18.
 _PTR_U8 = T.PtrType(T.U8)
-_SIMPLE_BUILTIN_SIGS: Dict[str, Tuple[Tuple[T.Type, ...], T.Type]] = {
+SIMPLE_BUILTIN_SIGS: Dict[str, Tuple[Tuple[T.Type, ...], T.Type]] = {
     # C interop (spec 81)
     "cstr": ((T.STRING,), _PTR_U8),
     "str_from_cstr": ((_PTR_U8,), T.STRING),
@@ -465,7 +465,7 @@ _SIMPLE_BUILTIN_SIGS: Dict[str, Tuple[Tuple[T.Type, ...], T.Type]] = {
 }
 
 
-_BUILTIN_TYPES: Dict[str, T.Type] = {
+BUILTIN_TYPES: Dict[str, T.Type] = {
     **T.INT_TYPE_NAMES,
     "float": T.FLOAT,
     "bool": T.BOOL,
@@ -631,8 +631,8 @@ class Sema:
             return self._qualified_type(ty.module, ty.name, ty.line, ty.col)
         if ty.name in self._type_vars:
             return self._type_vars[ty.name]
-        if ty.name in _BUILTIN_TYPES:
-            return _BUILTIN_TYPES[ty.name]
+        if ty.name in BUILTIN_TYPES:
+            return BUILTIN_TYPES[ty.name]
         if ty.name in self.type_alias_map:
             return self.type_alias_map[ty.name]
         if ty.name in self.class_map:
@@ -649,7 +649,7 @@ class Sema:
             ))
         raise CompileError(Diagnostic(
             self.filename, ty.line, ty.col, len(ty.name), f"unknown type: {ty.name}",
-            help=did_you_mean(ty.name, [*self._type_vars, *_BUILTIN_TYPES, *self.type_alias_map, *self.class_map]),
+            help=did_you_mean(ty.name, [*self._type_vars, *BUILTIN_TYPES, *self.type_alias_map, *self.class_map]),
         ))
 
     def _resolve_compound(self, ty: A.TypeExpr) -> T.Type:
@@ -819,7 +819,7 @@ class Sema:
                             self.filename, cdef.line, cdef.col, len(cdef.name),
                             f"duplicate class: {cdef.name}", labels=self._first_defined(mod, cdef),
                         ))
-                    if cdef.name in _BUILTIN_FUNCS:
+                    if cdef.name in BUILTIN_FUNCS:
                         raise CompileError(Diagnostic(
                             self.filename, cdef.line, cdef.col, len(cdef.name),
                             f"class name `{cdef.name}` collides with a builtin",
@@ -832,7 +832,7 @@ class Sema:
                             self.filename, edef.line, edef.col, len(edef.name),
                             f"duplicate type: {edef.name}", labels=self._first_defined(mod, edef),
                         ))
-                    if edef.name in _BUILTIN_FUNCS:
+                    if edef.name in BUILTIN_FUNCS:
                         raise CompileError(Diagnostic(
                             self.filename, edef.line, edef.col, len(edef.name),
                             f"enum name `{edef.name}` collides with a builtin",
@@ -1047,7 +1047,7 @@ class Sema:
                             self.filename, fn.line, fn.col, len(fn.name),
                             f"C symbol `{fn.extern_symbol}` is reserved by the rw runtime",
                         ))
-                    if fn.extern_symbol is not None and fn.name in _BUILTIN_FUNCS:
+                    if fn.extern_symbol is not None and fn.name in BUILTIN_FUNCS:
                         raise CompileError(Diagnostic(
                             self.filename, fn.line, fn.col, len(fn.name),
                             f"`{fn.name}` is a builtin; give the extern function another name",
@@ -1217,7 +1217,7 @@ class Sema:
             self._impl_types[id(m)] = ty
         return trait, ty
 
-    def _methods_of(self, ty: T.Type) -> Dict[str, FuncKey]:
+    def methods_of(self, ty: T.Type) -> Dict[str, FuncKey]:
         """The methods that `x.m()` can call for an `x` of type `ty`."""
         if isinstance(ty, T.ClassType):
             return {**ty.methods, **self._impl_methods.get(ty, {})}
@@ -1233,7 +1233,7 @@ class Sema:
                    else self._impl_methods.setdefault(ty, {}))
         given = {m.name: m for m in impl.methods}
         for name, key in trait.methods.items():
-            if name in self._methods_of(ty) or isinstance(ty, T.ClassType) and (
+            if name in self.methods_of(ty) or isinstance(ty, T.ClassType) and (
                     ty.field_index(name) is not None or name in ty.statics):
                 raise CompileError(Diagnostic(
                     self.filename, impl.line, impl.col, 4, f"`{ty}` already has a member `{name}`",
@@ -1250,7 +1250,7 @@ class Sema:
             this: Dict[str, T.Type] = {"Self": ty}
             params = [(n, T.substitute(t, this)) for n, t in decl.params]
             ret = T.substitute(decl.return_type, this)
-            mkey = self._methods_of(ty)[name]
+            mkey = self.methods_of(ty)[name]
             sig = self.result.functions.get(mkey)
             if sig is not None:
                 if (sig.params, sig.return_type, sig.never) != (params, ret, decl.never):
@@ -1323,7 +1323,7 @@ class Sema:
     def _declare_type_params(self, type_params: List[A.TypeParam]) -> Dict[str, T.TypeVar]:
         out: Dict[str, T.TypeVar] = {}
         for p in type_params:
-            if (p.name in _BUILTIN_TYPES or p.name == "Never" or p.name in self.type_alias_map
+            if (p.name in BUILTIN_TYPES or p.name == "Never" or p.name in self.type_alias_map
                     or p.name in self.class_map or p.name in self.trait_map):
                 raise CompileError(Diagnostic(
                     self.filename, p.line, p.col, len(p.name),
@@ -1545,7 +1545,7 @@ class Sema:
         """The method `name` of a value of type `ty`. One of a generic class is
         a generic function; this is its instance for the type arguments of `ty`."""
         if not isinstance(ty, T.ClassType) or ty.template is None or name not in ty.template.methods:
-            key = self._methods_of(ty)[name]
+            key = self.methods_of(ty)[name]
             return key, self.result.functions[key]
         generic = ty.template.methods[name]
         key = self._instantiate(generic, ty.binding, line, col)
@@ -1612,7 +1612,7 @@ class Sema:
     def _register_const(self, cdef: A.ConstDef, mod: A.Module) -> None:
         taken = (
             cdef.name in self.const_map or cdef.name in self.class_map
-            or cdef.name in self.type_alias_map or cdef.name in _BUILTIN_FUNCS
+            or cdef.name in self.type_alias_map or cdef.name in BUILTIN_FUNCS
             or any(fn.name == cdef.name for fn in mod.functions)
         )
         if taken:
@@ -1964,7 +1964,7 @@ class Sema:
                             *self._aliases_by_module.get(imp.module, {}),
                             *self._consts_by_module.get(imp.module, {})])),
                     ))
-                if local in _BUILTIN_FUNCS and local not in _SHADOWABLE:
+                if local in BUILTIN_FUNCS and local not in _SHADOWABLE:
                     raise CompileError(Diagnostic(
                         self.filename, imp.line, imp.col, max(1, len(local)),
                         f"imported name `{local}` collides with a builtin",
@@ -2824,7 +2824,7 @@ class Sema:
             if ref is not None:
                 self.result.func_refs[id(expr)] = ref
                 return self._func_value_type(ref)
-            if expr.name in _BUILTIN_FUNCS:
+            if expr.name in BUILTIN_FUNCS:
                 raise CompileError(Diagnostic(
                     self.filename, expr.line, expr.col, len(expr.name),
                     f"cannot use builtin `{expr.name}` as a value",
@@ -3121,7 +3121,7 @@ class Sema:
                 return self._check_static_call(fn, id(expr), static_cls, recv.field, expr.args,
                                                expr.line, expr.col, locals_)
             recv_ty = self._check_expr(fn, recv.obj, locals_)
-            if recv.field in self._methods_of(recv_ty):
+            if recv.field in self.methods_of(recv_ty):
                 return self._check_method_call(fn, id(expr), recv_ty, recv.field, expr.args,
                                                expr.line, expr.col, locals_)
             if isinstance(recv_ty, T.ClassType) and recv_ty.field_index(recv.field) is None:
@@ -3141,7 +3141,7 @@ class Sema:
                 mkey, msig = self._member(obj_ty, expr.field, expr.line, expr.col)
                 self.result.method_refs[id(expr)] = mkey
                 return T.FunctionType([pt for _, pt in msig.params[1:]], msig.return_type)
-            if expr.field in self._methods_of(obj_ty):
+            if expr.field in self.methods_of(obj_ty):
                 raise CompileError(Diagnostic(
                     self.filename, expr.line, expr.col, len(expr.field),
                     f"method `{expr.field}` of `{obj_ty}` cannot be used as a value",
@@ -3242,7 +3242,7 @@ class Sema:
                     self.filename, call.line, call.col, len(call.callee),
                     f"undefined function: {call.callee}",
                     help=did_you_mean(call.callee, [*self._module_funcs(self.current_module),
-                                                    *self._from_env, *_BUILTIN_FUNCS,
+                                                    *self._from_env, *BUILTIN_FUNCS,
                                                     *self.class_map]),
                 ))
         self.result.call_resolution[id(call)] = key
@@ -3325,7 +3325,7 @@ class Sema:
         if call.module is not None and call.module in locals_:
             self._note_use(call.module)
             recv_ty = locals_[call.module]
-            if call.callee in self._methods_of(recv_ty):
+            if call.callee in self.methods_of(recv_ty):
                 # `x.m(...)`: a method call (spec 33).
                 return self._check_method_call(fn, id(call), recv_ty, call.callee, call.args,
                                                call.line, call.col, locals_)
@@ -3369,7 +3369,7 @@ class Sema:
             return self._check_pairing(fn, call, locals_)
         if call.callee in _PAYLOAD:
             return self._check_payload_builtin(fn, call, locals_)
-        if call.callee in _BUILTIN_FUNCS:
+        if call.callee in BUILTIN_FUNCS:
             self._reject_keywords(call.args, call.callee)
         # Builtin: print accepts any printable.
         if call.callee == "print":
@@ -3492,8 +3492,8 @@ class Sema:
                     f"{call.callee} argument must be {names}, found `{at}`",
                 ))
             return ret
-        if call.callee in _SIMPLE_BUILTIN_SIGS:
-            params, ret = _SIMPLE_BUILTIN_SIGS[call.callee]
+        if call.callee in SIMPLE_BUILTIN_SIGS:
+            params, ret = SIMPLE_BUILTIN_SIGS[call.callee]
             if len(call.args) != len(params):
                 noun = "argument" if len(params) == 1 else "arguments"
                 raise CompileError(Diagnostic(
@@ -3904,7 +3904,7 @@ class Sema:
         if isinstance(obj_ty, T.TypeVar):
             raise CompileError(Diagnostic(
                 self.filename, line, col, len(field), f"nothing says that `{obj_ty}` has a `{field}`",
-                help=did_you_mean(field, [*self._methods_of(obj_ty)]),
+                help=did_you_mean(field, [*self.methods_of(obj_ty)]),
             ))
         if not isinstance(obj_ty, T.ClassType):
             raise CompileError(Diagnostic(
@@ -4304,7 +4304,7 @@ class Sema:
                 and id(expr) not in r.local_fn_calls)
 
     def _is_builtin(self, name: str) -> bool:
-        return name in _BUILTIN_FUNCS and not (
+        return name in BUILTIN_FUNCS and not (
             name in _SHADOWABLE
             and ((self.current_module, name) in self.result.functions or name in self._from_env))
 

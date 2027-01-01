@@ -57,7 +57,7 @@ Wanted, but not blocking:
 
 - [x] Traits ([#104](https://github.com/rwlang-org/rw/issues/104))
 - [x] Modules of several files, and `pub` ([#101](https://github.com/rwlang-org/rw/issues/101))
-- [ ] A language server ([#51](https://github.com/rwlang-org/rw/issues/51))
+- [x] A language server ([#51](https://github.com/rwlang-org/rw/issues/51))
 - [ ] TLS ([#235](https://github.com/rwlang-org/rw/issues/235))
 - [x] A formal grammar ([#64](https://github.com/rwlang-org/rw/issues/64))
 

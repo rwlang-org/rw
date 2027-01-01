@@ -21,7 +21,7 @@ import os
 from contextlib import contextmanager
 from dataclasses import dataclass, field, fields, is_dataclass, replace
 from pathlib import Path
-from typing import Dict, Iterator, List, Optional, Tuple
+from typing import Dict, Iterator, List, Mapping, Optional, Tuple
 
 from . import ast_nodes as A
 from .desugar import desugar_module
@@ -34,6 +34,23 @@ from .resources import rw_home
 # The files of a directory module are parsed into one module. Line numbers keep
 # them apart: line n of file i is i * _FILE_LINES + n.
 _FILE_LINES = 1_000_000
+
+
+
+def line_base(i: int) -> int:
+    """What is added to the line numbers of file `i` of a directory module."""
+    return i * _FILE_LINES
+
+
+# The text of files that differs from what is on disk, by resolved path: what
+# an editor has not saved (spec 121).
+Sources = Mapping[Path, str]
+
+
+def read_source(path: Path, sources: Optional[Sources] = None) -> str:
+    if sources and (text := sources.get(path.resolve())) is not None:
+        return text
+    return path.read_text(encoding="utf-8")
 
 
 @dataclass
@@ -98,7 +115,7 @@ def module_files(path: Path) -> List[Path]:
     return sorted(p for p in path.glob("*.rw") if p.is_file() and not is_test_file(p))
 
 
-def directory_module_of(file: Path) -> Optional[Path]:
+def directory_module_of(file: Path, sources: Optional[Sources] = None) -> Optional[Path]:
     """The directory module that `file` seems to be a part of, for `rwc check`.
     Nothing marks one, so go by what it cannot do without: a definition with
     `pub`, no `main`, no import of its own files, and a name."""
@@ -106,7 +123,7 @@ def directory_module_of(file: Path) -> Optional[Path]:
     if file not in files or not file.parent.resolve().name.isidentifier():
         return None
     try:
-        parts = [_parse_module(f.read_text(encoding="utf-8"), str(f)) for f in files]
+        parts = [_parse_module(read_source(f, sources), str(f)) for f in files]
     except (CompileError, OSError, UnicodeDecodeError):
         return None   # checking the files one by one reports it
     own = {f.stem for f in files}
@@ -116,11 +133,11 @@ def directory_module_of(file: Path) -> Optional[Path]:
     return file.parent
 
 
-def _load_directory(files: List[Path]) -> A.Module:
+def _load_directory(files: List[Path], sources: Optional[Sources] = None) -> A.Module:
     """Parse the files of a directory module into one (spec 117)."""
     mod = A.Module(sealed=True)
     for i, path in enumerate(files):
-        part = _parse_module(path.read_text(encoding="utf-8"), str(path), i * _FILE_LINES)
+        part = _parse_module(read_source(path, sources), str(path), line_base(i))
         for f in fields(A.Module):
             if isinstance(items := getattr(part, f.name), list):
                 getattr(mod, f.name).extend(items)
@@ -186,13 +203,14 @@ def stdlib_dir() -> Path:
     return rw_home() / "stdlib"
 
 
-def load_program(root_source: str, root_filename: str) -> LoadedProgram:
+def load_program(root_source: str, root_filename: str, sources: Optional[Sources] = None) -> LoadedProgram:
     """Load the entry module and all transitively imported modules.
 
     `import foo` is a module of the importing file's own package or of the
     standard library; `import dep.foo` is a module of a dependency (specs 105
     and 106). Raises CompileError on a
     missing module, an import cycle, or a `main` defined in an imported module.
+    The files in `sources` are not read from disk.
     """
     root_path = Path(root_filename)
     root_name = root_path.stem
@@ -274,9 +292,9 @@ def load_program(root_source: str, root_filename: str) -> LoadedProgram:
             files = module_files(path)
             if files:
                 program.files[str(path)] = [str(f) for f in files]
-                target = _load_directory(files)
+                target = _load_directory(files, sources)
             else:
-                target = _parse_module(path.read_text(encoding="utf-8"), str(path))
+                target = _parse_module(read_source(path, sources), str(path))
                 # `rwc test` imports the test files, whose tests need no `pub`.
                 target.sealed = bool(target.public) and not is_test_file(path)
 
