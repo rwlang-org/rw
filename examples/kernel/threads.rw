@@ -1,0 +1,159 @@
+# Threads for the `virt` machine of QEMU (aarch64). The timer interrupts the one
+# that runs, and another goes on: also when no thread ever waits.
+
+import machine
+
+# ---------- the table of threads ----------
+
+THREADS: int = 6            # thread 0 is the kernel, which runs when no other can
+TABLE: usize = 0x42000000
+STACKS: usize = 0x43000000
+STACK_SIZE: usize = 0x10000
+
+enum State:
+    Unused
+    Ready
+    Waiting
+    Ended
+
+# Interrupts change these numbers, so each access is volatile.
+def number(at: int) -> ptr[u64]:
+    return ptr_from_addr(TABLE + usize(at) * 8)
+
+def current() -> int:
+    return int(ptr_load_volatile(number(0)))
+
+def frame_of(thread: int) -> ptr[u64]:
+    return number(8 + thread)
+
+def state_of(thread: int) -> ptr[u64]:
+    return number(16 + thread)
+
+def is_in(thread: int, state: State) -> bool:
+    return ptr_load_volatile(state_of(thread)) == code(state)
+
+def enter(thread: int, state: State) -> void:
+    ptr_store_volatile(state_of(thread), code(state))
+
+def code(state: State) -> u64:
+    return match state:
+        case State.Unused: 0
+        case State.Ready: 1
+        case State.Waiting: 2
+        case State.Ended: 3
+
+# ---------- switching ----------
+
+# The only place where a thread stops or goes on. Its registers are in `frame`
+# before another can run, so nothing can wake a thread that is half saved.
+extern "c" def on_interrupt(frame: usize) -> usize:
+    interrupt = machine.take_interrupt()
+    if machine.number_of(interrupt) == machine.TIMER:
+        machine.timer_start(machine.timer_frequency() / 1000)
+    machine.finish_interrupt(interrupt)
+    ptr_store_volatile(frame_of(current()), u64(frame))
+    next = (current() + 1) % THREADS
+    while not is_in(next, State.Ready):
+        next = (next + 1) % THREADS
+    ptr_store_volatile(number(0), u64(next))
+    return usize(ptr_load_volatile(frame_of(next)))
+
+extern "asm" def start_address() -> u64:
+    "ldr {result}, =thread_start"
+
+def start_thread(thread: int) -> void:
+    frame = STACKS + usize(thread + 1) * STACK_SIZE - 272
+    registers: ptr[u64] = ptr_from_addr(frame)
+    ptr_store(registers, u64(thread))                # x0, the parameter
+    ptr_store(ptr_add(registers, 31), start_address())
+    ptr_store(ptr_add(registers, 32), 5)             # in the kernel, with interrupts
+    ptr_store_volatile(frame_of(thread), u64(frame))
+    enter(thread, State.Ready)
+
+extern "c" def thread_start(thread: int) -> Never:
+    run(thread)
+    enter(thread, State.Ended)
+    machine.raise_switch()
+    while true:
+        pass
+
+# Call it with interrupts disabled, after looking at what to wait for. Another
+# thread can call `wake` as soon as they are enabled: then this one is ready
+# again, perhaps before it stopped at all.
+def park() -> void:
+    me = current()
+    enter(me, State.Waiting)
+    machine.enable_interrupts()
+    machine.raise_switch()
+    while is_in(me, State.Waiting):
+        pass
+    machine.disable_interrupts()
+
+def wake(thread: int) -> void:
+    if is_in(thread, State.Waiting):
+        enter(thread, State.Ready)
+
+# ---------- a queue with one place ----------
+
+FULL: int = 24
+VALUE: int = 25
+
+def send(value: u64) -> void:
+    machine.disable_interrupts()
+    while ptr_load_volatile(number(FULL)) == 1:
+        park()
+    ptr_store_volatile(number(VALUE), value)
+    ptr_store_volatile(number(FULL), 1)
+    wake_all()
+    machine.enable_interrupts()
+
+def receive() -> u64:
+    machine.disable_interrupts()
+    while ptr_load_volatile(number(FULL)) == 0:
+        park()
+    value = ptr_load_volatile(number(VALUE))
+    ptr_store_volatile(number(FULL), 0)
+    wake_all()
+    machine.enable_interrupts()
+    return value
+
+# Each looks again whether it can go on.
+def wake_all() -> void:
+    for thread in range(1, THREADS):
+        wake(thread)
+
+# ---------- what the threads do ----------
+
+FLAGS: int = 26
+SUM: int = 28
+
+def run(thread: int) -> void:
+    if thread <= 2:
+        # Neither waits for the other, so this only ends if the timer switches.
+        ptr_store_volatile(number(FLAGS + thread - 1), 1)
+        while ptr_load_volatile(number(FLAGS + 2 - thread)) == 0:
+            pass
+    elif thread <= 4:
+        for i in range(1, 101):
+            send(u64(i))
+    else:
+        sum: u64 = 0
+        for _ in range(200):
+            sum += receive()
+        ptr_store_volatile(number(SUM), sum)
+
+extern "c" def kernel_main() -> void:
+    enter(0, State.Ready)
+    for thread in range(1, THREADS):
+        start_thread(thread)
+    machine.start_interrupts()
+    machine.timer_start(machine.timer_frequency() / 1000)
+    for thread in range(1, THREADS):
+        while not is_in(thread, State.Ended):
+            machine.wait_for_interrupt()
+        if thread == 2:
+            machine.put_text("two busy threads took turns\n")
+    machine.put_text("sum of what two threads sent: ")
+    machine.put_number(ptr_load_volatile(number(SUM)))
+    machine.put_text("\n")
+    machine.power_off()

@@ -75,4 +75,4 @@ extern "asm" def firmware(function: u64) -> u64:
 
 `tests/test_assembly.py` runs the same functions on aarch64 and x86_64, at
 `-O0`, `-O2`, with `-g`, and in an incremental build, and checks the errors. The
-kernel in `examples/kernel` uses it.
+kernels in `examples/kernel` use it.
