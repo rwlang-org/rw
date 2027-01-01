@@ -20,9 +20,10 @@ rwc build --freestanding --target aarch64-unknown-none kernel.rw -o kernel.o
 
 ## Non-Goals
 
-- Linking, and code for the start of a machine. The program brings its own, as in
+- Linking. The program brings its own linker script, as in
   [`examples/kernel`](https://github.com/rwlang-org/rw/tree/main/examples/kernel).
-- Assembly in rw: put instructions into functions of an assembly file.
+- Code for the start of the machine and for entering an interrupt, which need a file of assembly.
+  Single instructions can be in rw ([spec 132](132-assembly.md)).
 - A garbage collector, lists, dicts, strings that are made at run time, and fibers. The runtime
   would have to be split for them.
 - Global variables that can change. Use memory at an address of your choice.

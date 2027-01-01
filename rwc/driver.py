@@ -17,9 +17,10 @@ from typing import Optional, Sequence
 
 from llvmlite import binding as llvm_binding
 
+from . import assembly
 from .ast_nodes import Module as ASTModule
 from .diagnostics import CompileError, Diagnostic, WarningPolicy
-from .freestanding import compile_object, default_target
+from .freestanding import compile_object, default_target, machine_flags
 from .irgen import generate as irgen_generate
 from .lexer import LexerError
 from .loader import load_program
@@ -159,7 +160,8 @@ def compile_source(
             sema = analyze_program(program, filename=filename)
             if warnings is not None:
                 warnings.apply(sema.warnings)
-            llmod = irgen_generate(program, sema, checked, debug_kind)
+            assembly.verify(program, sema, clang, triple, [])
+            llmod = irgen_generate(program, sema, checked, debug_kind, triple=triple)
             llmod.triple = triple
             ir_text = str(llmod)
     except LexerError as e:
@@ -207,16 +209,18 @@ def compile_freestanding(source: str, filename: str, output: Path, *, target: Op
     """Compile to an object file for a program without an operating system
     (spec 131). The entry point and the rest of linking are up to the user."""
     level = 0 if debug and opt_level is None else resolve_opt_level(opt_level)
+    clang, target = _find_clang(), target or default_target()
     try:
         program = load_program(source, filename)
         sema = analyze_program(program, filename=filename, require_main=False)
         if warnings is not None:
             warnings.apply(sema.warnings)
+        assembly.verify(program, sema, clang, target, machine_flags(target))
         mod = irgen_generate(program, sema, checked, ("optimized" if level else "plain") if debug else None,
-                             freestanding=True)
+                             freestanding=True, triple=target)
     except (LexerError, ParserError) as e:
         raise CompileError(Diagnostic(filename, e.line, e.col, e.length, e.message)) from e
-    compile_object(mod, _find_clang(), target or default_target(), level, debug, output, filename)
+    compile_object(mod, clang, target, level, debug, output, filename)
 
 
 def emit_ir(source: str, filename: str, checked: bool = True) -> str:

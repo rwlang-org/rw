@@ -262,8 +262,9 @@ or have a clearer error message this way.
   nested `def` and an `extern` function take no defaults.
 - Only the last parameter can have a `*`, and it takes no default. A nested `def`, a
   method of a trait, and an `extern` function cannot have one.
-- The only ABI is `extern "c"`. With a block, the function is defined here for
-  C to call (spec 130).
+- The ABIs are `extern "c"` and `extern "asm"`. With a block, an `extern "c"`
+  function is defined here for C to call (spec 130). An `extern "asm"` function
+  has no `as`, and always a block, of string literals only (spec 132).
 - `Some`, `None`, `Ok`, and `Err` as an expression take no postfix: write
   `(Some(1))?`.
 - The left side of an assignment is a name, a field `x.f`, or an index `x[i]`,

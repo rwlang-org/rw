@@ -3,7 +3,6 @@ makes an object file that needs neither the runtime nor a C library."""
 
 from __future__ import annotations
 
-import platform
 import re
 import subprocess
 import tempfile
@@ -11,6 +10,7 @@ from pathlib import Path
 
 from llvmlite import ir
 
+from .assembly import host_arch
 from .diagnostics import CompileError, Diagnostic
 from .sema import FREESTANDING_HOOKS
 
@@ -133,11 +133,10 @@ def check_references(mod: ir.Module, places: dict[str, tuple[str, str, int, int]
 
 
 def default_target() -> str:
-    arch = {"arm64": "aarch64", "AMD64": "x86_64"}.get(platform.machine(), platform.machine())
-    return f"{arch}-unknown-none"
+    return f"{host_arch()}-unknown-none"
 
 
-def _machine_flags(target: str) -> list[str]:
+def machine_flags(target: str) -> list[str]:
     arch = target.split("-")[0]
     if arch in ("aarch64", "arm64"):
         # Before the MMU is on, memory allows aligned accesses only.
@@ -163,7 +162,7 @@ def compile_object(mod: ir.Module, clang: str, target: str, level: int, debug: b
         ll.write_text(str(mod), encoding="utf-8")
         proc = subprocess.run(
             [clang, f"--target={target}", f"-O{level}", *(["-g"] if debug else []), "-ffreestanding", "-fno-pic",
-             "-Wno-override-module", "-Wno-unused-command-line-argument", *_machine_flags(target),
+             "-Wno-override-module", "-Wno-unused-command-line-argument", *machine_flags(target),
              "-c", str(ll), "-o", str(output)], capture_output=True, text=True)
     if proc.returncode != 0:
         raise CompileError(Diagnostic(filename, 1, 1, 1, f"cannot compile for `{target}`: {proc.stderr.strip()}"))

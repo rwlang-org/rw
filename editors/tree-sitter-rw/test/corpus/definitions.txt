@@ -41,6 +41,9 @@ extern "c" def puts(s: ptr[u8]) -> i32 as "puts"
 extern "c" def on_tick() -> void:
     return
 
+extern "asm" def halt() -> void:
+    "hlt"
+
 ---
 
 (module
@@ -92,7 +95,15 @@ extern "c" def on_tick() -> void:
     (parameters)
     (primitive_type)
     (block
-      (return_statement))))
+      (return_statement)))
+  (extern_function
+    (string)
+    (identifier)
+    (parameters)
+    (primitive_type)
+    (block
+      (expression_statement
+        (string)))))
 
 ==================
 types

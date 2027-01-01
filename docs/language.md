@@ -1470,6 +1470,32 @@ def main() -> int:
 Nothing is checked: a pointer that is NULL, freed, past the end, or not aligned
 for its type crashes the program or damages its memory, as in C.
 
+Instructions of the processor are functions with `extern "asm"`. Their body is
+one or more strings with instructions, in which `{name}` is the register of a
+parameter and `{result}` that of the result:
+
+```rw
+extern "asm" def read_counter() -> u64:
+    "mrs {result}, cntvct_el0"            # aarch64
+
+def main() -> int:
+    start = read_counter()
+    print(read_counter() >= start)
+    return 0
+```
+
+| In the string | Meaning |
+|---|---|
+| `{name}`, `{result}` | a register that the compiler chooses |
+| `{name:x0}` | this register |
+| `{:x9}` | the register `x9`, which the instructions change |
+| `{{`, `}}` | a brace |
+
+Name every register that changes. The instructions may change memory and the
+flags, but not the stack pointer. Parameters and the result are integers,
+`bool`, or `ptr[T]`. For x86_64 the syntax is that of AT&T, as in files for
+clang. A program with such functions compiles for that processor only.
+
 With `rwc build --freestanding`, a program runs without an operating system, as
 a kernel does. Its entry points are the functions that `extern "c"` defines.
 Integers, string literals, control flow, generics, and pointers work. Records,
@@ -1479,7 +1505,8 @@ dicts, f-strings, I/O, and fibers are errors. The
 QEMU.
 
 Details: [spec 81](specs/81-extern-c.md), [spec 129](specs/129-pointer-memory.md),
-[spec 130](specs/130-export-c.md), [spec 131](specs/131-freestanding.md)
+[spec 130](specs/130-export-c.md), [spec 131](specs/131-freestanding.md),
+[spec 132](specs/132-assembly.md)
 
 ### 4.17 Generic functions
 
@@ -2580,7 +2607,7 @@ inference, no `for`, and so on).
 | Syntax | [13](specs/13-for-range-loop.md), [14](specs/14-ternary-expr.md), [27](specs/27-compound-assignment.md), [32](specs/32-local-inference.md), [34](specs/34-fstrings.md), [35](specs/35-constants.md), [41](specs/41-default-keyword-args.md), [47](specs/47-with-defer.md), [85](specs/85-multi-line-brackets.md), [89](specs/89-in-operator.md), [91](specs/91-for-unpacking.md), [92](specs/92-format-specs.md), [93](specs/93-string-literals.md), [95](specs/95-panic-never.md), [97](specs/97-constant-expressions.md), [99](specs/99-iterators.md), [101](specs/101-small-syntax.md), [116](specs/116-variadic-parameters.md) |
 | Records, function values, closures, generics | [20](specs/20-records.md), [21](specs/21-function-values.md), [33](specs/33-methods.md), [71](specs/71-closures.md), [98](specs/98-record-extras.md), [108](specs/108-generic-functions.md), [109](specs/109-traits.md), [115](specs/115-generic-types.md) |
 | Conversions and arithmetic | [26](specs/26-conversions.md), [42](specs/42-checked-division.md), [80](specs/80-sized-integers.md), [83](specs/83-overflow-arithmetic.md), [88](specs/88-structural-equality.md) |
-| C interop | [81](specs/81-extern-c.md), [129](specs/129-pointer-memory.md), [130](specs/130-export-c.md), [131](specs/131-freestanding.md) |
+| C interop | [81](specs/81-extern-c.md), [129](specs/129-pointer-memory.md), [130](specs/130-export-c.md), [131](specs/131-freestanding.md), [132](specs/132-assembly.md) |
 | Modules | [17](specs/17-namespaced-imports.md), [54](specs/54-stdlib-bufio.md), [100](specs/100-alias-imports.md), [105](specs/105-project-manifest.md), [106](specs/106-package-namespaces.md), [107](specs/107-git-dependencies.md), [117](specs/117-directory-modules.md) |
 | Concurrency | [39](specs/39-sleep-and-clocks.md), [44](specs/44-channels.md), [45](specs/45-await-all-any.md), [46](specs/46-mutex.md), [76](specs/76-rwlock-condvar.md), [78](specs/78-select.md), [82](specs/82-cancel-timeout.md), [86](specs/86-spawn-any-call.md), [103](specs/103-select-send-timeout.md), [112](specs/112-colorless-functions.md) |
 | I/O and networking | [12](specs/12-netpoller-tcp.md), [15](specs/15-file-io.md), [16](specs/16-async-file-io.md), [25](specs/25-blocking-fd-offload.md), [50](specs/50-dial-listen-open.md), [51](specs/51-io-errors.md), [52](specs/52-write-all.md), [53](specs/53-io-timeouts.md), [56](specs/56-socket-options.md), [69](specs/69-udp.md), [127](specs/127-tls.md) |

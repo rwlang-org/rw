@@ -60,37 +60,6 @@ on_irq:
     add sp, sp, #176
     eret
 
-// The instructions that the kernel needs, as functions.
-.global wait_for_interrupt
-wait_for_interrupt:
-    wfi
-    ret
-
-.global enable_interrupts
-enable_interrupts:
-    msr daifclr, #2
-    ret
-
-.global timer_frequency
-timer_frequency:
-    mrs x0, cntfrq_el0
-    ret
-
-// The timer interrupts once, after x0 ticks.
-.global timer_start
-timer_start:
-    msr cntv_tval_el0, x0
-    mov x0, #1
-    msr cntv_ctl_el0, x0
-    ret
-
-// PSCI SYSTEM_OFF: ends QEMU.
-.global power_off
-power_off:
-    ldr x0, =0x84000008
-    hvc #0
-    b halt
-
 .section .bss
 .balign 16
     .space 65536

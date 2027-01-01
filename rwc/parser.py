@@ -508,14 +508,15 @@ class Parser:
     def parse_extern_def(self) -> A.FuncDef:
         """`extern "c" def name(p: T, ...) -> R [as "symbol"]` (spec 81): a C
         function declaration. With a `:` and a body, a function of this
-        program that C can call (spec 130)."""
+        program that C can call (spec 130). With "asm", its body is
+        instructions (spec 132)."""
         kw = self.eat(TokenKind.KW_EXTERN, "'extern'")
         abi = self.eat(TokenKind.STRING, "'\"c\"' after extern")
-        if abi.value != "c":
-            raise ParserError(f'unsupported ABI "{abi.value}"; only extern "c" is supported',
+        if abi.value not in ("c", "asm"):
+            raise ParserError(f'unsupported ABI "{abi.value}"; only extern "c" and extern "asm" are supported',
                               abi.line, abi.col, len(abi.value) + 2)
         if self.cur.kind != TokenKind.KW_DEF:
-            raise ParserError('expected \'def\' after extern "c"', self.cur.line, self.cur.col,
+            raise ParserError('expected \'def\' after extern', self.cur.line, self.cur.col,
                               max(1, len(self.cur.value)))
         name_tok = self.peek(1)
         self.i += 1  # `def`
@@ -535,6 +536,10 @@ class Parser:
                                   prm.line, prm.col, len(prm.name))
         self.eat(TokenKind.ARROW, "'->' after parameter list")
         ret_ty = self.parse_type()
+        if abi.value == "asm":
+            self.eat(TokenKind.COLON, "':' and instructions")
+            self.eat(TokenKind.NEWLINE)
+            return A.FuncDef(name_tok.value, params, ret_ty, [], kw.line, kw.col, asm=self._parse_instructions())
         symbol = name_tok.value
         if self.match(TokenKind.KW_AS):
             symbol = self.eat(TokenKind.STRING, "C symbol name (a string) after 'as'").value
@@ -543,6 +548,18 @@ class Parser:
         body = self.parse_block() if exported else []
         return A.FuncDef(name_tok.value, params, ret_ty, body, kw.line, kw.col, extern_symbol=symbol,
                          exported=exported)
+
+    def _parse_instructions(self) -> List[A.StringLit]:
+        lines = []
+        for stmt in self.parse_block():
+            if not isinstance(stmt, A.ExprStmt) or not isinstance(stmt.expr, A.StringLit):
+                raise ParserError('the body of an extern "asm" function is strings with instructions',
+                                  stmt.line, stmt.col, 1)
+            lines.append(stmt.expr)
+        if not lines:
+            raise ParserError('the body of an extern "asm" function is strings with instructions',
+                              self.cur.line, self.cur.col, 1)
+        return lines
 
     @staticmethod
     def _check_default_order(params: "List[A.Param] | List[A.FieldDecl]", what: str = "parameter") -> None:

@@ -7,7 +7,7 @@ machine off.
 | File | Contents |
 |---|---|
 | `kernel.rw` | the kernel |
-| `boot-aarch64.S` | the first instructions, the table of interrupts, and instructions that rw does not have |
+| `boot-aarch64.S` | the first instructions, and the table of interrupts |
 | `kernel.ld` | where everything goes in memory |
 
 It needs clang, lld, and QEMU (`sudo apt install clang lld qemu-system-arm`, or

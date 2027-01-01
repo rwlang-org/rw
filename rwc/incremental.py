@@ -23,6 +23,7 @@ from functools import partial
 from pathlib import Path
 
 from . import __version__
+from . import assembly
 from . import ast_nodes as A
 from .diagnostics import CompileError, Diagnostic, Label, deep_recursion, too_deep
 from .irgen import generate_module
@@ -201,6 +202,7 @@ def build_objects(
     sema = analyze_program(program, filename=filename, checked_before=known)
     on_warnings(sema.warnings)
     warnings = _by_module(program, sema)
+    assembly.verify(program, sema, clang, triple, [])
 
     def compile_ir(text: str, out: Path) -> None:
         cmd = [clang, "-c", f"-O{level}", *(["-g"] if debug else []), "-x", "ir", "-", "-o", str(out)]
@@ -213,7 +215,7 @@ def build_objects(
         for name, key in keys.items():
             if name in known:
                 continue
-            llmod = generate_module(program, sema, name, checked, debug)
+            llmod = generate_module(program, sema, name, checked, debug, triple)
             llmod.triple = triple
             jobs.append(pool.submit(cache.add, key, warnings.get(name, []), partial(compile_ir, str(llmod))))
         for job in jobs:
