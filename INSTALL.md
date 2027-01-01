@@ -120,21 +120,41 @@ rwc run examples/hello.rw
 ln -s "$PWD/.venv/bin/rwc" /usr/local/bin/rwc
 ```
 
-## 6. (Optional) Vim syntax highlighting
+## 6. (Optional) Editors
 
-A syntax file is bundled under `vim/`.
+The language server, `rwc lsp`, comes with the compiler. It gives an editor errors while
+typing, hover, go to definition, references, rename, completion, and formatting.
 
-```sh
-mkdir -p ~/.vim/syntax ~/.vim/ftdetect
-ln -s "$PWD/vim/syntax/rw.vim"   ~/.vim/syntax/rw.vim
-ln -s "$PWD/vim/ftdetect/rw.vim" ~/.vim/ftdetect/rw.vim
+### Neovim
+
+For the language server (Neovim 0.11 or newer), copy [`vim/lsp.lua`](vim/lsp.lua) into your
+`init.lua`, or load it from there:
+
+```lua
+dofile("/path/to/rw/vim/lsp.lua")
 ```
 
-Or, in your `.vimrc`:
+For highlighting there are three ways:
+
+- The syntax file, as for Vim below.
+- tree-sitter with [nvim-treesitter](https://github.com/nvim-treesitter/nvim-treesitter):
+  load [`vim/treesitter.lua`](vim/treesitter.lua) the same way, then run `:TSInstall rw`.
+- tree-sitter without a plugin: see
+  [`editors/tree-sitter-rw`](editors/tree-sitter-rw/README.md).
+
+### Vim
+
+`vim/` has highlighting, file type detection, and settings for indentation. In your `.vimrc`:
 
 ```vim
 set runtimepath+=/path/to/rw/vim
 ```
+
+In `init.lua` of Neovim, it is `vim.opt.runtimepath:append("/path/to/rw/vim")`.
+
+### Helix and Zed
+
+See [`editors/tree-sitter-rw`](editors/tree-sitter-rw/README.md).
 
 ## CLI cheat sheet
 
