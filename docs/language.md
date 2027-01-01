@@ -135,8 +135,9 @@ Details: [spec 48](specs/48-rwc-check.md), [spec 49](specs/49-did-you-mean.md),
 | `RW_WORKERS` | run time | Number of worker threads that run fibers (1–64, default: CPU count) |
 | `RW_PREEMPT_MS` | run time | Preemption time slice in milliseconds (0–60000, default 10; 0 disables it) |
 | `RW_AIO_THREADS` | run time | Size of the thread pool that takes over blocking I/O (1–64, default 4) |
+| `RW_OPENSSL_DIR` | run time | Directory of the OpenSSL 3 library that `tls://` uses (default: search for it) |
 
-The three run-time variables ignore out-of-range or non-numeric values and use
+The three run-time variables with numbers ignore out-of-range or non-numeric values and use
 the default. `RW_OPT_LEVEL` ignores a value that is not a number, but a number
 of 4 or more is an error.
 
@@ -2352,17 +2353,34 @@ Details: [spec 15](specs/15-file-io.md), [spec 50](specs/50-dial-listen-open.md)
 
 ### 8.15 Networking
 
-Addresses take the forms `tcp://host:port`, `udp://host:port`, and
-`unix:///abs/path`. IPv6 hosts go in brackets, as in `tcp://[::1]:80`. For
+Addresses take the forms `tcp://host:port`, `tls://host:port`,
+`udp://host:port`, and `unix:///abs/path`. IPv6 hosts go in brackets, as in `tcp://[::1]:80`. For
 `listen`, `tcp://:port` with no host binds every IPv4 interface, and port 0
 picks a free port.
 
+`tls://` is TLS over TCP, and its handles work like those of `tcp://`. `dial`
+checks the certificate and the name of the server; `listen` needs a
+certificate and its key. Both take PEM files as options:
+
+```rw
+def main() -> int:
+    c = dial("tls://www.example.com:443")             # trusts the system's certificates
+    d = dial("tls://localhost:8443?ca=ca.pem")        # trusts those in the file
+    ln = listen("tls://:8443?cert=cert.pem&key=key.pem")
+    print(c, d, ln)
+    return 0
+```
+
+`accept` does not wait for the handshake; the first `read` or `write` does it
+and reports its errors. `tls://` needs OpenSSL 3 on the computer that runs the
+program.
+
 | Function | Description |
 |---|---|
-| `dial(addr: string) -> int` | connect (`tcp`, `unix`, `udp`); `udp` gives a connected socket |
+| `dial(addr: string) -> int` | connect (`tcp`, `tls`, `unix`, `udp`); `udp` gives a connected socket |
 | `dial_timeout(addr: string, ms: int) -> int` | `dial` that gives up connecting after `ms` milliseconds (name resolution not included) |
-| `listen(addr: string) -> int` | bind and listen (`tcp` and `unix` with backlog 128; `udp` only binds) |
-| `accept(ln: int) -> int` | handle of the next connection (`tcp`, `unix`); -1 on error |
+| `listen(addr: string) -> int` | bind and listen (`tcp`, `tls`, and `unix` with backlog 128; `udp` only binds) |
+| `accept(ln: int) -> int` | handle of the next connection (`tcp`, `tls`, `unix`); -1 on error |
 | `local_addr(h: int) -> string` | own address (in a form `dial` accepts); `""` on error |
 | `peer_addr(h: int) -> string` | remote address; `""` on error |
 | `recv_from(h: int, max: int) -> tuple[Bytes, string]` | one UDP datagram and its sender `"udp://ip:port"`; both empty on error or timeout |
@@ -2380,7 +2398,8 @@ Timeouts apply to sockets only, and set `last_error()` to `ETIMEDOUT`. Closing
 the handle, or creating a new handle with the same fd number, clears them.
 
 Details: [spec 50](specs/50-dial-listen-open.md), [spec 53](specs/53-io-timeouts.md),
-[spec 56](specs/56-socket-options.md), [spec 69](specs/69-udp.md)
+[spec 56](specs/56-socket-options.md), [spec 69](specs/69-udp.md),
+[spec 127](specs/127-tls.md)
 
 ### 8.16 Errors
 
@@ -2470,6 +2489,9 @@ def main() -> int:
   an error.
 - A malformed address or an unsupported `open` mode is `EINVAL`; a
   name-resolution failure is rw's own `ENOHOST` (10001).
+- For `tls://` there are also `ECERT` (the certificate of the server was not
+  accepted), `ETLS` (another error of TLS), and `ENOTLS` (OpenSSL 3 was not
+  found). `error_message` gives the reason.
 - The I/O, networking, file system, and process builtins update
   `last_error()`. Other functions leave it unchanged.
 - `SIGPIPE` is ignored, so writing to a peer that closed does not kill the
@@ -2523,7 +2545,7 @@ inference, no `for`, and so on).
 | C interop | [81](specs/81-extern-c.md) |
 | Modules | [17](specs/17-namespaced-imports.md), [54](specs/54-stdlib-bufio.md), [100](specs/100-alias-imports.md), [105](specs/105-project-manifest.md), [106](specs/106-package-namespaces.md), [107](specs/107-git-dependencies.md), [117](specs/117-directory-modules.md) |
 | Concurrency | [39](specs/39-sleep-and-clocks.md), [44](specs/44-channels.md), [45](specs/45-await-all-any.md), [46](specs/46-mutex.md), [76](specs/76-rwlock-condvar.md), [78](specs/78-select.md), [82](specs/82-cancel-timeout.md), [86](specs/86-spawn-any-call.md), [103](specs/103-select-send-timeout.md), [112](specs/112-colorless-functions.md) |
-| I/O and networking | [12](specs/12-netpoller-tcp.md), [15](specs/15-file-io.md), [16](specs/16-async-file-io.md), [25](specs/25-blocking-fd-offload.md), [50](specs/50-dial-listen-open.md), [51](specs/51-io-errors.md), [52](specs/52-write-all.md), [53](specs/53-io-timeouts.md), [56](specs/56-socket-options.md), [69](specs/69-udp.md) |
+| I/O and networking | [12](specs/12-netpoller-tcp.md), [15](specs/15-file-io.md), [16](specs/16-async-file-io.md), [25](specs/25-blocking-fd-offload.md), [50](specs/50-dial-listen-open.md), [51](specs/51-io-errors.md), [52](specs/52-write-all.md), [53](specs/53-io-timeouts.md), [56](specs/56-socket-options.md), [69](specs/69-udp.md), [127](specs/127-tls.md) |
 | OS, processes, file system | [40](specs/40-os-api.md), [43](specs/43-random.md), [57](specs/57-signals-graceful-shutdown.md), [59](specs/59-fs-path.md), [61](specs/61-process.md) |
 | Standard library and web | [58](specs/58-json.md), [60](specs/60-log.md), [62](specs/62-url-web-requests.md), [63](specs/63-web-static-middleware.md), [64](specs/64-web-keepalive.md), [65](specs/65-web-chunked-requests.md), [66](specs/66-template.md), [111](specs/111-text-and-utf8.md) |
 | Tools and runtime | [48](specs/48-rwc-check.md), [49](specs/49-did-you-mean.md), [67](specs/67-garbage-collection.md), [113](specs/113-values-and-sharing.md), [114](specs/114-wasm-plan.md), [68](specs/68-rwc-test.md), [70](specs/70-optimization-levels.md), [84](specs/84-multiple-errors.md), [104](specs/104-rwc-fmt.md), [118](specs/118-diagnostic-labels.md), [119](specs/119-rwc-lint.md), [120](specs/120-debug-information.md), [121](specs/121-language-server.md), [122](specs/122-tree-sitter.md), [123](specs/123-vscode.md), [124](specs/124-repl.md), [125](specs/125-rwc-doc.md), [126](specs/126-incremental-builds.md) |

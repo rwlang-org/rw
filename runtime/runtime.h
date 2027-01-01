@@ -225,6 +225,13 @@ int64_t rw_file_open(rw_str path, rw_str mode);
 /* I/O error reporting (spec 51). Every I/O builtin records 0 on success
  * and an errno value on failure; RW_ENOHOST means name resolution failed. */
 #define RW_ENOHOST 10001
+/* TLS (spec 127): OpenSSL is missing, the certificate of the peer is not good
+ * (plus the X.509 result), or anything else (plus the reason of OpenSSL). */
+#define RW_ENOTLS  10002
+#define RW_ECERT   10100
+#define RW_ECERT_COUNT 400
+#define RW_ETLS    20000
+#define RW_ETLS_COUNT  10000
 
 /* errno for code that can park. A fiber may resume on another thread, and
  * glibc declares __errno_location const, so the compiler may reuse the

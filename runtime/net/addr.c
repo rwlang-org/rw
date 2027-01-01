@@ -3,6 +3,7 @@
  * dial / listen / accept / open, plus local_addr / peer_addr.
  *
  *   tcp://host:port      host may be a name, an IPv4 literal, or [v6]
+ *   tls://host:port      TLS over tcp (spec 127); options follow a '?'
  *   unix:///path         stream Unix domain socket
  *   file:///path         open() only; a bare path also works
  *
@@ -12,6 +13,7 @@
  */
 
 #include "netpoller.h"
+#include "tls.h"
 #include "../aio.h"
 #include "../fiber/sched.h"
 #include "../runtime.h"
@@ -43,6 +45,8 @@ typedef struct {
     char host[256];   /* tcp: host without brackets ("" = any) */
     char port[16];    /* tcp */
     char path[1024];  /* unix / file */
+    int tls;          /* tls://, with these options */
+    char ca[1024], cert[1024], key[1024];
 } parsed_addr;
 
 static int has_prefix(rw_str s, const char *p) {
@@ -54,6 +58,44 @@ static int copy_cstr(char *dst, size_t cap, const char *src, size_t n) {
     if (n >= cap) return -1;
     memcpy(dst, src, n);
     dst[n] = '\0';
+    return 0;
+}
+
+static int hex_digit(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    c |= 0x20;
+    return c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+}
+
+/* `name=value&...`, with %XX for what has a meaning here. -1 if there is an
+ * option that is unknown, empty, or given twice. */
+static int parse_tls_options(const char *p, const char *end, parsed_addr *out) {
+    while (p < end) {
+        const char *stop = memchr(p, '&', (size_t)(end - p));
+        if (!stop) stop = end;
+        const char *eq = memchr(p, '=', (size_t)(stop - p));
+        if (!eq) return -1;
+        size_t n = (size_t)(eq - p);
+        char *dst = n == 2 && !memcmp(p, "ca", 2) ? out->ca
+                  : n == 4 && !memcmp(p, "cert", 4) ? out->cert
+                  : n == 3 && !memcmp(p, "key", 3) ? out->key : NULL;
+        if (!dst || *dst) return -1;
+        size_t len = 0;
+        for (const char *q = eq + 1; q < stop; q++) {
+            int c = (unsigned char)*q;
+            if (c == '%') {
+                int hi = stop - q > 2 ? hex_digit(q[1]) : -1, lo = stop - q > 2 ? hex_digit(q[2]) : -1;
+                if (hi < 0 || lo < 0) return -1;
+                c = hi * 16 + lo;
+                q += 2;
+            }
+            if (c == 0 || len + 1 >= sizeof out->ca) return -1;
+            dst[len++] = (char)c;
+        }
+        if (len == 0) return -1;
+        dst[len] = '\0';
+        p = stop < end ? stop + 1 : end;
+    }
     return 0;
 }
 
@@ -72,10 +114,16 @@ static void parse_addr(rw_str addr, int allow_bare_path, parsed_addr *out) {
         out->kind = is_unix ? ADDR_UNIX : ADDR_FILE;
         return;
     }
-    if (has_prefix(addr, "tcp://") || has_prefix(addr, "udp://")) {
+    if (has_prefix(addr, "tcp://") || has_prefix(addr, "udp://") || has_prefix(addr, "tls://")) {
         out->socktype = has_prefix(addr, "udp://") ? SOCK_DGRAM : SOCK_STREAM;
         const char *p = addr.ptr + 6;
         const char *end = addr.ptr + addr.len;
+        out->tls = has_prefix(addr, "tls://");
+        const char *options = out->tls ? memchr(p, '?', (size_t)(end - p)) : NULL;
+        if (options) {
+            if (parse_tls_options(options + 1, end, out) != 0) return;
+            end = options;
+        }
         const char *host, *host_end, *colon;
         if (p < end && *p == '[') {
             host = p + 1;
@@ -192,7 +240,7 @@ static int64_t dial_impl(rw_str addr, int64_t deadline_ns) {
     parsed_addr pa;
     parse_addr(addr, 0, &pa);
     if (pa.kind == ADDR_INET) {
-        if (pa.host[0] == '\0') return -1;
+        if (pa.host[0] == '\0' || pa.cert[0] || pa.key[0]) return -1;
         struct addrinfo *res = resolve(pa.host, pa.port, 0, pa.socktype);
         if (!res) return -1;
         int fd = -1;
@@ -205,6 +253,10 @@ static int64_t dial_impl(rw_str addr, int64_t deadline_ns) {
         }
         { int saved = rw_errno; freeaddrinfo(res); rw_errno = saved; }
         if (fd >= 0) no_sigpipe(fd);
+        if (fd >= 0 && pa.tls && rw_tls_connect(fd, pa.host, pa.ca, deadline_ns) != 0) {
+            close_keep_errno(fd);
+            return -1;
+        }
         return fd;
     }
     if (pa.kind == ADDR_UNIX) {
@@ -234,25 +286,23 @@ static int bind_listen(int fd, const struct sockaddr *sa, socklen_t len) {
     return listen(fd, 128) != 0 ? -1 : 0;
 }
 
-static int64_t listen_impl(rw_str addr) {
-    parsed_addr pa;
-    parse_addr(addr, 0, &pa);
-    if (pa.kind == ADDR_INET) {
+static int64_t listen_impl(const parsed_addr *pa) {
+    if (pa->kind == ADDR_INET) {
         int one = 1;
-        if (pa.host[0] == '\0') {
+        if (pa->host[0] == '\0') {
             /* "tcp://:port" listens on every IPv4 interface, like tcp_listen. */
             struct sockaddr_in sin;
             memset(&sin, 0, sizeof sin);
             sin.sin_family = AF_INET;
             sin.sin_addr.s_addr = htonl(INADDR_ANY);
-            sin.sin_port = htons((uint16_t)atoi(pa.port));
-            int fd = socket(AF_INET, pa.socktype, 0);
+            sin.sin_port = htons((uint16_t)atoi(pa->port));
+            int fd = socket(AF_INET, pa->socktype, 0);
             if (fd < 0) return -1;
             setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
             if (bind_listen(fd, (struct sockaddr *)&sin, sizeof sin) != 0) { close_keep_errno(fd); return -1; }
             return fd;
         }
-        struct addrinfo *res = resolve(pa.host, pa.port, 1, pa.socktype);
+        struct addrinfo *res = resolve(pa->host, pa->port, 1, pa->socktype);
         if (!res) return -1;
         int fd = -1;
         for (struct addrinfo *ai = res; ai; ai = ai->ai_next) {
@@ -266,11 +316,11 @@ static int64_t listen_impl(rw_str addr) {
         { int saved = rw_errno; freeaddrinfo(res); rw_errno = saved; }
         return fd;
     }
-    if (pa.kind == ADDR_UNIX) {
+    if (pa->kind == ADDR_UNIX) {
         struct sockaddr_un sun;
         memset(&sun, 0, sizeof sun);
         sun.sun_family = AF_UNIX;
-        strcpy(sun.sun_path, pa.path);
+        strcpy(sun.sun_path, pa->path);
         int fd = socket(AF_UNIX, SOCK_STREAM, 0);
         if (fd < 0) return -1;
         if (bind_listen(fd, (struct sockaddr *)&sun, sizeof sun) != 0) { close_keep_errno(fd); return -1; }
@@ -303,7 +353,14 @@ int64_t rw_dial_timeout(rw_str addr, int64_t ms) {
 
 int64_t rw_listen(rw_str addr) {
     rw_errno = EINVAL;
-    int64_t fd = listen_impl(addr);
+    parsed_addr pa;
+    parse_addr(addr, 0, &pa);
+    int valid = !pa.tls || (pa.cert[0] && pa.key[0] && !pa.ca[0]);
+    int64_t fd = valid ? listen_impl(&pa) : -1;
+    if (fd >= 0 && pa.tls && rw_tls_listen((int)fd, pa.cert, pa.key) != 0) {
+        close_keep_errno((int)fd);
+        fd = -1;
+    }
     if (fd >= 0) rw_net_reset_fd((int)fd);
     rw_set_last_error(fd >= 0 ? 0 : rw_errno);
     return fd;
@@ -321,11 +378,13 @@ int64_t rw_open(rw_str addr, rw_str mode) {
 
 /* ---- addresses ---- */
 
-/* `scheme` is "tcp" or "udp"; Unix sockets always print as unix://. */
+/* `scheme` is "tcp", "udp", or "tls"; Unix sockets always print as unix://. */
 static const char *scheme_of(int fd) {
     int type = SOCK_STREAM;
     socklen_t tl = sizeof type;
     getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &tl);
+    rw_tls *tls = rw_tls_get(fd);
+    if (tls) { rw_tls_put(tls); return "tls"; }
     return type == SOCK_DGRAM ? "udp" : "tcp";
 }
 
@@ -380,6 +439,8 @@ int64_t rw_sock_shutdown(int64_t fd, rw_str how) {
     else if (how.len == 5 && memcmp(how.ptr, "write", 5) == 0) h = SHUT_WR;
     else if (how.len == 4 && memcmp(how.ptr, "both", 4) == 0) h = SHUT_RDWR;
     else { rw_set_last_error(EINVAL); return -1; }
+    rw_tls *tls = h == SHUT_RD ? NULL : rw_tls_get((int)fd);
+    if (tls) { rw_tls_finish(tls); rw_tls_put(tls); }
     return report(shutdown((int)fd, h));
 }
 
