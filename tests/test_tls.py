@@ -110,7 +110,8 @@ def certs(tmp_path_factory) -> Path:
     def openssl(*args: str) -> None:
         subprocess.run(["openssl", *args], check=True, capture_output=True, cwd=td)
     new = ["req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes"]
-    openssl(*new, "-x509", "-days", "30", "-subj", "/CN=test ca", "-keyout", "ca.key", "-out", "ca.pem")
+    openssl(*new, "-x509", "-days", "30", "-subj", "/CN=test ca", "-addext", "keyUsage=critical,keyCertSign,cRLSign",
+            "-keyout", "ca.key", "-out", "ca.pem")
     openssl(*new, "-x509", "-days", "30", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost",
             "-keyout", "self.key", "-out", "self.pem")
     for name, san, days in (("good", "DNS:localhost,IP:127.0.0.1", "30"), ("other", "DNS:example.com", "30"),
