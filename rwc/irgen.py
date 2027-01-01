@@ -11,7 +11,7 @@ delegated to a dedicated routine in Step 8.
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple, Union
 
@@ -19,6 +19,7 @@ from llvmlite import ir
 
 from . import ast_nodes as A
 from . import types as T
+from .debuginfo import DebugInfo
 from .diagnostics import deep_recursion, too_deep
 from .loader import LoadedProgram
 from .sema import FuncKey, SemaResult
@@ -117,7 +118,8 @@ def record_struct_type(cls: T.ClassType) -> ir.LiteralStructType:
 # ---------- IR generator ----------
 
 class IRGen:
-    def __init__(self, program: "LoadedProgram", sema: SemaResult, checked: bool = True) -> None:
+    def __init__(self, program: "LoadedProgram", sema: SemaResult, checked: bool = True,
+                 debug: Optional[str] = None) -> None:
         self.program = program
         self.sema = sema
         # Run-time checks for integer division (spec 42); `--unchecked` turns
@@ -148,6 +150,11 @@ class IRGen:
             (None, program.root)
         ] + [(name, mod) for name, mod in program.modules.items()]
         self._declare_runtime()
+        # Debug information (spec 120), only with `-g`.
+        self._debug: Optional[DebugInfo] = None
+        if debug is not None:
+            self._debug = DebugInfo(self.mod, program, debug == "optimized", llvm_type_of, record_struct_type)
+            self._emit_expr = self._emit_located_expr   # type: ignore[method-assign]
 
     @staticmethod
     def _symbol(key: FuncKey) -> str:
@@ -593,6 +600,10 @@ class IRGen:
 
         ctx = FunctionCtx(builder=b, function=fn, locals=locals_,
                           return_ty=sig.return_type, gen=self, func_key=key)
+        if self._debug is not None:
+            self._debug.enter_function(ctx, ast_fn)
+            for i, (pname, pty) in enumerate(sig.params, 1):
+                self._debug.declare(ctx, pname, pty, locals_[pname], i)
         self._emit_safepoint(ctx)
         self._emit_block(ast_fn.body, ctx)
 
@@ -606,31 +617,47 @@ class IRGen:
 
     # ---------- statements ----------
     def _emit_block(self, stmts: List[A.Stmt], ctx: "FunctionCtx") -> None:
-        for s in stmts:
-            if ctx.builder.block.is_terminated:
-                break
-            self._emit_stmt(s, ctx)
+        with self._debug.block(ctx, stmts) if self._debug is not None else nullcontext():
+            for s in stmts:
+                if ctx.builder.block.is_terminated:
+                    break
+                if self._debug is not None:
+                    self._debug.locate(ctx, s)
+                self._emit_stmt(s, ctx)
+
+    def _emit_located_expr(self, expr: A.Expr, ctx: "FunctionCtx") -> ir.Value:
+        """What _emit_expr is with debug information."""
+        assert self._debug is not None
+        outer = ctx.builder.debug_metadata
+        self._debug.locate(ctx, expr)
+        value = IRGen._emit_expr(self, expr, ctx)
+        ctx.builder.debug_metadata = outer
+        return value
+
+    def _declare_local(self, ctx: "FunctionCtx", name: str, ty: T.Type) -> ir.AllocaInstr:
+        """A slot for a local that the current statement declares."""
+        slot = ctx.locals[name] = ctx.alloca(llvm_type_of(ty), name=name)
+        if self._debug is not None:
+            self._debug.declare(ctx, name, ty, slot)
+        return slot
 
     def _emit_stmt(self, stmt: A.Stmt, ctx: "FunctionCtx") -> None:
         b = ctx.builder
         if isinstance(stmt, A.LocalFunc):
             info = self.sema.closures[id(stmt)]
-            slot = ctx.alloca(FN_VALUE_TY, name=stmt.func.name)
-            b.store(self._make_closure(info, ctx), slot)
-            ctx.locals[stmt.func.name] = slot
+            closure = self._make_closure(info, ctx)
+            b.store(closure, self._declare_local(ctx, stmt.func.name, info.type))
             return
         if isinstance(stmt, A.VarDecl):
             ty = self.sema.decl_types[id(stmt)]
-            slot = ctx.alloca(llvm_type_of(ty), name=stmt.name)
             val = self._emit_expr(stmt.value, ctx)
-            b.store(val, slot)
-            ctx.locals[stmt.name] = slot
+            b.store(val, self._declare_local(ctx, stmt.name, ty))
             return
         if isinstance(stmt, A.Assign):
             decl_ty = self.sema.decl_types.get(id(stmt))
             if decl_ty is not None:
                 # This assignment declares the variable (spec 32).
-                ctx.locals[stmt.name] = ctx.alloca(llvm_type_of(decl_ty), name=stmt.name)
+                self._declare_local(ctx, stmt.name, decl_ty)
             slot = ctx.locals[stmt.name]
             val = self._emit_expr(stmt.value, ctx)
             b.store(val, slot)
@@ -659,7 +686,7 @@ class IRGen:
                     continue
                 decl = self.sema.unpack_decls.get((id(stmt), i))
                 if decl is not None:
-                    ctx.locals[name] = ctx.alloca(llvm_type_of(decl), name=name)
+                    self._declare_local(ctx, name, decl)
                 b.store(b.extract_value(v, i), ctx.locals[name])
             return
         if isinstance(stmt, A.IndexAssign):
@@ -828,6 +855,7 @@ class IRGen:
             b.store(value, slot)
             saved = ctx.locals.get(stmt.var)
             ctx.locals[stmt.var] = slot
+            ctx.bound.append((stmt.var, rtype, slot))
         entry = ("with", (value, rtype), len(ctx.loop_stack))
         ctx.cleanups.append(entry)
         self._emit_block(stmt.body, ctx)
@@ -881,6 +909,7 @@ class IRGen:
                 b.store(val, slot)
                 saved.append((name, ctx.locals.get(name)))
                 ctx.locals[name] = slot
+                ctx.bound.append((name, ty, slot))
             self._emit_block(arm.body, ctx)
             for name, old in saved:
                 if old is None:
@@ -1014,6 +1043,7 @@ class IRGen:
             b.store(payload, slot)
             saved = ctx.locals.get(var_name)
             ctx.locals[var_name] = slot
+            ctx.bound.append((var_name, payload_ty, slot))
             self._emit_block(block, ctx)
             if saved is not None:
                 ctx.locals[var_name] = saved
@@ -1475,6 +1505,7 @@ class IRGen:
             slot = ctx.alloca(llvm_type_of(t), name=name)
             b.store(v, slot)
             ctx.locals[name] = slot
+            ctx.bound.append((name, t, slot))
         ctx.loop_stack.append(targets)
         self._emit_block(stmt.body, ctx)
         ctx.loop_stack.pop()
@@ -2897,6 +2928,13 @@ class IRGen:
             locals_[pname] = slot
         ctx = FunctionCtx(builder=b, function=fn, locals=locals_,
                           return_ty=sig.return_type, gen=self, func_key=info.key)
+        if self._debug is not None:
+            self._debug.enter_function(ctx, info.func)
+            self_type = [(info.self_name, info.type)] if info.self_name is not None else []
+            for name, ty in [*info.captures, *self_type]:
+                self._debug.declare(ctx, name, ty, locals_[name])
+            for i, (pname, pty) in enumerate(sig.params, 2):   # after the environment
+                self._debug.declare(ctx, pname, pty, locals_[pname], i)
         self._emit_safepoint(ctx)
         self._emit_block(info.func.body, ctx)
         if not ctx.builder.block.is_terminated:
@@ -3001,6 +3039,12 @@ class FunctionCtx:
         self.cleanups: list = []
         # The lists under construction by comprehensions (spec 102), innermost last.
         self.comp_lists: List[ir.AllocaInstr] = []
+        # Debug information (spec 120): the scope of the current block, whether
+        # the body of the function was entered, and the locals that the next
+        # block starts with, such as those of a `case`: (name, type, slot).
+        self.scope: Any = None
+        self.in_body = False
+        self.bound: List[Tuple[str, T.Type, ir.Value]] = []
 
     def alloca(self, ty: ir.Type, name: str = "") -> ir.AllocaInstr:
         """Allocate a stack slot at the start of the entry block. An alloca
@@ -3012,6 +3056,8 @@ class FunctionCtx:
         return ab.alloca(ty, name=name)
 
 
-def generate(program: LoadedProgram, sema: SemaResult, checked: bool = True) -> ir.Module:
+def generate(program: LoadedProgram, sema: SemaResult, checked: bool = True, debug: Optional[str] = None) -> ir.Module:
+    """`debug` adds debug information (spec 120): "plain" or "optimized", by
+    what will be done with the module."""
     with deep_recursion(lambda: too_deep(program.paths.get(program.root_name, "<input>"))):
-        return IRGen(program, sema, checked).generate()
+        return IRGen(program, sema, checked, debug).generate()

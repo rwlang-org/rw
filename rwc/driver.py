@@ -125,6 +125,7 @@ def compile_source(
     *,
     target_triple: Optional[str] = None,
     checked: bool = True,
+    debug: bool = False,
     opt_level: Optional[int] = None,
     warnings: Optional[WarningPolicy] = None,
     link_libs: Sequence[str] = (),
@@ -134,13 +135,15 @@ def compile_source(
     keeps the run-time checks for integer division (spec 42). `opt_level`
     (0-3) is the LLVM optimization level (spec 70); None means
     $RW_OPT_LEVEL, else the default. Warnings go to `warnings`, or are
-    dropped when it is None (spec 73)."""
+    dropped when it is None (spec 73). `debug` adds debug information and
+    makes the default level 0 (spec 120)."""
+    level = 0 if debug and opt_level is None else resolve_opt_level(opt_level)
     try:
         program = load_program(source, filename)
         sema = analyze_program(program, filename=filename)
         if warnings is not None:
             warnings.apply(sema.warnings)
-        llmod = irgen_generate(program, sema, checked)
+        llmod = irgen_generate(program, sema, checked, ("optimized" if level else "plain") if debug else None)
     except LexerError as e:
         raise CompileError(Diagnostic(filename, e.line, e.col, e.length, e.message)) from e
     except ParserError as e:
@@ -169,10 +172,11 @@ def compile_source(
         # -lm: math intrinsics (llvm.pow/exp/log/sin/cos, ...) may be lowered
         # to libm calls (e.g. `pow`) by the backend. macOS bundles these in
         # libSystem, but GNU/Linux requires explicit linking against libm.
-        level = resolve_opt_level(opt_level)
         # -L / -l for the C libraries of extern "c" functions (spec 81).
         user_link = [f"-L{d}" for d in link_dirs] + [f"-l{lib}" for lib in link_libs]
-        cmd = [clang, f"-O{level}", ll_path, str(librw), "-o", str(output), *user_link,
+        # With -g, clang runs dsymutil on macOS, which collects the DWARF in
+        # OUTPUT.dSYM before the temporary object file is gone.
+        cmd = [clang, f"-O{level}", *(["-g"] if debug else []), ll_path, str(librw), "-o", str(output), *user_link,
                *gc_link_flags(), "-lpthread", "-lm"]
         proc = subprocess.run(cmd, capture_output=True, text=True)
         if proc.returncode != 0:
