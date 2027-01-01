@@ -11,6 +11,7 @@
 
 #include "tcp.h"
 #include "netpoller.h"
+#include "tls.h"
 #include "../fiber/sched.h"
 #include "../runtime.h"
 
@@ -85,6 +86,16 @@ int64_t rw_tcp_accept(int64_t listen_fd) {
     rw_errno = 0;
     int64_t c = tcp_accept_impl(listen_fd);
     if (c >= 0) rw_net_reset_fd((int)c);
+    rw_tls *tls = c >= 0 ? rw_tls_get((int)listen_fd) : NULL;
+    if (tls) {
+        if (rw_tls_accept(tls, (int)c) != 0) {
+            int saved = rw_errno;
+            close((int)c);
+            rw_errno = saved;
+            c = -1;
+        }
+        rw_tls_put(tls);
+    }
     rw_set_last_error(c >= 0 ? 0 : (rw_errno ? rw_errno : EINVAL));
     return c;
 }

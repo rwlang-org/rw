@@ -69,6 +69,7 @@ A Japanese version of this document is at [`docs/ja/runtime.md`](ja/runtime.md).
 | `net/netpoller.c` | Common netpoller code, per-fd poll descriptors |
 | `net/netpoller_kqueue.c` / `net/netpoller_epoll.c` | Per-OS event loop (macOS / Linux) |
 | `net/tcp.c` | `tcp_listen` / `tcp_accept` |
+| `net/tls.c` | TLS for the sockets of `tls://` addresses, with OpenSSL loaded at run time |
 | `net/addr.c` | Address-string `dial` / `listen` / `accept` / `open`, UDP, socket options |
 
 The assembly file is chosen by `uname -m` and the netpoller backend by `uname -s`. Supported are arm64 / aarch64 / x86_64 and Darwin / Linux.
@@ -674,6 +675,7 @@ I/O builtins record 0 on success and an errno value on failure with `rw_set_last
 | Address | dial | listen | open |
 |---|---|---|---|
 | `tcp://host:port` | resolve and connect to each candidate in turn | all IPv4 interfaces when `host` is empty; otherwise resolve, bind + listen(128) | — |
+| `tls://host:port?...` | as `tcp`, then the handshake | as `tcp`, with `cert` and `key` | — |
 | `udp://host:port` | connected UDP socket | bind only (nonblocking) | — |
 | `unix:///path` | stream Unix-domain socket | bind + listen | — |
 | `file:///path` or a bare path | — | — | `rw_file_open` |
@@ -682,10 +684,17 @@ I/O builtins record 0 on success and an errno value on failure with `rw_set_last
 - Sockets from dial / accept are nonblocking. A listening socket is blocking when created; `tcp_accept_impl` makes it nonblocking on the first accept.
 - On a fiber, or with a deadline, `connect_fd` does a nonblocking connect, waits until writable, and checks the result with `SO_ERROR`. A connect interrupted by `EINTR` keeps going in the background, so it waits for completion like a nonblocking connect instead of calling connect again (section 6.7).
 - `recv_from` / `send_to` express the source and destination as `udp://` address strings. `send_to` resolves the destination and uses the first candidate whose address family matches the socket.
-- `local_addr` / `peer_addr` return strings of the form `tcp://`, `udp://`, or `unix://`.
+- `local_addr` / `peer_addr` return strings of the form `tcp://`, `tls://`, `udp://`, or `unix://`.
 - Socket options (`shutdown`, `set_nodelay`, `set_keepalive`, `set_backlog`) return 0 or -1 and record `last_error` (Details: spec 56).
 
 **Name resolution**: `getaddrinfo` blocks, so on a fiber it runs on the pool via `rw_aio_call` while the fiber parks (`resolve` → `do_resolve`). Failure sets `rw_errno = RW_ENOHOST`.
+
+**TLS** (`net/tls.c`, details: spec 127): a handle stays an fd, and a table maps the fds that have TLS to their `rw_tls`. `read_impl`, `write_impl`, `rw_close`, `rw_tcp_accept`, and `rw_sock_shutdown` look there first.
+
+- OpenSSL is loaded with `dlopen` at the first `tls://` address. `librw.a` must not refer to its symbols directly.
+- Every OpenSSL call for a connection is under `rw_tls.lock`, and none blocks. **Never park with the lock held**: `run_step` returns what to wait for, and its callers call `rw_net_block` afterwards.
+- Loading, reading certificates, and handshakes go through `rw_aio_call`, because they need more stack than a fiber has. `SSL_read` and `SSL_write` run on the fiber.
+- `rw_tls_get` takes a reference and `rw_tls_put` drops it, so a `close` while another fiber reads does not free what that one uses.
 
 ### 4.11 SIGPIPE
 
@@ -1021,10 +1030,11 @@ Each of these variables has been confirmed to be read by the code.
 | `RW_WORKERS` | `sched.c` `parse_workers` | number of online CPUs | number of workers (1–64). Out-of-range or non-numeric values are ignored |
 | `RW_PREEMPT_MS` | `sched.c` `parse_preempt_ns` | 10 | preemption slice (0–60000 ms). 0 disables it (no monitor thread) |
 | `RW_AIO_THREADS` | `aio.c` `rw_aio_init` | 4 | number of aio pool threads (1–64) |
+| `RW_OPENSSL_DIR` | `net/tls.c` `open_libssl` | searched for | directory of the OpenSSL 3 library for `tls://` |
 | `RW_OPT_LEVEL` | `driver.py` `resolve_opt_level` | 2 | optimization level (0–3) when `-O` is not given |
 | `RW_GC_PREFIX` | `scripts/gc-prefix.sh` | auto-detected | install prefix of bdw-gc |
 
-The first three take effect at run time (in the generated program); the last two at compile time (in `rwc` and `make`).
+The first four take effect at run time (in the generated program); the last two at compile time (in `rwc` and `make`).
 
 ### 9.3 Debugging hints
 

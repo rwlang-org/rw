@@ -60,6 +60,7 @@ at another directory holding `runtime/`, `stdlib/`, and `scripts/`.
 | **clang** | Link LLVM IR to native binaries | Xcode Command Line Tools (`xcode-select --install`) | `sudo apt install clang` |
 | **make** + **cc** | Build the C runtime `librw.a` | Xcode Command Line Tools | `sudo apt install build-essential` |
 | **Boehm GC** | Garbage collector linked into every program | `brew install bdw-gc` | `sudo apt install libgc-dev` |
+| OpenSSL 3 (optional) | Loaded by programs that use `tls://` addresses | `brew install openssl@3` | `sudo apt install libssl3` (usually there) |
 | Python 3.12 | The compiler itself | Fetched automatically by uv | Fetched automatically by uv |
 
 The GC is found through `pkg-config bdw-gc`, `brew --prefix bdw-gc`, or the

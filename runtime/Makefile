@@ -35,7 +35,7 @@ endif
 
 OBJS := runtime.o io.o aio.o timer.o chan.o signal.o fs.o process.o gc.o \
         fiber/fiber.o fiber/sched.o fiber/runq.o fiber/park.o \
-        net/netpoller.o net/tcp.o net/addr.o $(NET_PLATFORM_O) \
+        net/netpoller.o net/tcp.o net/addr.o net/tls.o $(NET_PLATFORM_O) \
         $(FIBER_ASM)
 
 .PHONY: all clean
@@ -48,7 +48,7 @@ $(LIB): $(OBJS)
 runtime.o: runtime.c runtime.h fiber/sched.h
 	$(CC) $(CFLAGS) -c $< -o $@
 
-io.o: io.c io.h runtime.h net/netpoller.h fiber/sched.h
+io.o: io.c io.h runtime.h net/tls.h net/netpoller.h fiber/sched.h
 	$(CC) $(CFLAGS) -c io.c -o io.o
 
 chan.o: chan.c chan.h fiber/sched.h
@@ -81,7 +81,10 @@ net/netpoller_kqueue.o: net/netpoller_kqueue.c net/netpoller.h fiber/sched.h
 net/netpoller_epoll.o: net/netpoller_epoll.c net/netpoller.h fiber/sched.h
 	$(CC) $(CFLAGS) -c $< -o $@
 
-net/tcp.o: net/tcp.c net/tcp.h net/netpoller.h fiber/sched.h
+net/tls.o: net/tls.c net/tls.h net/netpoller.h aio.h runtime.h timer.h fiber/sched.h
+	$(CC) $(CFLAGS) -c $< -o $@
+
+net/tcp.o: net/tcp.c net/tcp.h net/tls.h net/netpoller.h fiber/sched.h
 	$(CC) $(CFLAGS) -c $< -o $@
 
 fiber/fiber_arm64.o: fiber/fiber_arm64.S

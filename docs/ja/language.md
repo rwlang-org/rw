@@ -129,8 +129,9 @@ C ランタイム `runtime/librw.a` がなければ、初回のビルド時に `
 | `RW_WORKERS` | 実行時 | ファイバーを実行するワーカースレッド数（1–64、既定は CPU 数） |
 | `RW_PREEMPT_MS` | 実行時 | プリエンプションのタイムスライス（ミリ秒、0–60000、既定 10、0 で無効） |
 | `RW_AIO_THREADS` | 実行時 | ブロッキング I/O を肩代わりするスレッドプールの大きさ（1–64、既定 4） |
+| `RW_OPENSSL_DIR` | 実行時 | `tls://` が使う OpenSSL 3 のライブラリのディレクトリ（既定では自動で探す） |
 
-実行時に読む 3 つの変数は、範囲外や数値でない値を無視して既定値を使います。
+実行時に読む変数のうち数値をとる 3 つは、範囲外や数値でない値を無視して既定値を使います。
 `RW_OPT_LEVEL` に数字以外を書くと無視されますが、4 以上の数字はエラーです。
 
 ---
@@ -2309,17 +2310,35 @@ I/O 系の関数が返す「ハンドル」は `int` です。現在は OS の f
 
 ### 8.15 ネットワーク
 
-アドレスは `tcp://host:port`、`udp://host:port`、`unix:///絶対パス` の形式です。
+アドレスは `tcp://host:port`、`tls://host:port`、`udp://host:port`、
+`unix:///絶対パス` の形式です。
 IPv6 は `tcp://[::1]:80` のように角括弧で囲みます。`listen` ではホストを
 省略した `tcp://:port` で IPv4 のすべてのインターフェースに、ポート 0 で
 空きポートにバインドします。
 
+`tls://` は TCP 上の TLS で、ハンドルは `tcp://` のものと同じように使えます。
+`dial` はサーバーの証明書と名前を検証します。`listen` には証明書と秘密鍵が
+必要です。どちらも PEM ファイルをオプションで指定します。
+
+```rw
+def main() -> int:
+    c = dial("tls://www.example.com:443")             # システムの証明書を信頼する
+    d = dial("tls://localhost:8443?ca=ca.pem")        # ファイルの証明書を信頼する
+    ln = listen("tls://:8443?cert=cert.pem&key=key.pem")
+    print(f"{c} {d} {ln}")
+    return 0
+```
+
+`accept` はハンドシェイクを待ちません。最初の `read` か `write` がハンドシェイク
+を行い、そのエラーを返します。`tls://` を使うプログラムの実行には OpenSSL 3 が
+必要です。
+
 | 関数 | 説明 |
 |---|---|
-| `dial(addr: string) -> int` | 接続する（`tcp`、`unix`、`udp`）。`udp` は接続済みソケット |
+| `dial(addr: string) -> int` | 接続する（`tcp`、`tls`、`unix`、`udp`）。`udp` は接続済みソケット |
 | `dial_timeout(addr: string, ms: int) -> int` | 接続に `ms` ミリ秒の上限を付けた `dial`（名前解決は含まない） |
-| `listen(addr: string) -> int` | バインドして待ち受ける（`tcp`、`unix` はバックログ 128。`udp` はバインドのみ） |
-| `accept(ln: int) -> int` | 次の接続のハンドル（`tcp`、`unix`）。エラーで -1 |
+| `listen(addr: string) -> int` | バインドして待ち受ける（`tcp`、`tls`、`unix` はバックログ 128。`udp` はバインドのみ） |
+| `accept(ln: int) -> int` | 次の接続のハンドル（`tcp`、`tls`、`unix`）。エラーで -1 |
 | `local_addr(h: int) -> string` | 自分のアドレス（`dial` に渡せる形式）。エラーで `""` |
 | `peer_addr(h: int) -> string` | 相手のアドレス。エラーで `""` |
 | `recv_from(h: int, max: int) -> tuple[Bytes, string]` | UDP のデータグラム 1 つと送信元 `"udp://ip:port"`。エラーやタイムアウトでは両方空 |
@@ -2337,7 +2356,8 @@ IPv6 は `tcp://[::1]:80` のように角括弧で囲みます。`listen` では
 ハンドルを閉じたり、同じ fd 番号で新しいハンドルを作ったりすると解除されます。
 
 詳細: [spec 50](../specs/50-dial-listen-open.md)、[spec 53](../specs/53-io-timeouts.md)、
-[spec 56](../specs/56-socket-options.md)、[spec 69](../specs/69-udp.md)
+[spec 56](../specs/56-socket-options.md)、[spec 69](../specs/69-udp.md)、
+[spec 127](../specs/127-tls.md)
 
 ### 8.16 エラー
 
@@ -2426,6 +2446,9 @@ def main() -> int:
   です。
 - 不正なアドレスや未対応の `open` モードは `EINVAL`、名前解決の失敗は
   rw 独自の `ENOHOST`（10001）です。
+- `tls://` では `ECERT`（サーバーの証明書を受け入れられない）、`ETLS`（TLS の
+  その他のエラー）、`ENOTLS`（OpenSSL 3 が見つからない）も返ります。理由は
+  `error_message` で分かります。
 - `last_error()` を更新するのは I/O、ネットワーク、ファイルシステム、
   プロセスの組み込み関数です。それ以外の関数は値を変えません。
 - `SIGPIPE` は無視されるので、閉じた相手への書き込みはプロセスを殺さず
@@ -2477,7 +2500,7 @@ def test_add() -> void:
 | C との連携 | [81](../specs/81-extern-c.md) |
 | モジュール | [17](../specs/17-namespaced-imports.md), [54](../specs/54-stdlib-bufio.md), [100](../specs/100-alias-imports.md), [105](../specs/105-project-manifest.md), [106](../specs/106-package-namespaces.md), [107](../specs/107-git-dependencies.md), [117](../specs/117-directory-modules.md) |
 | 並行処理 | [39](../specs/39-sleep-and-clocks.md), [44](../specs/44-channels.md), [45](../specs/45-await-all-any.md), [46](../specs/46-mutex.md), [76](../specs/76-rwlock-condvar.md), [78](../specs/78-select.md), [82](../specs/82-cancel-timeout.md), [86](../specs/86-spawn-any-call.md), [103](../specs/103-select-send-timeout.md), [112](../specs/112-colorless-functions.md) |
-| I/O とネットワーク | [12](../specs/12-netpoller-tcp.md), [15](../specs/15-file-io.md), [16](../specs/16-async-file-io.md), [25](../specs/25-blocking-fd-offload.md), [50](../specs/50-dial-listen-open.md), [51](../specs/51-io-errors.md), [52](../specs/52-write-all.md), [53](../specs/53-io-timeouts.md), [56](../specs/56-socket-options.md), [69](../specs/69-udp.md) |
+| I/O とネットワーク | [12](../specs/12-netpoller-tcp.md), [15](../specs/15-file-io.md), [16](../specs/16-async-file-io.md), [25](../specs/25-blocking-fd-offload.md), [50](../specs/50-dial-listen-open.md), [51](../specs/51-io-errors.md), [52](../specs/52-write-all.md), [53](../specs/53-io-timeouts.md), [56](../specs/56-socket-options.md), [69](../specs/69-udp.md), [127](../specs/127-tls.md) |
 | OS・プロセス・ファイルシステム | [40](../specs/40-os-api.md), [43](../specs/43-random.md), [57](../specs/57-signals-graceful-shutdown.md), [59](../specs/59-fs-path.md), [61](../specs/61-process.md) |
 | 標準ライブラリ・Web | [58](../specs/58-json.md), [60](../specs/60-log.md), [62](../specs/62-url-web-requests.md), [63](../specs/63-web-static-middleware.md), [64](../specs/64-web-keepalive.md), [65](../specs/65-web-chunked-requests.md), [66](../specs/66-template.md), [111](../specs/111-text-and-utf8.md) |
 | ツールとランタイム | [48](../specs/48-rwc-check.md), [49](../specs/49-did-you-mean.md), [67](../specs/67-garbage-collection.md), [113](../specs/113-values-and-sharing.md), [114](../specs/114-wasm-plan.md), [68](../specs/68-rwc-test.md), [70](../specs/70-optimization-levels.md), [84](../specs/84-multiple-errors.md), [104](../specs/104-rwc-fmt.md), [118](../specs/118-diagnostic-labels.md), [119](../specs/119-rwc-lint.md), [120](../specs/120-debug-information.md), [121](../specs/121-language-server.md), [122](../specs/122-tree-sitter.md), [123](../specs/123-vscode.md), [124](../specs/124-repl.md), [125](../specs/125-rwc-doc.md), [126](../specs/126-incremental-builds.md) |

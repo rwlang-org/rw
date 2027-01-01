@@ -11,6 +11,7 @@
 
 #include "io.h"
 #include "net/netpoller.h"
+#include "net/tls.h"
 #include "fiber/sched.h"
 #include "runtime.h"
 #include "rwgc.h"
@@ -48,6 +49,19 @@ static int needs_offload(int64_t fd) {
 static void read_impl(rw_str *out, int64_t fd, int64_t max) {
     if (max <= 0) { out->len = 0; out->ptr = NULL; return; }
 
+    rw_tls *tls = rw_tls_get((int)fd);
+    if (tls) {
+        char *data = (char *)rw_gc_alloc_atomic((size_t)max);
+        int64_t n = rw_tls_read(tls, (int)fd, data, max);
+        int err = n < 0 ? rw_errno : 0;
+        rw_tls_put(tls);
+        if (n <= 0) rw_gc_free(data);
+        out->len = n > 0 ? n : 0;
+        out->ptr = n > 0 ? data : NULL;
+        rw_errno = err;
+        return;
+    }
+
     /* Blocking fds go to the aio pool so the fiber parks instead of
      * pinning the worker. Sockets keep the netpoller path below. */
     if (needs_offload(fd)) {
@@ -78,6 +92,14 @@ static void read_impl(rw_str *out, int64_t fd, int64_t max) {
 /* *deadline < 0 means "not computed yet"; write_all shares one deadline
  * across its chunks. */
 static int64_t write_impl(int64_t fd, rw_str b, int64_t *deadline) {
+    rw_tls *tls = b.len > 0 ? rw_tls_get((int)fd) : NULL;
+    if (tls) {
+        int64_t n = rw_tls_write(tls, (int)fd, b.ptr, b.len, deadline);
+        int err = n < 0 ? rw_errno : 0;
+        rw_tls_put(tls);
+        rw_errno = err;
+        return n;
+    }
     if (b.len <= 0) {
         /* On a datagram socket an empty write is an empty datagram (spec 69). */
         int type = 0;
@@ -144,6 +166,7 @@ int64_t rw_write_all(int64_t fd, rw_str b) {
 }
 
 int64_t rw_close(int64_t fd) {
+    rw_tls_close((int)fd);      /* say goodbye (spec 127) */
     rw_net_close_fd((int)fd);   /* wake fibers parked on it (spec 57) */
     int rc = close((int)fd);
     rw_set_last_error(rc < 0 ? rw_errno : 0);
@@ -206,6 +229,7 @@ rw_str rw_error_name(int64_t err) {
     for (size_t i = 0; i < sizeof k_errnames / sizeof k_errnames[0]; i++) {
         if (k_errnames[i].code == err) return rw_str_copy_cstr(k_errnames[i].name);
     }
+    if (rw_tls_error_name(err)) return rw_str_copy_cstr(rw_tls_error_name(err));
     char buf[32];
     snprintf(buf, sizeof buf, "E%lld", (long long)err);
     return rw_str_copy_cstr(buf);
@@ -214,6 +238,7 @@ rw_str rw_error_name(int64_t err) {
 rw_str rw_error_message(int64_t err) {
     if (err == 0) return rw_str_from_cstr("", 0);
     if (err == RW_ENOHOST) return rw_str_copy_cstr("host not found");
+    if (rw_tls_error_message(err)) return rw_str_copy_cstr(rw_tls_error_message(err));
     return rw_str_copy_cstr(strerror((int)err));
 }
 

@@ -69,6 +69,7 @@
 | `net/netpoller.c` | netpoller の共通部分、fd ごとの poll descriptor |
 | `net/netpoller_kqueue.c` / `net/netpoller_epoll.c` | OS ごとのイベントループ（macOS / Linux） |
 | `net/tcp.c` | `tcp_listen` / `tcp_accept` |
+| `net/tls.c` | `tls://` のソケットの TLS。OpenSSL は実行時に読み込む |
 | `net/addr.c` | アドレス文字列による `dial` / `listen` / `accept` / `open`、UDP、ソケットオプション |
 
 アセンブリは `uname -m` で、netpoller の実装は `uname -s` で選ばれます。対応するのは arm64 / aarch64 / x86_64 と Darwin / Linux です。
@@ -673,6 +674,7 @@ I/O ビルトインは、成功なら 0、失敗なら errno の値を `rw_set_l
 | アドレス | dial | listen | open |
 |---|---|---|---|
 | `tcp://host:port` | 名前解決して順に connect | `host` が空なら IPv4 の全インタフェース、それ以外は名前解決して bind + listen(128) | — |
+| `tls://host:port?...` | `tcp` と同じ後、ハンドシェイク | `tcp` と同じ。`cert` と `key` が必要 | — |
 | `udp://host:port` | connect 済み UDP ソケット | bind のみ（ノンブロッキング） | — |
 | `unix:///path` | ストリーム型 Unix ソケット | bind + listen | — |
 | `file:///path` または素のパス | — | — | `rw_file_open` |
@@ -681,10 +683,17 @@ I/O ビルトインは、成功なら 0、失敗なら errno の値を `rw_set_l
 - dial / accept で得たソケットはノンブロッキングです。listen ソケットは作成時はブロッキングで、`tcp_accept_impl` が最初の accept でノンブロッキングにします。
 - `connect_fd` は、ファイバ上か期限がある場合はノンブロッキング connect と書き込み可能待ちを行い、`SO_ERROR` で結果を確かめます。`EINTR` で中断された connect は裏で進行し続けるので、connect を呼び直さず、ノンブロッキングと同じように完了を待ちます（6.7 節）。
 - `recv_from` / `send_to` は `udp://` のアドレス文字列で送信元・宛先を表します。`send_to` は宛先を名前解決し、ソケットと同じアドレスファミリの最初の候補を使います。
-- `local_addr` / `peer_addr` は `tcp://`、`udp://`、`unix://` 形式の文字列を返します。
+- `local_addr` / `peer_addr` は `tcp://`、`tls://`、`udp://`、`unix://` 形式の文字列を返します。
 - ソケットオプション（`shutdown`、`set_nodelay`、`set_keepalive`、`set_backlog`）は 0 か -1 を返し、`last_error` を記録します（詳細: spec 56）。
 
 **名前解決**: `getaddrinfo` はブロックするので、ファイバ上では `rw_aio_call` でプールに回して park します（`resolve` → `do_resolve`）。失敗すると `rw_errno = RW_ENOHOST` になります。
+
+**TLS**（`net/tls.c`、詳細: spec 127）: ハンドルは fd のままで、TLS を使う fd から `rw_tls` への表を持ちます。`read_impl`、`write_impl`、`rw_close`、`rw_tcp_accept`、`rw_sock_shutdown` は最初にこの表を見ます。
+
+- OpenSSL は最初の `tls://` アドレスで `dlopen` します。`librw.a` から OpenSSL のシンボルを直接参照してはいけません。
+- 接続に対する OpenSSL の呼び出しはすべて `rw_tls.lock` の下で行い、ブロックしません。**ロックを持ったまま park してはいけません。** `run_step` は何を待つかを返し、呼び出し側がロックを放した後に `rw_net_block` を呼びます。
+- ライブラリの読み込み、証明書の読み込み、ハンドシェイクは、ファイバのスタックでは足りないので `rw_aio_call` で実行します。`SSL_read` と `SSL_write` はファイバ上で実行します。
+- `rw_tls_get` は参照を取り、`rw_tls_put` が手放します。別のファイバが読んでいる間に `close` しても、使用中のものは解放されません。
 
 ### 4.11 SIGPIPE
 
@@ -1020,10 +1029,11 @@ uv run --frozen pytest -q
 | `RW_WORKERS` | `sched.c` `parse_workers` | オンライン CPU 数 | ワーカー数（1〜64）。範囲外や数字以外は無視して既定値 |
 | `RW_PREEMPT_MS` | `sched.c` `parse_preempt_ns` | 10 | プリエンプションのスライス（0〜60000 ms）。0 で無効（モニタスレッドを起動しない） |
 | `RW_AIO_THREADS` | `aio.c` `rw_aio_init` | 4 | aio プールのスレッド数（1〜64） |
+| `RW_OPENSSL_DIR` | `net/tls.c` `open_libssl` | 自動で探す | `tls://` が使う OpenSSL 3 のライブラリのディレクトリ |
 | `RW_OPT_LEVEL` | `driver.py` `resolve_opt_level` | 2 | `-O` を指定しないときの最適化レベル（0〜3） |
 | `RW_GC_PREFIX` | `scripts/gc-prefix.sh` | 自動検出 | bdw-gc のインストールプレフィクス |
 
-最初の 3 つは実行時（生成したプログラム）に、後の 2 つはコンパイル時（`rwc` と `make`）に効きます。
+最初の 4 つは実行時（生成したプログラム）に、後の 2 つはコンパイル時（`rwc` と `make`）に効きます。
 
 ### 9.3 デバッグの手がかり
 
