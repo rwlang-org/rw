@@ -70,7 +70,7 @@ static rw_waiter *q_pop(rw_waitq *q) {
 rw_chan *rw_chan_new(int64_t capacity, int64_t elem_size) {
     if (capacity < 0) {
         fputs("rw: chan_new: negative capacity\n", stderr);
-        abort();
+        rw_abort();
     }
     rw_chan *c = (rw_chan *)rw_gc_alloc(sizeof *c);   /* zero-filled (spec 67) */
     pthread_mutex_init(&c->mu, NULL);
@@ -150,13 +150,12 @@ static void block_on(rw_chan *c, rw_waiter *w) {
 
 static void send_on_closed(void) {
     fputs("rw: send on a closed channel\n", stderr);
-    abort();
+    rw_abort();
 }
 
-/* With c->mu held: send at once to a waiting receiver or into the buffer.
+/* With c->mu held, and c open: send at once to a waiting receiver or into the buffer.
  * Returns 0 when the sender would have to wait. */
 static int send_now(rw_chan *c, const void *value) {
-    if (c->closed) send_on_closed();
     rw_waiter *r = pop_live(&c->receivers);
     if (r) {  /* hand the value straight to a waiting receiver */
         memcpy(r->value, value, (size_t)c->elem_size);
@@ -174,6 +173,10 @@ static int send_now(rw_chan *c, const void *value) {
 
 void rw_chan_send(rw_chan *c, const void *value) {
     pthread_mutex_lock(&c->mu);
+    if (c->closed) {
+        pthread_mutex_unlock(&c->mu);
+        send_on_closed();
+    }
     if (send_now(c, value)) {
         pthread_mutex_unlock(&c->mu);
         return;
@@ -339,6 +342,10 @@ int64_t rw_chan_select(rw_chan **chs, int64_t n, void **vals, int8_t *oks, const
     int64_t start = random_start(n);
     for (int64_t k = 0; k < n; k++) {
         int64_t i = (start + k) % n;
+        if (sends[i] && chs[i]->closed) {
+            unlock_all(locked, nl);
+            send_on_closed();
+        }
         if (sends[i] ? send_now(chs[i], vals[i]) : recv_now(chs[i], vals[i], &oks[i])) {
             unlock_all(locked, nl);
             return i;
@@ -470,7 +477,7 @@ void rw_mutex_unlock(rw_mutex *m) {
     if (!m->locked) {
         pthread_mutex_unlock(&m->mu);
         fputs("rw: unlock of a mutex that is not locked\n", stderr);
-        abort();
+        rw_abort();
     }
     rw_waiter *w = q_pop(&m->waiters);
     if (w) {
@@ -568,7 +575,7 @@ void rw_rwlock_unlock_read(rw_rwlock *l) {
     if (l->readers == 0) {
         pthread_mutex_unlock(&l->mu);
         fputs("rw: read unlock of an RWLock that is not read-locked\n", stderr);
-        abort();
+        rw_abort();
     }
     l->readers--;
     rwlock_grant(l);
@@ -580,7 +587,7 @@ void rw_rwlock_unlock_write(rw_rwlock *l) {
     if (!l->writer) {
         pthread_mutex_unlock(&l->mu);
         fputs("rw: write unlock of an RWLock that is not write-locked\n", stderr);
-        abort();
+        rw_abort();
     }
     l->writer = 0;
     rwlock_grant(l);

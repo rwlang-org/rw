@@ -86,6 +86,11 @@ _BITOR_TOKENS: dict[TokenKind, str] = {
 }
 
 
+_DEFINITION_KEYWORDS = frozenset({
+    TokenKind.KW_IMPORT, TokenKind.KW_FROM, TokenKind.KW_DEF, TokenKind.KW_EXTERN, TokenKind.KW_TYPE,
+    TokenKind.KW_CLASS, TokenKind.KW_ENUM})
+
+
 def placeholder_tokens(text: str, line: int, col: int) -> List[Token]:
     """The tokens of `{text}` in an f-string, where `text` is at line:col."""
     try:
@@ -152,47 +157,73 @@ class Parser:
         mod = A.Module()
         self.skip_newlines()
         while self.cur.kind != TokenKind.EOF:
-            if self._at_word("pub") and self.peek(1).kind != TokenKind.COLON:
-                mod.public.append(self._parse_pub())
-            if self.cur.kind in (TokenKind.KW_IMPORT, TokenKind.KW_FROM):
-                if mod.functions or mod.type_aliases or mod.classes or mod.constants or mod.enums or (
-                        mod.traits or mod.impls):
-                    raise ParserError(
-                        "import must appear before any 'def', 'type', 'class', 'enum', 'trait', 'impl', or constant",
-                        self.cur.line,
-                        self.cur.col,
-                        max(1, len(self.cur.value)),
-                    )
-                mod.imports.append(self.parse_import())
-            elif self.cur.kind == TokenKind.KW_DEF:
-                mod.functions.append(self.parse_func_def())
-            elif self.cur.kind == TokenKind.KW_EXTERN:
-                mod.functions.append(self.parse_extern_def())
-            elif self.cur.kind == TokenKind.KW_TYPE:
-                mod.type_aliases.append(self.parse_type_alias())
-            elif self.cur.kind == TokenKind.KW_CLASS:
-                cdef = self.parse_class_def()
-                mod.classes.append(cdef)
-                mod.functions.extend(cdef.method_defs)
-            elif self.cur.kind == TokenKind.KW_ENUM:
-                mod.enums.append(self.parse_enum_def())
-            elif self._at_word("trait") and self.peek(1).kind == TokenKind.IDENT:
-                mod.traits.append(self.parse_trait_def())
-            elif self._at_word("impl") and self.peek(1).kind == TokenKind.IDENT:
-                impl = self.parse_impl_def()
-                mod.impls.append(impl)
-                mod.functions.extend(impl.methods)
-            elif self.cur.kind == TokenKind.IDENT and self.peek(1).kind == TokenKind.COLON:
-                mod.constants.append(self.parse_const_def())
-            else:
+            self._parse_definition(mod)
+            self.skip_newlines()
+        return mod
+
+    def parse_cell(self) -> "tuple[A.Module, List[A.Stmt]]":
+        """Input of `rwc repl` (spec 124): definitions and statements. A name in
+        capitals with a type is a constant, another one is a variable."""
+        mod = A.Module()
+        stmts: List[A.Stmt] = []
+        self.skip_newlines()
+        while self.cur.kind != TokenKind.EOF:
+            word = self.cur.kind == TokenKind.IDENT
+            after = self.peek(1).kind
+            if (self.cur.kind in _DEFINITION_KEYWORDS
+                    or word and after == TokenKind.COLON and self.cur.value.isupper()
+                    or word and after == TokenKind.IDENT and self.cur.value in ("trait", "impl")
+                    or word and self.cur.value == "pub" and (
+                        after == TokenKind.IDENT or after in _DEFINITION_KEYWORDS)):
+                self._parse_definition(mod)
+            elif not self._match_pass():
+                stmt = self.parse_stmt()
+                if isinstance(stmt, A.ExprStmt) and not isinstance(stmt.expr, A.SpawnExpr):
+                    stmt.show = True
+                stmts.append(stmt)
+            self.skip_newlines()
+        return mod, stmts
+
+    def _parse_definition(self, mod: A.Module) -> None:
+        if self._at_word("pub") and self.peek(1).kind != TokenKind.COLON:
+            mod.public.append(self._parse_pub())
+        if self.cur.kind in (TokenKind.KW_IMPORT, TokenKind.KW_FROM):
+            if mod.functions or mod.type_aliases or mod.classes or mod.constants or mod.enums or (
+                    mod.traits or mod.impls):
                 raise ParserError(
-                    "expected 'import', 'def', 'extern', 'type', 'class', 'enum', 'trait', 'impl', or a constant at module level",
+                    "import must appear before any 'def', 'type', 'class', 'enum', 'trait', 'impl', or constant",
                     self.cur.line,
                     self.cur.col,
                     max(1, len(self.cur.value)),
                 )
-            self.skip_newlines()
-        return mod
+            mod.imports.append(self.parse_import())
+        elif self.cur.kind == TokenKind.KW_DEF:
+            mod.functions.append(self.parse_func_def())
+        elif self.cur.kind == TokenKind.KW_EXTERN:
+            mod.functions.append(self.parse_extern_def())
+        elif self.cur.kind == TokenKind.KW_TYPE:
+            mod.type_aliases.append(self.parse_type_alias())
+        elif self.cur.kind == TokenKind.KW_CLASS:
+            cdef = self.parse_class_def()
+            mod.classes.append(cdef)
+            mod.functions.extend(cdef.method_defs)
+        elif self.cur.kind == TokenKind.KW_ENUM:
+            mod.enums.append(self.parse_enum_def())
+        elif self._at_word("trait") and self.peek(1).kind == TokenKind.IDENT:
+            mod.traits.append(self.parse_trait_def())
+        elif self._at_word("impl") and self.peek(1).kind == TokenKind.IDENT:
+            impl = self.parse_impl_def()
+            mod.impls.append(impl)
+            mod.functions.extend(impl.methods)
+        elif self.cur.kind == TokenKind.IDENT and self.peek(1).kind == TokenKind.COLON:
+            mod.constants.append(self.parse_const_def())
+        else:
+            raise ParserError(
+                "expected 'import', 'def', 'extern', 'type', 'class', 'enum', 'trait', 'impl', or a constant at module level",
+                self.cur.line,
+                self.cur.col,
+                max(1, len(self.cur.value)),
+            )
 
     def _parse_pub(self) -> str:
         """The `pub` before a definition (spec 117); returns the name defined."""

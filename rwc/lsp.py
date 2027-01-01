@@ -636,9 +636,12 @@ def _check_rename(workspace: Workspace, sym: Symbol, index: Index,
 # ---------- completion ----------
 @_on("textDocument/completion")
 def _completion(server: Server, params: Json) -> Json:
-    path, line, col = server.position(params)
-    text = server.workspace.text(path)
-    lines = text.split("\n")
+    return complete(server.workspace, *server.position(params))
+
+
+def complete(workspace: Workspace, path: Path, line: int, col: int) -> list[Json]:
+    """What can be written at the end of the name that ends at line:col."""
+    lines = workspace.text(path).split("\n")
     if line > len(lines):
         return []
     here = lines[line - 1]
@@ -651,14 +654,14 @@ def _completion(server: Server, params: Json) -> Json:
     before = here[:start]
     if start > 0 and here[start:start + 1].isdigit() or _in_comment_or_string(before):
         return []
-    if imported := _complete_import(server.workspace, path, before):
+    if imported := _complete_import(workspace, path, before):
         return [_item(name, kind) for name, kind in imported]
 
     after_dot = before.rstrip().endswith(".")
     for candidate in _candidates(before, here[end:], after_dot):
         lines[line - 1] = candidate
-        sources = {**server.workspace.open, path: "\n".join(lines)}
-        index = analyze(path, sources, server.workspace._directory(path)).index
+        sources = {**workspace.open, path: "\n".join(lines)}
+        index = analyze(path, sources, workspace._directory(path)).index
         if index is None:
             continue
         if after_dot:
@@ -670,7 +673,7 @@ def _completion(server: Server, params: Json) -> Json:
             return _names(index, module, local)
     if after_dot:
         return []
-    usable = server.workspace.index(path)
+    usable = workspace.index(path)
     if usable is None:
         return [_item(k, "keyword") for k in KEYWORDS]
     return _names(usable, next(usable.positions(path))[0], {})

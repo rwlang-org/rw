@@ -242,6 +242,10 @@ static int g_workers_started = 0;
  * (spec 23). */
 _Atomic int32_t rw_preempt_flag = 0;
 
+/* Called at a safe point outside of the workers while rw_preempt_flag is
+ * nonzero: how `rwc repl` stops a loop (spec 124). */
+void (*rw_interrupt_hook)(void) = NULL;
+
 /* Monitor thread (spec 23). g_preempt_ns == 0 means preemption is off. */
 static pthread_t g_monitor;
 static int       g_monitor_started = 0;
@@ -434,6 +438,7 @@ void rw_sched_yield(void) {
  * otherwise (another worker's request, or the main thread) returns. */
 void rw_safepoint(void) {
     rw_M *m = tls_m;
+    if (!m && rw_interrupt_hook) rw_interrupt_hook();
     if (!m || !m->current) return;
     if (atomic_exchange_explicit(&m->preempt, 0, memory_order_relaxed)) {
         atomic_fetch_sub_explicit(&rw_preempt_flag, 1, memory_order_relaxed);

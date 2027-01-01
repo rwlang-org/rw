@@ -135,9 +135,13 @@ def directory_module_of(file: Path, sources: Optional[Sources] = None) -> Option
 
 def _load_directory(files: List[Path], sources: Optional[Sources] = None) -> A.Module:
     """Parse the files of a directory module into one (spec 117)."""
-    mod = A.Module(sealed=True)
-    for i, path in enumerate(files):
-        part = _parse_module(read_source(path, sources), str(path), line_base(i))
+    parts = [_parse_module(read_source(path, sources), str(path), line_base(i)) for i, path in enumerate(files)]
+    return merge_modules(parts, sealed=True)
+
+
+def merge_modules(parts: List[A.Module], sealed: bool) -> A.Module:
+    mod = A.Module(sealed=sealed)
+    for part in parts:
         for f in fields(A.Module):
             if isinstance(items := getattr(part, f.name), list):
                 getattr(mod, f.name).extend(items)
@@ -203,14 +207,16 @@ def stdlib_dir() -> Path:
     return rw_home() / "stdlib"
 
 
-def load_program(root_source: str, root_filename: str, sources: Optional[Sources] = None) -> LoadedProgram:
+def load_program(root_source: str, root_filename: str, sources: Optional[Sources] = None,
+                 root: Optional[A.Module] = None, root_files: Optional[List[str]] = None) -> LoadedProgram:
     """Load the entry module and all transitively imported modules.
 
     `import foo` is a module of the importing file's own package or of the
     standard library; `import dep.foo` is a module of a dependency (specs 105
     and 106). Raises CompileError on a
     missing module, an import cycle, or a `main` defined in an imported module.
-    The files in `sources` are not read from disk.
+    The files in `sources` are not read from disk. `root` is the entry module
+    if it was parsed already, from `root_files`.
     """
     root_path = Path(root_filename)
     root_name = root_path.stem
@@ -220,10 +226,13 @@ def load_program(root_source: str, root_filename: str, sources: Optional[Sources
     else:
         package = load_package(root_path.parent)
 
-    root = _parse_module(root_source, root_filename)
+    if root is None:
+        root = _parse_module(root_source, root_filename)
 
     program = LoadedProgram(root=root, root_name=root_name)
     program.paths[root_name] = root_filename
+    if root_files is not None:
+        program.files[root_filename] = root_files
 
     # A module is identified by its file or directory. Its key is its name, or
     # "<package>/<name>" when another file already has that name.

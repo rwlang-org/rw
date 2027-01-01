@@ -37,13 +37,26 @@ void rw_print_str(rw_str s) {
 
 /* ---------- assertion failure ---------- */
 
+void (*rw_fail_hook)(void) = NULL;
+
+/* A panic ends the program, except in `rwc repl` (spec 124). */
+static _Noreturn void rw_fail(void) {
+    if (rw_fail_hook) rw_fail_hook();
+    exit(1);
+}
+
+_Noreturn void rw_abort(void) {
+    if (rw_fail_hook) rw_fail_hook();
+    abort();
+}
+
 void rw_panic(rw_str msg) {
     fputs("rw: assertion failed: ", stderr);
     if (msg.ptr && msg.len > 0) {
         fwrite(msg.ptr, 1, (size_t)msg.len, stderr);
     }
     fputc('\n', stderr);
-    exit(1);
+    rw_fail();
 }
 
 void rw_panic_at(rw_str msg, rw_str where) {
@@ -52,7 +65,7 @@ void rw_panic_at(rw_str msg, rw_str where) {
     fputs(": ", stderr);
     if (msg.len > 0) fwrite(msg.ptr, 1, (size_t)msg.len, stderr);
     fputc('\n', stderr);
-    exit(1);
+    rw_fail();
 }
 
 /* ---------- assert_eq (spec 68) ---------- */
@@ -66,26 +79,26 @@ static void put_where(rw_str where) {
 void rw_assert_eq_fail_i64(int64_t a, int64_t b, rw_str where) {
     put_where(where);
     fprintf(stderr, "  left:  %lld\n  right: %lld\n", (long long)a, (long long)b);
-    exit(1);
+    rw_fail();
 }
 
 void rw_assert_eq_fail_u64(int64_t a, int64_t b, rw_str where) {
     put_where(where);
     fprintf(stderr, "  left:  %llu\n  right: %llu\n",
             (unsigned long long)(uint64_t)a, (unsigned long long)(uint64_t)b);
-    exit(1);
+    rw_fail();
 }
 
 void rw_assert_eq_fail_f64(double a, double b, rw_str where) {
     put_where(where);
     fprintf(stderr, "  left:  %.17g\n  right: %.17g\n", a, b);
-    exit(1);
+    rw_fail();
 }
 
 void rw_assert_eq_fail_bool(int8_t a, int8_t b, rw_str where) {
     put_where(where);
     fprintf(stderr, "  left:  %s\n  right: %s\n", a ? "true" : "false", b ? "true" : "false");
-    exit(1);
+    rw_fail();
 }
 
 /* One byte of a quoted literal, escaping quotes, backslashes and controls. */
@@ -142,7 +155,7 @@ void rw_assert_eq_fail_str(rw_str a, rw_str b, rw_str where) {
             line++;
         }
     }
-    exit(1);
+    rw_fail();
 }
 
 /* Start of the text shown around byte `at`, on a character boundary. */
@@ -176,7 +189,7 @@ void rw_assert_eq_fail_repr(rw_str a, rw_str b, rw_str where) {
         put_excerpt("-", a, i);
         put_excerpt("+", b, i);
     }
-    exit(1);
+    rw_fail();
 }
 
 /* ---------- structural == and str() (spec 88) ---------- */
@@ -239,7 +252,7 @@ uint8_t rw_bytes_at(rw_str b, int64_t i) {
     if (i < 0) i += b.len;
     if (i < 0 || i >= b.len) {
         fputs("rw: Bytes index out of range\n", stderr);
-        abort();
+        rw_abort();
     }
     return (uint8_t)b.ptr[i];
 }
@@ -604,7 +617,7 @@ void rw_list_int_push(rw_list_int *out, const rw_list_int *l, int64_t v) {
 int64_t rw_list_int_at(const rw_list_int *l, int64_t i) {
     if (i < 0 || i >= l->len) {
         fputs("rw: list_at: index out of bounds\n", stderr);
-        abort();
+        rw_abort();
     }
     return l->data[i];
 }
@@ -674,7 +687,7 @@ void rw_list_push(rw_list *out, const rw_list *l, const void *elem, int64_t elem
 void rw_list_at(void *elem_out, const rw_list *l, int64_t i, int64_t elem_size) {
     if (i < 0 || i >= l->len) {
         fputs("rw: list_at: index out of bounds\n", stderr);
-        abort();
+        rw_abort();
     }
     memcpy(elem_out, l->data + i * elem_size, (size_t)elem_size);
 }
@@ -840,7 +853,7 @@ rw_str rw_str_index(rw_str s, int64_t i) {
     if (i < 0) i += s.len;
     if (i < 0 || i >= s.len) {
         fputs("rw: string index out of range\n", stderr);
-        abort();
+        rw_abort();
     }
     return rw_str_slice(s, i, i + 1);
 }
@@ -949,7 +962,7 @@ rw_dict *rw_dict_new_keyed(int64_t key_size, rw_key_hash hash, rw_key_eq eq, int
 
 void rw_dict_missing(rw_str key) {
     fprintf(stderr, "rw: dict key not found: %.*s\n", (int)key.len, key.ptr);
-    abort();
+    rw_abort();
 }
 
 /* Index slot holding `key`, or the empty slot where it would go. */
@@ -1034,7 +1047,7 @@ void rw_dict_at(rw_dict *d, const void *key, void *val_out) {
             const rw_str *s = (const rw_str *)key;
             fprintf(stderr, "rw: dict key not found: \"%.*s\"\n", (int)s->len, s->ptr);
         }
-        abort();
+        rw_abort();
     }
 }
 
@@ -1220,7 +1233,7 @@ void rw_rand_seed(int64_t seed) {
 int64_t rw_rand_int(int64_t lo, int64_t hi) {
     if (lo > hi) {
         fputs("rw: rand_int: lo is greater than hi\n", stderr);
-        abort();
+        rw_abort();
     }
     uint64_t span = (uint64_t)hi - (uint64_t)lo + 1;  /* 0 means the full range */
     pthread_mutex_lock(&g_rand_mu);
@@ -1324,7 +1337,7 @@ void    rw_await_void(rw_future_t *f) {
 int64_t rw_await_any(const rw_list *futures) {
     if (futures->len == 0) {
         fputs("rw: await_any of an empty list\n", stderr);
-        abort();
+        rw_abort();
     }
     rw_future_t **fs = (rw_future_t **)futures->data;
     for (;;) {

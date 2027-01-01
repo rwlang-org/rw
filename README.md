@@ -37,6 +37,7 @@ def main() -> int:
     return 0
 RW
 rwc run hello.rw
+rwc repl          # type and run rw line by line
 ```
 
 From a source checkout:
