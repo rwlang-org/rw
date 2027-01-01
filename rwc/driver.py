@@ -19,7 +19,6 @@ from llvmlite import binding as llvm_binding
 
 from .ast_nodes import Module as ASTModule
 from .diagnostics import CompileError, Diagnostic, WarningPolicy
-from .incremental import build_objects
 from .irgen import generate as irgen_generate
 from .lexer import LexerError
 from .loader import load_program
@@ -151,6 +150,7 @@ def compile_source(
     try:
         program = load_program(source, filename)
         if incremental:
+            from .incremental import build_objects   # only now: importing it takes a while
             objects = build_objects(
                 program, filename, clang=clang, triple=triple, level=level, checked=checked, debug=debug_kind,
                 on_warnings=warnings.apply if warnings is not None else lambda _: None)
