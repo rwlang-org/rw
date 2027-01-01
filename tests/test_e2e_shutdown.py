@@ -32,6 +32,22 @@ def _build(files: dict[str, str], entry: str) -> Path:
     return exe
 
 
+def _wait_for_handler(proc: subprocess.Popen, sig: signal.Signals) -> None:
+    """Wait until the program handles `sig`: signal_wait installs the handler
+    in a fiber of its own, and before that the signal kills the program."""
+    status = Path(f"/proc/{proc.pid}/status")
+    if not status.exists():   # macOS has no way to look
+        time.sleep(0.5)
+        return
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        caught = re.search(r"^SigCgt:\s*(\w+)", status.read_text(), re.M)
+        if caught and int(caught[1], 16) >> (sig - 1) & 1:
+            return
+        time.sleep(0.01)
+    raise AssertionError(f"no handler for {sig.name}")
+
+
 CLOSE_WAKES = """
 def acceptor(ln: int) -> int:
     c = accept(ln)
@@ -83,7 +99,7 @@ def test_signal_wait_queues_signals():
     proc = subprocess.Popen([str(exe)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
         assert proc.stdout.readline().strip() == "ready"
-        time.sleep(0.2)  # let signal_wait install the handler
+        _wait_for_handler(proc, signal.SIGUSR1)
         proc.send_signal(signal.SIGUSR1)
         time.sleep(0.1)  # during the sleep(300): both become pending
         proc.send_signal(signal.SIGUSR2)
@@ -105,6 +121,8 @@ def web_server():
     app = app.replace("return web.serve(app, 8080)", "app.timeout_ms = 5000\n    return web.serve(app, 8080)", 1)
     exe = _build({"web.rw": web, "web_app.rw": app}, "web_app.rw")
     proc, port = start_announced([str(exe)], env={**os.environ, "RW_WORKERS": "2"})
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        _wait_for_handler(proc, sig)
     yield proc, port
     proc.kill()
 

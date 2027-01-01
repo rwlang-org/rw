@@ -22,8 +22,10 @@ def _run(src: str, timeout: float = 120) -> subprocess.CompletedProcess:
 
 
 def test_cancelling_ten_thousand_fibers():
-    # cancel() is one atomic store per future: cancelling 10k parked fibers
-    # takes well under 50 ms; every fiber then sees cancelled() and returns.
+    # cancel() is one atomic store per future and does not wait for the fiber:
+    # 10k of them take a few ms. If each waited until its fiber wakes up (2 ms),
+    # it would be 20 s; the limit is in between, far from what a busy machine
+    # adds. Every fiber then sees cancelled() and returns.
     r = _run("""
 def spin() -> int:
     while not cancelled():
@@ -43,7 +45,7 @@ def main() -> int:
     for v in await_all(fs):
         total += v
     print(total)
-    print(cancel_ms < 50)
+    print(cancel_ms < 2000)
     return 0
 """)
     assert r.returncode == 0, r.stderr
