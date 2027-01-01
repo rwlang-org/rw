@@ -1,0 +1,250 @@
+==================
+blocks that end together
+==================
+
+def f() -> void:
+    for i, x in enumerate(xs):
+        while true:
+            if x > 1:
+                break
+            elif x == 0:
+                continue
+            else:
+                pass
+    print(1)
+
+---
+
+(module
+  (function
+    (identifier)
+    (parameters)
+    (primitive_type)
+    (block
+      (for_statement
+        (identifier)
+        (identifier)
+        (call
+          (identifier)
+          (arguments
+            (identifier)))
+        (block
+          (while_statement
+            (true)
+            (block
+              (if_statement
+                (binary
+                  (identifier)
+                  (integer))
+                (block
+                  (break_statement))
+                (elif_clause
+                  (binary
+                    (identifier)
+                    (integer))
+                  (block
+                    (continue_statement)))
+                (else_clause
+                  (block
+                    (pass_statement))))))))
+      (expression_statement
+        (call
+          (identifier)
+          (arguments
+            (integer)))))))
+
+==================
+assignments
+==================
+
+def f() -> void:
+    a = 1
+    b: List[int] = [
+        1,
+    2]
+    a, b = b, a
+    p.x += 1
+    d["k"] = 2
+
+---
+
+(module
+  (function
+    (identifier)
+    (parameters)
+    (primitive_type)
+    (block
+      (assignment
+        (identifier)
+        (integer))
+      (variable
+        (identifier)
+        (generic_type
+          (type_identifier)
+          (type_arguments
+            (primitive_type)))
+        (list
+          (integer)
+          (integer)))
+      (unpacking
+        (identifier)
+        (identifier)
+        (expression_list
+          (identifier)
+          (identifier)))
+      (compound_assignment
+        (field_access
+          (identifier)
+          (identifier))
+        (integer))
+      (assignment
+        (index
+          (identifier)
+          (string))
+        (integer)))))
+
+==================
+match
+==================
+
+def f() -> int:
+    match s:
+        case Shape.Rect(w, _) | Shape.Square(w):
+            print(w)
+        case (1, -2):
+            pass
+        case _:
+            pass
+    n = match str_to_int(t):
+        case Some(x): x
+        case None: return 0
+    if case Ok(v) = g():
+        return v
+    return n
+
+---
+
+(module
+  (function
+    (identifier)
+    (parameters)
+    (primitive_type)
+    (block
+      (match_statement
+        (identifier)
+        (match_arm
+          (alternatives
+            (variant_pattern
+              (variant_name
+                (identifier)
+                (identifier))
+              (binding
+                (identifier))
+              (binding
+                (identifier)))
+            (variant_pattern
+              (variant_name
+                (identifier)
+                (identifier))
+              (binding
+                (identifier))))
+          (block
+            (expression_statement
+              (call
+                (identifier)
+                (arguments
+                  (identifier))))))
+        (match_arm
+          (tuple_pattern
+            (integer)
+            (negative_integer
+              (integer)))
+          (block
+            (pass_statement)))
+        (match_arm
+          (binding
+            (identifier))
+          (block
+            (pass_statement))))
+      (assignment
+        (identifier)
+        (match_expression
+          (call
+            (identifier)
+            (arguments
+              (identifier)))
+          (match_arm
+            (variant_pattern
+              (constructor)
+              (binding
+                (identifier)))
+            (identifier))
+          (match_arm
+            (none)
+            (return_statement
+              (integer)))))
+      (if_statement
+        (case_condition
+          (variant_pattern
+            (constructor)
+            (binding
+              (identifier)))
+          (call
+            (identifier)
+            (arguments)))
+        (block
+          (return_statement
+            (identifier))))
+      (return_statement
+        (identifier)))))
+
+==================
+select, with, and defer
+==================
+
+def f() -> void:
+    defer close(fd)
+    with lock as l:
+        select:
+            case chan_recv(c) as m:
+                print(m)
+            case timeout(5):
+                pass
+
+---
+
+(module
+  (function
+    (identifier)
+    (parameters)
+    (primitive_type)
+    (block
+      (defer_statement
+        (call
+          (identifier)
+          (arguments
+            (identifier))))
+      (with_statement
+        (identifier)
+        (identifier)
+        (block
+          (select_statement
+            (select_arm
+              (call
+                (identifier)
+                (arguments
+                  (identifier)))
+              (identifier)
+              (block
+                (expression_statement
+                  (call
+                    (identifier)
+                    (arguments
+                      (identifier))))))
+            (select_arm
+              (call
+                (identifier)
+                (arguments
+                  (integer)))
+              (block
+                (pass_statement)))))))))

@@ -1,0 +1,48 @@
+name: editors
+
+on:
+  pull_request:
+    paths:
+      - editors/**
+      - examples/**
+      - stdlib/**
+      - docs/specs/02-syntax-and-types.md
+      - rwc/lexer.py
+      - rwc/parser.py
+      - .github/workflows/editors.yml
+  push:
+    branches: [main]
+    paths:
+      - editors/**
+
+permissions:
+  contents: read
+
+jobs:
+  tree-sitter:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: editors/tree-sitter-rw
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the tree-sitter CLI
+        run: npm install --no-audit --no-fund
+      - name: The generated parser is up to date
+        run: |
+          npx tree-sitter generate
+          git diff --exit-code -- src
+      - name: Corpus tests
+        run: npx tree-sitter test
+      - name: Queries
+        run: |
+          for query in queries/*.scm; do
+            npx tree-sitter query "$query" ../../examples/generic_types.rw > /dev/null
+          done
+      - name: Every rw file parses
+        run: |
+          git ls-files -- '../../*.rw' > "$RUNNER_TEMP/files"
+          test -s "$RUNNER_TEMP/files"
+          npx tree-sitter parse --quiet --paths "$RUNNER_TEMP/files"

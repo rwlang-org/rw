@@ -38,3 +38,5 @@ runtime/fiber/test_tcp_loopback
 # Parallel-work worktrees
 .worktrees/
 *.dSYM/
+
+node_modules/
