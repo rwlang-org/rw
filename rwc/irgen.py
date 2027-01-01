@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Tuple, Union
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple, Union
 
 from llvmlite import ir
 
@@ -119,7 +119,8 @@ def record_struct_type(cls: T.ClassType) -> ir.LiteralStructType:
 
 class IRGen:
     def __init__(self, program: "LoadedProgram", sema: SemaResult, checked: bool = True,
-                 debug: Optional[str] = None, cell: Optional[Cell] = None) -> None:
+                 debug: Optional[str] = None, cell: Optional[Cell] = None,
+                 main_file: Optional[str] = None) -> None:
         self.program = program
         self._cell = cell
         self.sema = sema
@@ -133,7 +134,7 @@ class IRGen:
         self._const_values: Dict[int, ir.Constant] = {}   # by id of the ConstValue
         self._trampoline_counter = 0
         # Map (module, name) -> ir.Function (LLVM symbol is renamed per module).
-        self.funcs: Dict[FuncKey, ir.Function] = {}
+        self.funcs: Dict[FuncKey, ir.Function] = _Functions(self._declare_function)
         # Closures (spec 71): code functions by key, bodies still to emit,
         # and environment-ignoring thunks for top-level function values.
         self._closure_fns: Dict[FuncKey, ir.Function] = {}
@@ -154,7 +155,9 @@ class IRGen:
         # Debug information (spec 120), only with `-g`.
         self._debug: Optional[DebugInfo] = None
         if debug is not None:
-            self._debug = DebugInfo(self.mod, program, debug == "optimized", llvm_type_of, record_struct_type)
+            self._debug = DebugInfo(
+                self.mod, program, main_file or program.paths.get(program.root_name, "<input>"),
+                debug == "optimized", llvm_type_of, record_struct_type)
             self._emit_expr = self._emit_located_expr   # type: ignore[method-assign]
 
     @staticmethod
@@ -525,19 +528,44 @@ class IRGen:
         ] + self.sema.instances
         # First pass: declare LLVM function symbols.
         for key in functions:
-            sig = self.sema.functions[key]
-            param_tys = [llvm_type_of(pt) for _, pt in sig.params]
-            ret_ll = llvm_type_of(sig.return_type)
-            fty = ir.FunctionType(ret_ll, param_tys)
-            if sig.node.extern_symbol is not None:
-                self.funcs[key] = self._declare_extern(sig.node.extern_symbol, fty, sig)
-                continue
-            fn = ir.Function(self.mod, fty, self._symbol(key))
-            for i, (pname, _) in enumerate(sig.params):
-                fn.args[i].name = pname
-            self.funcs[key] = fn
-
+            self.funcs[key]
         # Second pass: emit bodies.
+        self._emit_bodies(functions)
+
+        if self._cell is not None:
+            # A library with one entry point, next to those of other cells.
+            self._hide_all_but([(None, self._cell.name)])
+            return self.mod
+        # Synthesize the real C @main.
+        self._emit_c_main()
+        return self.mod
+
+    def generate_module(self, name: Optional[str]) -> ir.Module:
+        """Only the functions of one module, and its own copies of the generic
+        ones that it uses (spec 126). Those of other modules are declared."""
+        functions = [(name, fn.name) for fn in dict(self._all_modules)[name].functions if not fn.type_params]
+        self._emit_bodies(functions)
+        instances = set(self.sema.instances)
+        emitted: set = set()
+        while more := [key for key in self.funcs if key in instances and key not in emitted]:
+            emitted.update(more)
+            self._emit_bodies(more)
+        self._hide_all_but(functions)
+        if name is None:
+            self._emit_c_main()
+        return self.mod
+
+    def _declare_function(self, key: FuncKey) -> ir.Function:
+        sig = self.sema.functions[key]
+        fty = ir.FunctionType(llvm_type_of(sig.return_type), [llvm_type_of(pt) for _, pt in sig.params])
+        if sig.node.extern_symbol is not None:
+            return self._declare_extern(sig.node.extern_symbol, fty, sig)
+        fn = ir.Function(self.mod, fty, self._symbol(key))
+        for i, (pname, _) in enumerate(sig.params):
+            fn.args[i].name = pname
+        return fn
+
+    def _emit_bodies(self, functions: List[FuncKey]) -> None:
         for key in functions:
             node = self.sema.functions[key].node
             if node.extern_symbol is None:
@@ -546,15 +574,12 @@ class IRGen:
         while self._pending_closures:
             self._emit_closure(self._pending_closures.pop(0))
 
-        if self._cell is not None:
-            # A library with one entry point, next to those of other cells.
-            for fn in self.mod.functions:
-                if not fn.is_declaration and fn is not self.funcs[(None, self._cell.name)]:
-                    fn.linkage = "internal"
-            return self.mod
-        # Synthesize the real C @main.
-        self._emit_c_main()
-        return self.mod
+    def _hide_all_but(self, functions: List[FuncKey]) -> None:
+        """Let the other functions be in several object files."""
+        visible = {id(self.funcs[key]) for key in functions}
+        for fn in self.mod.functions:
+            if not fn.is_declaration and id(fn) not in visible:
+                fn.linkage = "internal"
 
     def _cell_slot(self, slot: int, ty: T.Type, b: ir.IRBuilder) -> ir.Value:
         """Where a variable lives between cells (spec 124)."""
@@ -3059,6 +3084,18 @@ class IRGen:
         return agg
 
 
+class _Functions(Dict[FuncKey, ir.Function]):
+    """The LLVM functions, each declared when it is first asked for."""
+
+    def __init__(self, declare: Callable[[FuncKey], ir.Function]) -> None:
+        super().__init__()
+        self._declare = declare
+
+    def __missing__(self, key: FuncKey) -> ir.Function:
+        fn = self[key] = self._declare(key)
+        return fn
+
+
 class FunctionCtx:
     def __init__(
         self,
@@ -3111,3 +3148,12 @@ def generate(program: LoadedProgram, sema: SemaResult, checked: bool = True, deb
     what will be done with the module."""
     with deep_recursion(lambda: too_deep(program.paths.get(program.root_name, "<input>"))):
         return IRGen(program, sema, checked, debug, cell).generate()
+
+
+def generate_module(program: LoadedProgram, sema: SemaResult, name: Optional[str], checked: bool = True,
+                    debug: Optional[str] = None) -> ir.Module:
+    """The module `name` alone (spec 126); None is the entry module."""
+    path = program.paths[program.root_name if name is None else name]
+    main_file = program.files.get(path, [path])[0]
+    with deep_recursion(lambda: too_deep(path)):
+        return IRGen(program, sema, checked, debug, main_file=main_file).generate_module(name)

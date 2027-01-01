@@ -19,6 +19,7 @@ from llvmlite import binding as llvm_binding
 
 from .ast_nodes import Module as ASTModule
 from .diagnostics import CompileError, Diagnostic, WarningPolicy
+from .incremental import build_objects
 from .irgen import generate as irgen_generate
 from .lexer import LexerError
 from .loader import load_program
@@ -115,7 +116,6 @@ def _find_clang() -> str:
 @dataclass
 class CompileResult:
     output: Path
-    ir_text: str
 
 
 def compile_source(
@@ -130,20 +130,37 @@ def compile_source(
     warnings: Optional[WarningPolicy] = None,
     link_libs: Sequence[str] = (),
     link_dirs: Sequence[str] = (),
+    incremental: Optional[bool] = None,
 ) -> CompileResult:
     """Compile a single rw source string to a native executable. `checked`
     keeps the run-time checks for integer division (spec 42). `opt_level`
     (0-3) is the LLVM optimization level (spec 70); None means
     $RW_OPT_LEVEL, else the default. Warnings go to `warnings`, or are
     dropped when it is None (spec 73). `debug` adds debug information and
-    makes the default level 0 (spec 120)."""
+    makes the default level 0 (spec 120). `incremental` compiles each module
+    on its own and keeps the results for the next time (spec 126); None means
+    $RW_INCREMENTAL."""
     level = 0 if debug and opt_level is None else resolve_opt_level(opt_level)
+    debug_kind = ("optimized" if level else "plain") if debug else None
+    triple = target_triple or llvm_binding.get_default_triple()
+    if incremental is None:
+        incremental = os.environ.get("RW_INCREMENTAL", "") not in ("", "0")
+    clang = _find_clang()
+    objects: list[Path] = []
+    ir_text = ""
     try:
         program = load_program(source, filename)
-        sema = analyze_program(program, filename=filename)
-        if warnings is not None:
-            warnings.apply(sema.warnings)
-        llmod = irgen_generate(program, sema, checked, ("optimized" if level else "plain") if debug else None)
+        if incremental:
+            objects = build_objects(
+                program, filename, clang=clang, triple=triple, level=level, checked=checked, debug=debug_kind,
+                on_warnings=warnings.apply if warnings is not None else lambda _: None)
+        else:
+            sema = analyze_program(program, filename=filename)
+            if warnings is not None:
+                warnings.apply(sema.warnings)
+            llmod = irgen_generate(program, sema, checked, debug_kind)
+            llmod.triple = triple
+            ir_text = str(llmod)
     except LexerError as e:
         raise CompileError(Diagnostic(filename, e.line, e.col, e.length, e.message)) from e
     except ParserError as e:
@@ -151,24 +168,16 @@ def compile_source(
     except CompileError:
         raise
 
-    # Fill in target triple for clang's benefit.
-    triple = target_triple or llvm_binding.get_default_triple()
-    llmod.triple = triple
-
-    ir_text = str(llmod)
-
     if output is None:
         output = Path(filename).with_suffix("")
 
     rt_dir = _find_runtime_dir()
     librw = _ensure_runtime_built(rt_dir)
-    clang = _find_clang()
 
-    with tempfile.NamedTemporaryFile("w", suffix=".ll", delete=False) as f:
-        f.write(ir_text)
-        ll_path = f.name
-
-    try:
+    with tempfile.TemporaryDirectory() as td:
+        if not incremental:
+            objects = [Path(td) / "program.ll"]
+            objects[0].write_text(ir_text, encoding="utf-8")
         # -lm: math intrinsics (llvm.pow/exp/log/sin/cos, ...) may be lowered
         # to libm calls (e.g. `pow`) by the backend. macOS bundles these in
         # libSystem, but GNU/Linux requires explicit linking against libm.
@@ -176,21 +185,19 @@ def compile_source(
         user_link = [f"-L{d}" for d in link_dirs] + [f"-l{lib}" for lib in link_libs]
         # With -g, clang runs dsymutil on macOS, which collects the DWARF in
         # OUTPUT.dSYM before the temporary object file is gone.
-        cmd = [clang, f"-O{level}", *(["-g"] if debug else []), ll_path, str(librw), "-o", str(output), *user_link,
-               *gc_link_flags(), "-lpthread", "-lm"]
+        cmd = [clang, f"-O{level}", *(["-g"] if debug else []), *map(str, objects), str(librw), "-o", str(output),
+               *user_link, *gc_link_flags(), "-lpthread", "-lm"]
         proc = subprocess.run(cmd, capture_output=True, text=True)
         if proc.returncode != 0:
             raise CompileError(Diagnostic(
                 filename, 1, 1, 1,
                 f"linker error: {proc.stderr.strip()}",
             ))
-    finally:
-        try:
-            os.unlink(ll_path)
-        except OSError:
-            pass
+        if incremental and debug and sys.platform == "darwin":
+            # clang leaves this out when it gets only object files.
+            subprocess.run(["dsymutil", str(output)], capture_output=True, check=False)
 
-    return CompileResult(output=Path(output), ir_text=ir_text)
+    return CompileResult(output=Path(output))
 
 
 def emit_ir(source: str, filename: str, checked: bool = True) -> str:

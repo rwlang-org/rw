@@ -136,7 +136,7 @@ def _start(
         return None
     try:
         compile_source(source, filename=str(entry), output=exe, checked=checked, opt_level=opt_level, warnings=warnings,
-                       link_libs=link_libs, link_dirs=link_dirs)
+                       link_libs=link_libs, link_dirs=link_dirs, incremental=True)
     except CompileError as e:
         report_error(e, source, entry)
         _say("build failed; waiting for changes")

@@ -49,7 +49,7 @@ class DebugInfo:
     """The debug metadata of one LLVM module. A scope is a function or a block
     in it; FunctionCtx.scope is the current one."""
 
-    def __init__(self, mod: ir.Module, program: LoadedProgram, optimized: bool,
+    def __init__(self, mod: ir.Module, program: LoadedProgram, main_file: str, optimized: bool,
                  llvm_type: Callable[[T.Type], ir.Type],
                  record_type: Callable[[T.ClassType], ir.LiteralStructType]) -> None:
         self._mod, self._program = mod, program
@@ -59,7 +59,7 @@ class DebugInfo:
         self._unit = self._node("DICompileUnit", distinct=True, **{
             # Debuggers have no expression parser for rw; with C, `p x + 1` works.
             "language": ir.DIToken("DW_LANG_C99"),
-            "file": self._file(program.paths.get(program.root_name, "<input>")),
+            "file": self._file(main_file),
             "producer": "rwc", "isOptimized": optimized, "runtimeVersion": 0, "emissionKind": ir.DIToken("FullDebug")})
         mod.add_named_metadata("llvm.dbg.cu", self._unit)
         i32 = ir.IntType(32)
