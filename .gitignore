@@ -35,6 +35,9 @@ runtime/fiber/test_tcp_loopback
 *.ll
 *.o
 
+playground/main
+playground/data/
+
 # Parallel-work worktrees
 .worktrees/
 *.dSYM/
