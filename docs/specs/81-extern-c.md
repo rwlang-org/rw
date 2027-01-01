@@ -96,8 +96,8 @@ Symbols starting with `rw_`, and `main`, belong to the runtime.
   (Apple arm64).
 - **stdout.** `print` goes through C stdio, so it mixes in order with C's
   `puts` / `printf`, but not with `write(1, ...)`, which bypasses the buffer.
-- Structs by value, callbacks from C into rw, and global variables are not
-  supported.
+- Structs by value and global variables are not supported.
+  [Spec 130](130-export-c.md) added functions that C can call.
 
 ## Design
 

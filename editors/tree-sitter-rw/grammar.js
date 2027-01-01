@@ -91,7 +91,7 @@ export default grammar({
         "->",
         field("return_type", $.type),
         optional(seq("as", field("symbol", $.string))),
-        $._newline,
+        choice($._newline, seq(":", field("body", $.block))),
       ),
 
     type_parameters: ($) => seq("[", list1($.type_parameter), "]"),

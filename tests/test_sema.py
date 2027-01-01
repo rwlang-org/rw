@@ -2477,6 +2477,19 @@ def test_extern_errors(decl, msg):
     assert msg in err(decl + "\ndef main() -> int:\n    return 0\n").diagnostic.message
 
 
+@pytest.mark.parametrize("defs, msg", [
+    ('extern "c" def f(s: string) -> void:\n    pass\n', "parameter `s` of extern function `f` cannot be `string`"),
+    ('extern "c" def f() -> void as "x":\n    pass\nextern "c" def g() -> void as "x":\n    pass\n',
+     "C symbol `x` is already defined by `f`"),
+    ('extern "c" def f() -> void as "x"\nextern "c" def g(n: int) -> void as "x":\n    pass\n',
+     "C symbol `x` is already declared with a different signature"),
+    ('extern "c" def f() -> void as "main":\n    pass\n', "C symbol `main` is reserved"),
+    ('extern "c" def f() -> int:\n    return ""\n', "return"),
+])
+def test_exported_function_errors(defs, msg):   # spec 130
+    assert msg in err(defs + "\ndef main() -> int:\n    return 0\n").diagnostic.message
+
+
 def test_ptr_is_null_needs_a_pointer():
     e = err("def main() -> int:\n    print(ptr_is_null(3))\n    return 0\n")
     assert "ptr_is_null argument must be a ptr" in e.diagnostic.message

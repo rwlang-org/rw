@@ -2298,6 +2298,11 @@ class Sema:
         others = [(k, s) for k, s in self.result.functions.items()
                   if s.node.extern_symbol == fn.extern_symbol]
         for _, other in others:
+            if fn.exported and other.node.exported:
+                raise CompileError(Diagnostic(
+                    self.filename, fn.line, fn.col, len(fn.name),
+                    f"C symbol `{fn.extern_symbol}` is already defined by `{other.name}`",
+                ))
             if ([t for _, t in other.params], other.return_type) != ([t for _, t in params], rt):
                 raise CompileError(Diagnostic(
                     self.filename, fn.line, fn.col, len(fn.name),
@@ -2317,7 +2322,7 @@ class Sema:
         return True
 
     def _check_func(self, fn: A.FuncDef) -> None:
-        if fn.extern_symbol is not None:
+        if fn.declared_only:
             return
         self._closure_counter = 0   # so that their names do not depend on other functions
         self._reject_nested_defer(fn.body, True)

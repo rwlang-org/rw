@@ -507,7 +507,8 @@ class Parser:
 
     def parse_extern_def(self) -> A.FuncDef:
         """`extern "c" def name(p: T, ...) -> R [as "symbol"]` (spec 81): a C
-        function declaration, with no body."""
+        function declaration. With a `:` and a body, a function of this
+        program that C can call (spec 130)."""
         kw = self.eat(TokenKind.KW_EXTERN, "'extern'")
         abi = self.eat(TokenKind.STRING, "'\"c\"' after extern")
         if abi.value != "c":
@@ -537,11 +538,11 @@ class Parser:
         symbol = name_tok.value
         if self.match(TokenKind.KW_AS):
             symbol = self.eat(TokenKind.STRING, "C symbol name (a string) after 'as'").value
-        if self.cur.kind == TokenKind.COLON:
-            raise ParserError("an extern function has no body; remove the ':'",
-                              self.cur.line, self.cur.col, 1)
+        exported = self.match(TokenKind.COLON) is not None
         self.eat(TokenKind.NEWLINE)
-        return A.FuncDef(name_tok.value, params, ret_ty, [], kw.line, kw.col, extern_symbol=symbol)
+        body = self.parse_block() if exported else []
+        return A.FuncDef(name_tok.value, params, ret_ty, body, kw.line, kw.col, extern_symbol=symbol,
+                         exported=exported)
 
     @staticmethod
     def _check_default_order(params: "List[A.Param] | List[A.FieldDecl]", what: str = "parameter") -> None:

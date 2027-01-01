@@ -709,11 +709,18 @@ class FuncDef:
     body: List[Stmt]
     line: int
     col: int
-    # `extern "c" def ...` (spec 81): the C symbol it names; the body is empty.
+    # `extern "c" def ...` (spec 81): the C symbol it names.
     extern_symbol: Optional[str] = None
     # `def f[T, U](...)` (spec 108); empty for an ordinary function. A method
     # has those of its class (spec 115).
     type_params: List[TypeParam] = field(default_factory=list)
+    # An extern function with a body, for C to call (spec 130).
+    exported: bool = False
+
+    @property
+    def declared_only(self) -> bool:
+        """Whether it is written in C."""
+        return self.extern_symbol is not None and not self.exported
 
 
 @dataclass

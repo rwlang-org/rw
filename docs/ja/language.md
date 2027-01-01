@@ -1389,7 +1389,8 @@ def main() -> int:
 ```
 
 - モジュールの最上位に `extern "c" def name(引数) -> R` と書くと C 関数を
-  宣言できます。本体はありません。rw での名前と C のシンボル名が異なる
+  宣言できます。`:` と本体を付けると、C からこの名前で呼べる rw の関数の
+  定義になります（rw が C を呼んでいる間に限ります）。rw での名前と C のシンボル名が異なる
   ときは `as "シンボル"` で指定します（C の名前が `write` のような rw の
   組み込み関数と同じ場合に必要です）。
 - 引数と戻り値に使えるのは整数型（[3.2](#32-intfloatbool)）、`float`
@@ -1430,7 +1431,8 @@ def main() -> int:
 検査は行いません。NULL、解放済み、範囲外のポインタや、型の境界に揃っていない
 ポインタを使うと、C と同じようにプログラムが異常終了するか、メモリが壊れます。
 
-詳細: [spec 81](../specs/81-extern-c.md)、[spec 129](../specs/129-pointer-memory.md)
+詳細: [spec 81](../specs/81-extern-c.md)、[spec 129](../specs/129-pointer-memory.md)、
+[spec 130](../specs/130-export-c.md)
 
 ### 4.17 ジェネリックな関数
 
@@ -2524,7 +2526,7 @@ def test_add() -> void:
 | 構文 | [13](../specs/13-for-range-loop.md), [14](../specs/14-ternary-expr.md), [27](../specs/27-compound-assignment.md), [32](../specs/32-local-inference.md), [34](../specs/34-fstrings.md), [35](../specs/35-constants.md), [41](../specs/41-default-keyword-args.md), [47](../specs/47-with-defer.md), [85](../specs/85-multi-line-brackets.md), [89](../specs/89-in-operator.md), [91](../specs/91-for-unpacking.md), [92](../specs/92-format-specs.md), [93](../specs/93-string-literals.md), [95](../specs/95-panic-never.md), [97](../specs/97-constant-expressions.md), [99](../specs/99-iterators.md), [101](../specs/101-small-syntax.md), [116](../specs/116-variadic-parameters.md) |
 | レコード・関数値・クロージャ・ジェネリクス | [20](../specs/20-records.md), [21](../specs/21-function-values.md), [33](../specs/33-methods.md), [71](../specs/71-closures.md), [98](../specs/98-record-extras.md), [108](../specs/108-generic-functions.md), [109](../specs/109-traits.md), [115](../specs/115-generic-types.md) |
 | 変換と演算 | [26](../specs/26-conversions.md), [42](../specs/42-checked-division.md), [80](../specs/80-sized-integers.md), [83](../specs/83-overflow-arithmetic.md), [88](../specs/88-structural-equality.md) |
-| C との連携 | [81](../specs/81-extern-c.md), [129](../specs/129-pointer-memory.md) |
+| C との連携 | [81](../specs/81-extern-c.md), [129](../specs/129-pointer-memory.md), [130](../specs/130-export-c.md) |
 | モジュール | [17](../specs/17-namespaced-imports.md), [54](../specs/54-stdlib-bufio.md), [100](../specs/100-alias-imports.md), [105](../specs/105-project-manifest.md), [106](../specs/106-package-namespaces.md), [107](../specs/107-git-dependencies.md), [117](../specs/117-directory-modules.md) |
 | 並行処理 | [39](../specs/39-sleep-and-clocks.md), [44](../specs/44-channels.md), [45](../specs/45-await-all-any.md), [46](../specs/46-mutex.md), [76](../specs/76-rwlock-condvar.md), [78](../specs/78-select.md), [82](../specs/82-cancel-timeout.md), [86](../specs/86-spawn-any-call.md), [103](../specs/103-select-send-timeout.md), [112](../specs/112-colorless-functions.md) |
 | I/O とネットワーク | [12](../specs/12-netpoller-tcp.md), [15](../specs/15-file-io.md), [16](../specs/16-async-file-io.md), [25](../specs/25-blocking-fd-offload.md), [50](../specs/50-dial-listen-open.md), [51](../specs/51-io-errors.md), [52](../specs/52-write-all.md), [53](../specs/53-io-timeouts.md), [56](../specs/56-socket-options.md), [69](../specs/69-udp.md), [127](../specs/127-tls.md) |
