@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rw playground</title>
+<link rel="icon" href="/static/icon.svg">
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<header>
+  <h1>rw playground</h1>
+  <label>Example <select id="examples"></select></label>
+  <button id="run" title="Ctrl+Enter or Cmd+Enter">Run</button>
+  <button id="share">Share</button>
+  <a href="https://rwlang-org.github.io/rw/">Documentation</a>
+</header>
+<main>
+  <textarea id="code" aria-label="Program" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+  <section aria-label="Output">
+    <p id="status" role="status">Press Run to compile and run the program.</p>
+    <pre id="stderr"></pre>
+    <pre id="stdout"></pre>
+  </section>
+</main>
+</body>
+</html>

@@ -88,7 +88,9 @@ def main() -> int:
 uv run rwc run examples/web_app.rw   # curl -i http://127.0.0.1:8080/hello/rw
 ```
 
-See [docs/web-framework.md](docs/web-framework.md) for the API.
+See [docs/web-framework.md](docs/web-framework.md) for the API. The
+[playground](playground/README.md), a page to write and run rw in the browser,
+is built on it.
 
 ## Documentation
 

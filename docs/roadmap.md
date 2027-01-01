@@ -59,6 +59,8 @@ Wanted, but not blocking:
 - [x] Modules of several files, and `pub` ([#101](https://github.com/rwlang-org/rw/issues/101))
 - [x] A language server ([#51](https://github.com/rwlang-org/rw/issues/51))
 - [x] TLS ([#235](https://github.com/rwlang-org/rw/issues/235))
+- [ ] A playground ([#74](https://github.com/rwlang-org/rw/issues/74)): it works
+  ([spec 128](specs/128-playground.md)), but has no public address yet
 - [x] A formal grammar ([#64](https://github.com/rwlang-org/rw/issues/64))
 
 ## Not planned before 1.0

@@ -1,0 +1,195 @@
+# The playground: write rw in the browser, run it, and share it by URL.
+# See README.md and docs/specs/128-playground.md.
+import fs
+import json as js
+import path
+import process
+import examples.web as web
+from examples.web import Request, Response, html, json, param
+
+MAX_CODE: int = 65536
+JOB_WAIT_MS: int = 10000
+ID_LENGTH: int = 12
+ID_CHARS: string = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+class Config:
+    port: int
+    image: string
+    data: string        # the directory of shared programs
+    site: string        # the directory of this program
+    jobs: int           # programs that run at the same time
+    max_programs: int
+
+class Store:
+    dir: string
+    left: int           # how many more programs may be saved
+    mu: Mutex
+
+def env(name: string, fallback: string) -> string:
+    match os_getenv(name):
+        case Some(v):
+            return v
+        case None:
+            return fallback
+
+def env_int(name: string, fallback: int) -> int:
+    match str_to_int(env(name, "")):
+        case Some(n):
+            return n
+        case None:
+            return fallback
+
+# ---------- running programs ----------
+
+# One container for each program. It has no network, no capabilities, and a
+# file system that is read-only but for a small /tmp. run.sh in it limits the
+# time and the output, and `timeout` ends the container also if the program
+# left other processes behind.
+def container(image: string) -> List[string]:
+    return [
+        "docker", "run", "--rm", "-i", "--init", "--pull=never",
+        "--network=none", "--read-only", "--tmpfs=/tmp:rw,exec,nosuid,nodev,size=64m,mode=1777",
+        "--user=65534:65534", "--cap-drop=ALL", "--security-opt=no-new-privileges",
+        "--memory=512m", "--memory-swap=512m", "--cpus=1", "--pids-limit=128",
+        "--workdir=/tmp", "--env=HOME=/tmp", "--env=RW_WORKERS=2",
+        "--entrypoint=/usr/bin/timeout", image, "-s", "KILL", "40", "/bin/bash", "-c",
+    ]
+
+def failure(status: int, message: string) -> Response:
+    return json(status, js.object().set("error", js.from_str(message)).dump() + "\n")
+
+# The code in the body of a request, {"code": "..."}.
+def code_of(req: Request) -> Result[string, string]:
+    # Other sites can send forms and plain text from a browser, but not this.
+    if not str_starts_with(web.header(req, "Content-Type"), "application/json"):
+        return Err("the body must be application/json")
+    match js.parse(req.body):
+        case Ok(v):
+            code = unwrap_or(v.get("code"), js.null())
+            if code.kind != "string":
+                return Err("code is missing")
+            if len(code.s) > MAX_CODE:
+                return Err(f"the program is longer than {MAX_CODE} bytes")
+            return Ok(code.s)
+        case Err(e):
+            return Err("the body is not JSON: " + e)
+
+# run.sh first prints `compile` if the program does not compile, or `run`.
+def result_of(out: process.Output) -> Response:
+    compiled = str_starts_with(out.stdout, "run\n")
+    if not compiled and not str_starts_with(out.stdout, "compile\n"):
+        return failure(500, "the program could not be started")
+    return json(200, js.object()
+        .set("stage", js.from_str("run" if compiled else "compile"))
+        .set("status", js.from_int(out.status))
+        .set("timeout", js.from_bool(out.status == 137))
+        .set("stdout", js.from_str(out.stdout[str_find(out.stdout, "\n") + 1:]))
+        .set("stderr", js.from_str(out.stderr)).dump() + "\n")
+
+def runner(c: Config, script: string) -> Callable[[Request], Response]:
+    slots: Channel[bool] = chan_new(c.jobs)
+    def run(req: Request) -> Response:
+        match code_of(req):
+            case Err(e):
+                return failure(400, e)
+            case Ok(code):
+                select:
+                    case chan_send(slots, true):
+                        pass
+                    case timeout(JOB_WAIT_MS):
+                        return failure(503, "too many programs are running; try again")
+                out = process.run(list_push(container(c.image), script), code)
+                chan_recv(slots)
+                match out:
+                    case Some(o):
+                        return result_of(o)
+                    case None:
+                        return failure(500, "docker could not be started")
+    return run
+
+# ---------- sharing ----------
+
+def new_id() -> string:
+    fd = open("/dev/urandom", "r")
+    id = ""
+    while len(id) < ID_LENGTH:
+        b = read(fd, 1)
+        if len(b) == 0:
+            panic("cannot read /dev/urandom")
+        # Skip what would make the first characters more likely.
+        n = int(b[0])
+        if n < 256 / len(ID_CHARS) * len(ID_CHARS):
+            id += ID_CHARS[n % len(ID_CHARS)]
+    close(fd)
+    return id
+
+def is_id(s: string) -> bool:
+    if len(s) != ID_LENGTH:
+        return false
+    for i in range(len(s)):
+        if s[i] not in ID_CHARS:
+            return false
+    return true
+
+def sharer(s: Store) -> Callable[[Request], Response]:
+    def share(req: Request) -> Response:
+        match code_of(req):
+            case Err(e):
+                return failure(400, e)
+            case Ok(code):
+                with s.mu:
+                    if s.left <= 0:
+                        return failure(507, "there is no room for more programs")
+                    s.left -= 1
+                id = new_id()
+                file = path.join(s.dir, id + ".rw")
+                # Under its name only when it is complete.
+                if not fs.write_file(file + ".tmp", code) or not fs.rename(file + ".tmp", file):
+                    return failure(500, "the program could not be saved")
+                return json(201, js.object().set("id", js.from_str(id)).dump() + "\n")
+    return share
+
+def loader(s: Store) -> Callable[[Request], Response]:
+    def load(req: Request) -> Response:
+        id = param(req, "id")
+        if is_id(id):
+            match fs.read_file(path.join(s.dir, id + ".rw")):
+                case Some(code):
+                    return json(200, js.object().set("code", js.from_str(code)).dump() + "\n")
+                case None:
+                    pass
+        return failure(404, "there is no such program")
+    return load
+
+# ---------- the server ----------
+
+def secure(req: Request, res: Response) -> Response:
+    web.set_header(res, "Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'")
+    web.set_header(res, "X-Content-Type-Options", "nosniff")
+    return web.set_header(res, "Referrer-Policy", "no-referrer")
+
+def file_of(c: Config, name: string) -> string:
+    match fs.read_file(path.join(c.site, name)):
+        case Some(s):
+            return s
+        case None:
+            panic("cannot read " + path.join(c.site, name))
+
+def main() -> int:
+    c = Config(env_int("PLAYGROUND_PORT", 8080), env("PLAYGROUND_IMAGE", "ghcr.io/rwlang-org/rw"),
+        env("PLAYGROUND_DATA", "data"), env("PLAYGROUND_SITE", "."),
+        env_int("PLAYGROUND_JOBS", 4), env_int("PLAYGROUND_MAX_PROGRAMS", 100000))
+    if not fs.mkdir_all(c.data):
+        print("cannot make " + c.data + ": " + error_message(last_error()))
+        return 1
+    store = Store(c.data, c.max_programs - len(fs.read_dir(c.data)), mutex_new())
+    page = file_of(c, "index.html")
+    app = web.new_app()
+    web.get(app, "/", lambda req: html(200, page))
+    web.get(app, "/p/:id", lambda req: html(200, page))
+    web.post(app, "/api/run", runner(c, file_of(c, "run.sh")))
+    web.post(app, "/api/programs", sharer(store))
+    web.get(app, "/api/programs/:id", loader(store))
+    web.static(app, "/static", path.join(c.site, "static"))
+    web.after(app, secure)
+    return web.serve(app, c.port)

@@ -15,6 +15,8 @@ on:
       - .github/workflows/docker.yml
       - Dockerfile
       - .dockerignore
+      - playground/**
+      - tests/test_playground.py
 
 permissions:
   contents: read
@@ -44,6 +46,16 @@ jobs:
           docker run --rm rw:test --version
           docker run --rm -v "$PWD/examples:/work:ro" rw:test run json_basic.rw | diff - examples/json_basic.rw.expected
           docker run --rm --user 1234:1234 -v "$PWD/examples:/work:ro" rw:test run hello.rw
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: inputs.tag == ''
+      - name: Playground
+        if: inputs.tag == ''
+        env:
+          PLAYGROUND_TEST_IMAGE: rw:test
+        run: |
+          sudo apt-get update && sudo apt-get install -y libgc-dev
+          make -s -C runtime
+          uv run --frozen --extra dev pytest -q tests/test_playground.py
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         if: inputs.tag != ''
         with:
