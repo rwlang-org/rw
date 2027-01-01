@@ -580,7 +580,7 @@ class IRGen:
     def _emit_bodies(self, functions: List[FuncKey]) -> None:
         for key in functions:
             node = self.sema.functions[key].node
-            if node.extern_symbol is None:
+            if not node.declared_only:
                 self._emit_function(key, node)
         # Closure bodies (spec 71), including closures created inside them.
         while self._pending_closures:
@@ -635,6 +635,10 @@ class IRGen:
                 fn.args[i].add_attribute(ext(pt))
         # No attribute on the result: AAPCS64 (Linux arm64) leaves the upper
         # bits of a narrow result unspecified, so the caller must extend it.
+        # Other ABIs let a caller in C rely on them, so a function of ours
+        # does extend it (spec 130).
+        if sig.node.exported and ext(sig.return_type):
+            fn.return_value.add_attribute(ext(sig.return_type))
         return fn
 
     # ---------- C main shim ----------

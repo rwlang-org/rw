@@ -38,6 +38,9 @@ pub def f[T: Ord + m.Show](a: int, *rest: List[T]) -> Option[T]:
 # Of the next one.
 extern "c" def puts(s: ptr[u8]) -> i32 as "puts"
 
+extern "c" def on_tick() -> void:
+    return
+
 ---
 
 (module
@@ -82,7 +85,14 @@ extern "c" def puts(s: ptr[u8]) -> i32 as "puts"
           (type_arguments
             (type_identifier)))))
     (type_identifier)
-    (string)))
+    (string))
+  (extern_function
+    (string)
+    (identifier)
+    (parameters)
+    (primitive_type)
+    (block
+      (return_statement))))
 
 ==================
 types

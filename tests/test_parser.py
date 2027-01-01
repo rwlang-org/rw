@@ -747,7 +747,8 @@ def test_parse_extern_declarations():
 
 @pytest.mark.parametrize("src, msg", [
     ('extern "rust" def f() -> void\n', 'unsupported ABI "rust"'),
-    ('extern "c" def f() -> void:\n    pass\n', "an extern function has no body"),
+    ('extern "c" def f[T](x: T) -> void:\n    pass\n', "an extern function cannot have type parameters"),
+    ('extern "c" def f() -> void: pass\n', "expected"),
     ('extern "c" def f(x: int = 1) -> void\n', "cannot have default values"),
 ])
 def test_extern_parse_errors(src, msg):
