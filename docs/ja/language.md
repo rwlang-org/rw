@@ -67,8 +67,8 @@ def main() -> int:
 
 | コマンド | 説明 |
 |---|---|
-| `rwc build FILE [-o OUT] [-O N] [-g] [--unchecked] [-W no-RULE] [--warn-as-error] [-l LIB] [-L DIR]` | 実行ファイルを作る。`-o` を省略すると `FILE` から拡張子を除いたパス。`-l` / `-L` で C ライブラリをリンクする（[4.16](#416-c-の呼び出しextern-c)）。`-g` を付けると lldb と gdb 用のデバッグ情報を入れ、既定のレベルを `-O0` にする（[spec 120](../specs/120-debug-information.md)） |
-| `rwc run FILE [-O N] [--unchecked] [-W no-RULE] [--warn-as-error] [-l LIB] [-L DIR]` | 一時ディレクトリでビルドして実行し、その終了ステータスを返す。プログラムへ引数は渡せない |
+| `rwc build FILE [-o OUT] [-O N] [-g] [--incremental] [--unchecked] [-W no-RULE] [--warn-as-error] [-l LIB] [-L DIR]` | 実行ファイルを作る。`-o` を省略すると `FILE` から拡張子を除いたパス。`-l` / `-L` で C ライブラリをリンクする（[4.16](#416-c-の呼び出しextern-c)）。`-g` を付けると lldb と gdb 用のデバッグ情報を入れ、既定のレベルを `-O0` にする（[spec 120](../specs/120-debug-information.md)） |
+| `rwc run FILE [-O N] [--incremental] [--unchecked] [-W no-RULE] [--warn-as-error] [-l LIB] [-L DIR]` | 一時ディレクトリでビルドして実行し、その終了ステータスを返す。プログラムへ引数は渡せない |
 | `rwc check [-q] [-W no-RULE] [--warn-as-error] PATH...` | 型検査だけを行う。IR 生成もリンクもしない。ディレクトリを渡すと、その下のすべての `.rw` ファイルが対象になる。`main` のないファイルはライブラリとして検査する。ディレクトリのモジュール（[7.3](#73-複数ファイルのモジュール)）のファイルはまとめて検査する。成功したファイルごとに `FILE: ok` を表示（`-q` で抑止）。1 つでも失敗すれば終了ステータス 1 |
 | `rwc lint [-W no-RULE] PATH...` | 型検査に加えて、間違いの可能性が高い箇所を報告する。下の警告のほか、使っていない import と関数、実行されないコード、別の名前を隠す変数を見つける。`--rules` でルールの一覧を表示する。1 つでも見つかれば終了ステータス 1（[spec 119](../specs/119-rwc-lint.md)） |
 | `rwc fmt [--check] PATH...` | ファイルと、ディレクトリ内の `.rw` ファイルをその場で整形する。`--check` は書き込まずに差分を表示し、整形されていないファイルがあれば終了ステータス 1 を返す。`-` は標準入力を整形して標準出力に書く（[spec 104](../specs/104-rwc-fmt.md)） |
@@ -89,6 +89,10 @@ def main() -> int:
 - `-O N`（`-O0` ～ `-O3`）: clang に渡す LLVM の最適化レベル。省略時は
   環境変数 `RW_OPT_LEVEL`、それもなければ 2 です。範囲外の値はエラーです。
   `build` と `run` だけが受け付けます。
+- `--incremental`: 変更の影響を受けるモジュールだけをコンパイルし、残りは
+  `~/.cache/rw/build` のキャッシュを使います。モジュールをまたぐインライン展開は
+  行われません（[spec 126](../specs/126-incremental-builds.md)）。`build` と `run` が
+  受け付けます。`watch` は常にこの方法でビルドします。
 - `--unchecked`: 整数除算の実行時チェック（[9.2](#92-実行時チェック)）を
   省きます。`build`、`run`、`emit-ir` が受け付けます。
 - `-W no-RULE` / `-W RULE`: 警告ルールを無効化、または再び有効化します。
@@ -119,6 +123,7 @@ C ランタイム `runtime/librw.a` がなければ、初回のビルド時に `
 |---|---|---|
 | `NO_COLOR` | コンパイラ | 何か設定すると、エラーと警告に色を付けない |
 | `RW_OPT_LEVEL` | コンパイラ | `-O` を省略したときの最適化レベル（0–3、既定 2） |
+| `RW_INCREMENTAL` | コンパイラ | `1` にすると、`--incremental` を付けなくても常に差分だけをビルドする |
 | `RW_STDLIB` | コンパイラ | 標準ライブラリのディレクトリ（既定はリポジトリの `stdlib/`） |
 | `RW_GC_PREFIX` | コンパイラ（`scripts/gc-prefix.sh`） | Boehm GC のインストール先。pkg-config や brew による探索より優先 |
 | `RW_WORKERS` | 実行時 | ファイバーを実行するワーカースレッド数（1–64、既定は CPU 数） |
@@ -2475,4 +2480,4 @@ def test_add() -> void:
 | I/O とネットワーク | [12](../specs/12-netpoller-tcp.md), [15](../specs/15-file-io.md), [16](../specs/16-async-file-io.md), [25](../specs/25-blocking-fd-offload.md), [50](../specs/50-dial-listen-open.md), [51](../specs/51-io-errors.md), [52](../specs/52-write-all.md), [53](../specs/53-io-timeouts.md), [56](../specs/56-socket-options.md), [69](../specs/69-udp.md) |
 | OS・プロセス・ファイルシステム | [40](../specs/40-os-api.md), [43](../specs/43-random.md), [57](../specs/57-signals-graceful-shutdown.md), [59](../specs/59-fs-path.md), [61](../specs/61-process.md) |
 | 標準ライブラリ・Web | [58](../specs/58-json.md), [60](../specs/60-log.md), [62](../specs/62-url-web-requests.md), [63](../specs/63-web-static-middleware.md), [64](../specs/64-web-keepalive.md), [65](../specs/65-web-chunked-requests.md), [66](../specs/66-template.md), [111](../specs/111-text-and-utf8.md) |
-| ツールとランタイム | [48](../specs/48-rwc-check.md), [49](../specs/49-did-you-mean.md), [67](../specs/67-garbage-collection.md), [113](../specs/113-values-and-sharing.md), [114](../specs/114-wasm-plan.md), [68](../specs/68-rwc-test.md), [70](../specs/70-optimization-levels.md), [84](../specs/84-multiple-errors.md), [104](../specs/104-rwc-fmt.md), [118](../specs/118-diagnostic-labels.md), [119](../specs/119-rwc-lint.md), [120](../specs/120-debug-information.md), [121](../specs/121-language-server.md), [122](../specs/122-tree-sitter.md), [123](../specs/123-vscode.md), [124](../specs/124-repl.md), [125](../specs/125-rwc-doc.md) |
+| ツールとランタイム | [48](../specs/48-rwc-check.md), [49](../specs/49-did-you-mean.md), [67](../specs/67-garbage-collection.md), [113](../specs/113-values-and-sharing.md), [114](../specs/114-wasm-plan.md), [68](../specs/68-rwc-test.md), [70](../specs/70-optimization-levels.md), [84](../specs/84-multiple-errors.md), [104](../specs/104-rwc-fmt.md), [118](../specs/118-diagnostic-labels.md), [119](../specs/119-rwc-lint.md), [120](../specs/120-debug-information.md), [121](../specs/121-language-server.md), [122](../specs/122-tree-sitter.md), [123](../specs/123-vscode.md), [124](../specs/124-repl.md), [125](../specs/125-rwc-doc.md), [126](../specs/126-incremental-builds.md) |

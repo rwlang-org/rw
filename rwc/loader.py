@@ -68,6 +68,9 @@ class LoadedProgram:
     paths: Dict[str, str] = field(default_factory=dict)
     # The files of each directory module, by the path of the directory.
     files: Dict[str, List[str]] = field(default_factory=dict)
+    # The source of each module, by its key or None for the root: one text, or
+    # one for each file of a directory module.
+    texts: Dict[Optional[str], List[str]] = field(default_factory=dict)
 
     def locate(self, path: str, line: int) -> Tuple[str, int]:
         """The file and the line in it that `line` of the module at `path` is."""
@@ -133,9 +136,10 @@ def directory_module_of(file: Path, sources: Optional[Sources] = None) -> Option
     return file.parent
 
 
-def _load_directory(files: List[Path], sources: Optional[Sources] = None) -> A.Module:
+def _load_directory(files: List[Path], texts: List[str]) -> A.Module:
     """Parse the files of a directory module into one (spec 117)."""
-    parts = [_parse_module(read_source(path, sources), str(path), line_base(i)) for i, path in enumerate(files)]
+    parts = [_parse_module(text, str(path), line_base(i))
+             for i, (path, text) in enumerate(zip(files, texts, strict=True))]
     return merge_modules(parts, sealed=True)
 
 
@@ -231,6 +235,7 @@ def load_program(root_source: str, root_filename: str, sources: Optional[Sources
 
     program = LoadedProgram(root=root, root_name=root_name)
     program.paths[root_name] = root_filename
+    program.texts[None] = [root_source]
     if root_files is not None:
         program.files[root_filename] = root_files
 
@@ -301,9 +306,11 @@ def load_program(root_source: str, root_filename: str, sources: Optional[Sources
             files = module_files(path)
             if files:
                 program.files[str(path)] = [str(f) for f in files]
-                target = _load_directory(files, sources)
+                texts = [read_source(f, sources) for f in files]
+                target = _load_directory(files, texts)
             else:
-                target = _parse_module(read_source(path, sources), str(path))
+                texts = [read_source(path, sources)]
+                target = _parse_module(texts[0], str(path))
                 # `rwc test` imports the test files, whose tests need no `pub`.
                 target.sealed = bool(target.public) and not is_test_file(path)
 
@@ -317,6 +324,7 @@ def load_program(root_source: str, root_filename: str, sources: Optional[Sources
             key = imp.module = keys[path.resolve()] = key_for(written, pkg)
             program.modules[key] = target
             program.paths[key] = str(path)
+            program.texts[key] = texts
             visit(target, pkg, str(path), stack + [key])
 
     with program.locating_errors():

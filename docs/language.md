@@ -70,8 +70,8 @@ are no mutable global variables.
 
 | Command | Description |
 |---|---|
-| `rwc build FILE [-o OUT] [-O N] [-g] [--unchecked] [-W no-RULE] [--warn-as-error] [-l LIB] [-L DIR]` | Build an executable. Without `-o`, the output is `FILE` with its extension removed. `-l` / `-L` link C libraries ([4.16](#416-calling-c-extern-c)). `-g` adds debug information for lldb and gdb, and makes `-O0` the default ([spec 120](specs/120-debug-information.md)) |
-| `rwc run FILE [-O N] [--unchecked] [-W no-RULE] [--warn-as-error] [-l LIB] [-L DIR]` | Build in a temporary directory, run it, and return its exit status. No arguments can be passed to the program |
+| `rwc build FILE [-o OUT] [-O N] [-g] [--incremental] [--unchecked] [-W no-RULE] [--warn-as-error] [-l LIB] [-L DIR]` | Build an executable. Without `-o`, the output is `FILE` with its extension removed. `-l` / `-L` link C libraries ([4.16](#416-calling-c-extern-c)). `-g` adds debug information for lldb and gdb, and makes `-O0` the default ([spec 120](specs/120-debug-information.md)) |
+| `rwc run FILE [-O N] [--incremental] [--unchecked] [-W no-RULE] [--warn-as-error] [-l LIB] [-L DIR]` | Build in a temporary directory, run it, and return its exit status. No arguments can be passed to the program |
 | `rwc check [-q] [-W no-RULE] [--warn-as-error] PATH...` | Type-check only; no IR generation or linking. A directory stands for every `.rw` file under it. A file without `main` is checked as a library, and the files of a directory module ([7.3](#73-modules-of-several-files)) together. Prints `FILE: ok` for each file that passes (`-q` suppresses it). Exit status 1 if any file fails |
 | `rwc lint [-W no-RULE] PATH...` | Type-check, and report likely mistakes: the warnings below, unused imports and functions, code that can never run, and names that hide others. `--rules` lists the rules. Exit status 1 if anything is found ([spec 119](specs/119-rwc-lint.md)) |
 | `rwc fmt [--check] PATH...` | Format files, and the `.rw` files in directories, in place. `--check` writes nothing, prints a diff, and exits with status 1 if a file is not formatted. `-` formats standard input to standard output ([spec 104](specs/104-rwc-fmt.md)) |
@@ -93,6 +93,10 @@ Options:
   Without it, the level comes from the environment variable `RW_OPT_LEVEL`,
   and otherwise defaults to 2. Out-of-range values are an error. Only `build`
   and `run` accept it.
+- `--incremental`: compile only the modules that a change affects, and take the
+  others from the cache in `~/.cache/rw/build`. Functions are then not inlined
+  across modules ([spec 126](specs/126-incremental-builds.md)). `build` and `run`
+  accept it; `watch` always does this.
 - `--unchecked`: omit the run-time checks for integer division
   ([9.2](#92-run-time-checks)). `build`, `run`, and `emit-ir` accept it.
 - `-W no-RULE` / `-W RULE`: turn a warning rule off or back on. The rules
@@ -125,6 +129,7 @@ Details: [spec 48](specs/48-rwc-check.md), [spec 49](specs/49-did-you-mean.md),
 |---|---|---|
 | `NO_COLOR` | compiler | If set to anything, errors and warnings have no colors |
 | `RW_OPT_LEVEL` | compiler | Optimization level when `-O` is omitted (0–3, default 2) |
+| `RW_INCREMENTAL` | compiler | `1` makes every build incremental, as with `--incremental` |
 | `RW_STDLIB` | compiler | Standard library directory (default: the repository's `stdlib/`) |
 | `RW_GC_PREFIX` | compiler (`scripts/gc-prefix.sh`) | Install prefix of the Boehm GC; overrides the pkg-config / brew search |
 | `RW_WORKERS` | run time | Number of worker threads that run fibers (1–64, default: CPU count) |
@@ -2521,4 +2526,4 @@ inference, no `for`, and so on).
 | I/O and networking | [12](specs/12-netpoller-tcp.md), [15](specs/15-file-io.md), [16](specs/16-async-file-io.md), [25](specs/25-blocking-fd-offload.md), [50](specs/50-dial-listen-open.md), [51](specs/51-io-errors.md), [52](specs/52-write-all.md), [53](specs/53-io-timeouts.md), [56](specs/56-socket-options.md), [69](specs/69-udp.md) |
 | OS, processes, file system | [40](specs/40-os-api.md), [43](specs/43-random.md), [57](specs/57-signals-graceful-shutdown.md), [59](specs/59-fs-path.md), [61](specs/61-process.md) |
 | Standard library and web | [58](specs/58-json.md), [60](specs/60-log.md), [62](specs/62-url-web-requests.md), [63](specs/63-web-static-middleware.md), [64](specs/64-web-keepalive.md), [65](specs/65-web-chunked-requests.md), [66](specs/66-template.md), [111](specs/111-text-and-utf8.md) |
-| Tools and runtime | [48](specs/48-rwc-check.md), [49](specs/49-did-you-mean.md), [67](specs/67-garbage-collection.md), [113](specs/113-values-and-sharing.md), [114](specs/114-wasm-plan.md), [68](specs/68-rwc-test.md), [70](specs/70-optimization-levels.md), [84](specs/84-multiple-errors.md), [104](specs/104-rwc-fmt.md), [118](specs/118-diagnostic-labels.md), [119](specs/119-rwc-lint.md), [120](specs/120-debug-information.md), [121](specs/121-language-server.md), [122](specs/122-tree-sitter.md), [123](specs/123-vscode.md), [124](specs/124-repl.md), [125](specs/125-rwc-doc.md) |
+| Tools and runtime | [48](specs/48-rwc-check.md), [49](specs/49-did-you-mean.md), [67](specs/67-garbage-collection.md), [113](specs/113-values-and-sharing.md), [114](specs/114-wasm-plan.md), [68](specs/68-rwc-test.md), [70](specs/70-optimization-levels.md), [84](specs/84-multiple-errors.md), [104](specs/104-rwc-fmt.md), [118](specs/118-diagnostic-labels.md), [119](specs/119-rwc-lint.md), [120](specs/120-debug-information.md), [121](specs/121-language-server.md), [122](specs/122-tree-sitter.md), [123](specs/123-vscode.md), [124](specs/124-repl.md), [125](specs/125-rwc-doc.md), [126](specs/126-incremental-builds.md) |

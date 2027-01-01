@@ -86,7 +86,7 @@ def cmd_build(args: argparse.Namespace) -> int:
     try:
         compile_source(source, filename=str(src_path), output=out_path, debug=args.debug,
                        checked=not args.unchecked, opt_level=args.opt, warnings=_warning_policy(args),
-                       link_libs=args.libs, link_dirs=args.lib_dirs)
+                       link_libs=args.libs, link_dirs=args.lib_dirs, incremental=args.incremental or None)
     except CompileError as e:
         _report(e, source, src_path)
         return 1
@@ -103,7 +103,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         try:
             compile_source(source, filename=str(src_path), output=out,
                            checked=not args.unchecked, opt_level=args.opt, warnings=_warning_policy(args),
-                           link_libs=args.libs, link_dirs=args.lib_dirs)
+                           link_libs=args.libs, link_dirs=args.lib_dirs, incremental=args.incremental or None)
         except CompileError as e:
             _report(e, source, src_path)
             return 1
@@ -391,6 +391,8 @@ def main(argv: Optional[list[str]] = None) -> int:
                          help=opt_help)
     p_build.add_argument("-g", dest="debug", action="store_true",
                          help="add debug information for lldb and gdb; the default level is then -O0 (spec 120)")
+    incremental_help = "compile only the modules that changed, and keep the rest for the next time (spec 126)"
+    p_build.add_argument("--incremental", action="store_true", help=incremental_help)
     _add_warning_args(p_build)
     _add_link_args(p_build)
     p_build.set_defaults(func=cmd_build)
@@ -400,6 +402,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_run.add_argument("--unchecked", action="store_true", help=unchecked_help)
     p_run.add_argument("-O", dest="opt", type=int, choices=range(4), default=None, metavar="LEVEL",
                        help=opt_help)
+    p_run.add_argument("--incremental", action="store_true", help=incremental_help)
     _add_warning_args(p_run)
     _add_link_args(p_run)
     p_run.set_defaults(func=cmd_run)

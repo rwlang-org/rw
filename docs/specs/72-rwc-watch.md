@@ -20,6 +20,8 @@ It is the edit, rebuild, rerun loop for servers and small programs.
   check. A change is an edited, added, or removed file. Imports resolve
   to that directory or to the stdlib, so this covers every module of the
   program, including ones that do not exist yet.
+- Only the modules that a change affects are compiled again
+  ([spec 126](126-incremental-builds.md)).
 - On a change it stops the program and builds and starts it again. Stopping
   sends `SIGTERM` to the program's process group (the program runs in its
   own session, so whatever it spawned is stopped too), and `SIGKILL` if it

@@ -15,7 +15,7 @@ import re
 from contextlib import contextmanager
 from dataclasses import dataclass, field, fields, is_dataclass, replace
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Set, Tuple, Union, get_args
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Set, Tuple, Union, get_args
 
 from . import ast_nodes as A
 from . import types as T
@@ -507,8 +507,12 @@ class _PhaseFailed(Exception):
 
 class Sema:
     def __init__(self, program: LoadedProgram, filename: str, require_main: bool = True,
-                 cell: Optional[Cell] = None) -> None:
+                 cell: Optional[Cell] = None,
+                 checked_before: Optional[Mapping[Optional[str], List[Diagnostic]]] = None) -> None:
         self.program = program
+        # Modules whose function bodies need no check, and the warnings that
+        # checking them gave (spec 126).
+        self._checked_before = checked_before or {}
         self._cell = cell
         self._require_main = require_main
         self.filename = filename
@@ -1147,6 +1151,9 @@ class Sema:
                 self._record(e)
                 continue   # its functions would only report the missing names
             from_envs[mod_name] = self._from_env
+            if mod_name in self._checked_before:
+                self.result.warnings += self._checked_before[mod_name]
+                continue
             defaults = [m for t in mod.traits for m in t.methods if m.name.split(".", 1)[1] not in t.required]
             for fn in mod.functions + defaults:
                 with self._recovering():
@@ -2308,6 +2315,7 @@ class Sema:
     def _check_func(self, fn: A.FuncDef) -> None:
         if fn.extern_symbol is not None:
             return
+        self._closure_counter = 0   # so that their names do not depend on other functions
         self._reject_nested_defer(fn.body, True)
         sig = self.result.functions[(self.current_module, fn.name)]
         # Local scope: param name -> Type. New scopes are pushed for if/while bodies,
@@ -4600,8 +4608,9 @@ def analyze(module: A.Module, filename: str = "<input>") -> SemaResult:
 
 
 def analyze_program(program: LoadedProgram, filename: str = "<input>", require_main: bool = True,
-                    cell: Optional[Cell] = None) -> SemaResult:
+                    cell: Optional[Cell] = None,
+                    checked_before: Optional[Mapping[Optional[str], List[Diagnostic]]] = None) -> SemaResult:
     with deep_recursion(lambda: too_deep(filename)), program.locating_errors():
-        result = Sema(program, filename, require_main, cell).analyze()
+        result = Sema(program, filename, require_main, cell, checked_before).analyze()
     result.warnings = [program.relocate(w) for w in result.warnings]
     return result
