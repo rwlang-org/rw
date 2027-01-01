@@ -2367,7 +2367,7 @@ def main() -> int:
     c = dial("tls://www.example.com:443")             # trusts the system's certificates
     d = dial("tls://localhost:8443?ca=ca.pem")        # trusts those in the file
     ln = listen("tls://:8443?cert=cert.pem&key=key.pem")
-    print(c, d, ln)
+    print(f"{c} {d} {ln}")
     return 0
 ```
 

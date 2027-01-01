@@ -2325,7 +2325,7 @@ def main() -> int:
     c = dial("tls://www.example.com:443")             # システムの証明書を信頼する
     d = dial("tls://localhost:8443?ca=ca.pem")        # ファイルの証明書を信頼する
     ln = listen("tls://:8443?cert=cert.pem&key=key.pem")
-    print(c, d, ln)
+    print(f"{c} {d} {ln}")
     return 0
 ```
 
