@@ -17,7 +17,7 @@ It needs clang, lld, and QEMU (`sudo apt install clang lld qemu-system-arm`, or
 rwc build --freestanding --target aarch64-unknown-none kernel.rw -o kernel.o
 clang --target=aarch64-unknown-none -c boot-aarch64.S -o boot.o
 ld.lld -T kernel.ld boot.o kernel.o -o kernel.elf
-qemu-system-aarch64 -M virt -cpu cortex-a53 -m 128M -nographic -kernel kernel.elf
+qemu-system-aarch64 -M virt -cpu cortex-a53 -m 128M -nographic -nic none -kernel kernel.elf
 ```
 
 ```

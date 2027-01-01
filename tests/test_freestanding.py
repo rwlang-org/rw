@@ -161,8 +161,9 @@ def _boot(tmp_path: Path, source: str) -> str:
                    cwd=tmp_path)
     subprocess.run([lld, "-T", KERNEL / "kernel.ld", "boot.o", "kernel.o", "-o", "kernel.elf"], check=True,
                    cwd=tmp_path)
-    r = subprocess.run([qemu, "-M", "virt", "-cpu", "cortex-a53", "-m", "128M", "-nographic", "-kernel", "kernel.elf"],
-                       cwd=tmp_path, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+    r = subprocess.run([qemu, "-M", "virt", "-cpu", "cortex-a53", "-m", "128M", "-nographic", "-nic", "none",
+                        "-kernel", "kernel.elf"], cwd=tmp_path, capture_output=True, text=True, timeout=60,
+                       stdin=subprocess.DEVNULL)
     assert r.returncode == 0, r.stderr
     return r.stdout.replace("\r", "")
 
