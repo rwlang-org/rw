@@ -18,6 +18,7 @@ import argparse
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -31,9 +32,17 @@ COMPILE = [HERE / "fib.rw", REPO / "examples" / "web_app.rw"]
 
 
 def timed(cmd: list[str], cwd: Path) -> float:
+    # Not `timeout=`: with it, Python looks for the end only every 50 ms.
     start = time.perf_counter()
-    subprocess.run(cmd, cwd=cwd, check=True, stdout=subprocess.DEVNULL, timeout=120)
-    return time.perf_counter() - start
+    with subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.DEVNULL) as proc:
+        limit = threading.Timer(120, proc.kill)
+        limit.start()
+        status = proc.wait()
+        took = time.perf_counter() - start
+        limit.cancel()
+    if status != 0:
+        raise subprocess.CalledProcessError(status, cmd)
+    return took
 
 
 def rwc(*args: object) -> list[str]:

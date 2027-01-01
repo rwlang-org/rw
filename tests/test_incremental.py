@@ -308,6 +308,7 @@ def test_command_line(project):
     assert r.stdout == "41\n13\n107\n"
     assert len(list(project.cache.glob("*.o"))) == 4
     env = {**os.environ, "RW_INCREMENTAL": "1"}
-    r = subprocess.run([*rwc, "build", "-O0", main, "-o", str(project.exe)], cwd=REPO, env=env)
+    other = "-O1"   # neither the default nor the level that CI sets
+    r = subprocess.run([*rwc, "build", other, main, "-o", str(project.exe)], cwd=REPO, env=env)
     assert r.returncode == 0 and project.run().stdout == "41\n13\n107\n"
     assert len(list(project.cache.glob("*.o"))) == 8
