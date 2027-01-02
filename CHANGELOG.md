@@ -1,5 +1,9 @@
 # Changelog
 
+## [v0.1.3](https://github.com/rwlang-org/rw/compare/v0.1.2...v0.1.3) - 2027-01-02
+
+- test: make the reader overlap in test_rwlock certain by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/351
+
 ## [v0.1.2](https://github.com/rwlang-org/rw/compare/v0.1.1...v0.1.2) - 2027-01-01
 
 - **Types**: generic functions, records and enums, traits, variadic parameters, and `match` as a value.
