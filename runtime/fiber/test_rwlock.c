@@ -2,8 +2,8 @@
  * RWLock and CondVar test (spec 76).
  *
  * RWLock: writers update two counters with a yield in between; readers
- * check they are equal and that no writer is inside. Several readers must
- * be inside at once at some point.
+ * check they are equal and that no writer is inside. Then two readers
+ * each hold the lock until the other one is inside too.
  *
  * CondVar: producers and consumers share a bounded buffer guarded by a
  * Mutex and two CondVars; the main thread (not a fiber) waits on a third
@@ -26,7 +26,7 @@
 
 static rw_rwlock *g_rw;
 static int64_t g_a, g_b;
-static atomic_int g_writing, g_reading, g_max_reading;
+static atomic_int g_writing, g_reading, g_met;
 
 static int64_t writer(void *arg) {
     (void)arg;
@@ -47,9 +47,7 @@ static int64_t reader(void *arg) {
     (void)arg;
     for (int i = 0; i < ITERS; i++) {
         rw_rwlock_lock_read(g_rw);
-        int now = atomic_fetch_add(&g_reading, 1) + 1;
-        int prev = atomic_load(&g_max_reading);
-        while (now > prev && !atomic_compare_exchange_weak(&g_max_reading, &prev, now)) {}
+        atomic_fetch_add(&g_reading, 1);
         assert(atomic_load(&g_writing) == 0);
         assert(g_a == g_b);
         if (i % 3 == 0) rw_sched_yield();
@@ -57,6 +55,17 @@ static int64_t reader(void *arg) {
         atomic_fetch_sub(&g_reading, 1);
         rw_rwlock_unlock_read(g_rw);
     }
+    return 0;
+}
+
+/* Never returns if the lock lets in only one reader at a time. The fibers
+ * above cannot show this: each may finish before the next one is spawned. */
+static int64_t meeting_reader(void *arg) {
+    (void)arg;
+    rw_rwlock_lock_read(g_rw);
+    atomic_fetch_add(&g_met, 1);
+    while (atomic_load(&g_met) < 2) rw_sched_yield();
+    rw_rwlock_unlock_read(g_rw);
     return 0;
 }
 
@@ -116,7 +125,10 @@ int main(void) {
     for (int i = 0; i < n; i++) rw_sched_join_i64(hs[i]);
     assert(n == WRITERS + READERS);
     assert(g_a == WRITERS * ITERS && g_b == g_a);
-    assert(atomic_load(&g_max_reading) > 1);
+    rw_fiber_handle *r1 = rw_sched_spawn_i64(meeting_reader, NULL);
+    rw_fiber_handle *r2 = rw_sched_spawn_i64(meeting_reader, NULL);
+    rw_sched_join_i64(r1);
+    rw_sched_join_i64(r2);
     rw_rwlock_lock_write(g_rw);        /* the main thread can take it too */
     rw_rwlock_unlock_write(g_rw);
     rw_rwlock_lock_read(g_rw);
@@ -138,6 +150,6 @@ int main(void) {
     assert(g_sum == total * (total + 1) / 2);
 
     rw_sched_shutdown();
-    printf("test_rwlock: OK (max readers %d, sum %" PRId64 ")\n", atomic_load(&g_max_reading), g_sum);
+    printf("test_rwlock: OK (sum %" PRId64 ")\n", g_sum);
     return 0;
 }
