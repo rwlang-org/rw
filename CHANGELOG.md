@@ -1,5 +1,61 @@
 # Changelog
 
+## [v0.1.2](https://github.com/rwlang-org/rw/compare/v0.1.1...v0.1.2) - 2027-01-01
+
+- **Types**: generic functions, records and enums, traits, variadic parameters, and `match` as a value.
+- **Modules and packages**: `rw.toml`, dependencies from git with `rw.lock`, a namespace for each package, modules of several files, and `pub`.
+- **Tools**: `rwc fmt`, `rwc lint`, `rwc doc`, `rwc repl`, `rwc lsp`, incremental builds, debug information for lldb and gdb, and diagnostics with labels and colors.
+- **Editors**: a VS Code extension, a tree-sitter grammar, Neovim presets, and an up-to-date Vim syntax file.
+- **Library**: TLS for `dial` and `listen`, and the `utf8` module.
+- **Low level**: C memory through `ptr[T]`, `extern "c"` functions with a body, `extern "asm"`, and `rwc build --freestanding`, with an example kernel.
+- **Installing and documentation**: an install script, a Docker image, and a website with a tutorial, a cookbook, and the complete grammar.
+
+### Changes
+
+- test: fix a port reuse race in test_errors_follow_the_fiber by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/298
+- feat: rwc fmt (#44) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/303
+- feat: rw.toml and imports from the project root (#304) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/309
+- feat: a namespace for each package (#305) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/310
+- feat: rwc check for libraries and directories (#307) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/311
+- feat: dependencies from git, and rw.lock (#306) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/312
+- feat: install script for release builds (#84) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/313
+- feat: Docker image, pushed to ghcr.io on release (#83) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/314
+- fix: extend narrow results of extern "c" calls; test on Linux arm64 by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/315
+- ci: test on Alpine (musl) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/316
+- ci: measure coverage and compare it with main by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/317
+- ci: benchmarks, compared with the base of each pull request by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/319
+- test: property tests for the front end; fix an endless loop and deep nesting by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/318
+- docs: the complete grammar, checked against the parser by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/320
+- docs: a tutorial in nine lessons by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/321
+- docs: a cookbook by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/322
+- docs: publish the documentation as a website by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/323
+- feat: generic functions (#105) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/325
+- feat: traits (#104) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/326
+- feat: match as a value (#13, #109) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/327
+- feat: utf8 module, and what a character is (#106) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/328
+- docs: decide on async functions, sharing, and the wasm plan (#108, #112, #87) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/329
+- feat: generic records and enums (#324) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/330
+- feat: variadic parameters (#17) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/331
+- feat: modules of several files, and pub (#101) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/332
+- feat: labels, notes, and colors in diagnostics (#60) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/333
+- test: make two tests independent of machine load by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/334
+- feat: rwc lint (#45) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/335
+- feat: debug information for lldb and gdb (#54) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/336
+- feat: a language server, rwc lsp (#51) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/337
+- feat: a tree-sitter grammar (#52) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/338
+- feat: Neovim presets, and an up-to-date Vim syntax file (#85) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/339
+- feat: a VS Code extension (#53) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/340
+- feat: rwc repl (#48) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/341
+- feat: rwc doc (#50) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/342
+- feat: incremental builds (#56) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/343
+- feat: TLS for dial and listen (#235) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/344
+- feat: a playground that runs on a server (#74) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/345
+- feat: read and write C memory through ptr[T] (#230) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/346
+- feat: extern "c" functions with a body, for C to call (#230) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/347
+- feat: build without an operating system, --freestanding (#230) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/348
+- feat: instructions of the processor, extern "asm" (#230) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/349
+- feat: threads in the kernel example (#230) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/350
+
 ## [v0.1.1](https://github.com/rwlang-org/rw/compare/v0.1.0...v0.1.1) - 2026-12-30
 
 - **Syntax**: expressions over several lines inside brackets, list comprehensions, `in` / `not in`, `if case` / `while case`, unpacking in `for`, f-string format specs, triple-quoted and raw strings, constant expressions, `pass`, and `<<=` / `>>=`.
