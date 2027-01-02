@@ -2,6 +2,16 @@
 
 ## [v0.1.2](https://github.com/rwlang-org/rw/compare/v0.1.1...v0.1.2) - 2027-01-01
 
+- **Types**: generic functions, records and enums, traits, variadic parameters, and `match` as a value.
+- **Modules and packages**: `rw.toml`, dependencies from git with `rw.lock`, a namespace for each package, modules of several files, and `pub`.
+- **Tools**: `rwc fmt`, `rwc lint`, `rwc doc`, `rwc repl`, `rwc lsp`, incremental builds, debug information for lldb and gdb, and diagnostics with labels and colors.
+- **Editors**: a VS Code extension, a tree-sitter grammar, Neovim presets, and an up-to-date Vim syntax file.
+- **Library**: TLS for `dial` and `listen`, and the `utf8` module.
+- **Low level**: C memory through `ptr[T]`, `extern "c"` functions with a body, `extern "asm"`, and `rwc build --freestanding`, with an example kernel.
+- **Installing and documentation**: an install script, a Docker image, and a website with a tutorial, a cookbook, and the complete grammar.
+
+### Changes
+
 - test: fix a port reuse race in test_errors_follow_the_fiber by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/298
 - feat: rwc fmt (#44) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/303
 - feat: rw.toml and imports from the project root (#304) by @ryuichi1208 in https://github.com/rwlang-org/rw/pull/309
